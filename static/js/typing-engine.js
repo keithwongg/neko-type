@@ -163,7 +163,10 @@ export function createEngine(words, durationSecs) {
   }
 
   function canStepBack() {
-    return activeIndex > 0 && typed[activeIndex - 1] !== words[activeIndex - 1];
+    for (let i = activeIndex - 1; i >= 0; i -= 1) {
+      if (typed[i] !== words[i]) return true;
+    }
+    return false;
   }
 
   function handleBackspace() {

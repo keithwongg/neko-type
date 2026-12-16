@@ -4,6 +4,7 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY data/words.txt ./data/words.txt
+COPY data/quotes.json ./data/quotes.json
 RUN cargo build --release
 
 FROM debian:bookworm-slim

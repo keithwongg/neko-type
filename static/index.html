@@ -25,15 +25,24 @@
         <nav class="mode-toggle" aria-label="Game section">
           <button type="button" class="mode-pill active" data-nav="solo" aria-pressed="true">solo</button>
           <button type="button" class="mode-pill" data-nav="battle" aria-pressed="false">battle</button>
+          <button type="button" class="mode-pill" data-nav="leaderboard" aria-pressed="false">ranks</button>
           <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
           <button type="button" class="mode-pill" data-nav="cats" aria-pressed="false">cats</button>
           <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
           <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">profile</button>
         </nav>
-        <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
-          <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
-          <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
-        </nav>
+        <div class="topbar-right-slot">
+          <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
+            <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
+            <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
+          </nav>
+          <nav id="quote-length-nav" class="mode-toggle" aria-label="Quote length" hidden>
+            <button type="button" class="mode-pill active" data-quote-len="all" aria-pressed="true">all</button>
+            <button type="button" class="mode-pill" data-quote-len="short" aria-pressed="false">short</button>
+            <button type="button" class="mode-pill" data-quote-len="medium" aria-pressed="false">med</button>
+            <button type="button" class="mode-pill" data-quote-len="long" aria-pressed="false">long</button>
+          </nav>
+        </div>
       </div>
     </header>
 
@@ -94,10 +103,11 @@
       </div>
     </section>
 
-    <!-- Solo mode selector (Free typing vs Story Journey) -->
+    <!-- Solo mode selector (Free typing vs Quotes vs Story Journey) -->
     <div id="solo-submode-bar" class="solo-submode-bar">
       <nav class="mode-toggle" aria-label="Solo mode">
         <button type="button" class="mode-pill active" data-solo-submode="free" aria-pressed="true">free</button>
+        <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">quotes</button>
         <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
       </nav>
       <button id="btn-journey-back" type="button" class="btn-ghost" hidden>← chapters</button>
@@ -109,16 +119,28 @@
       <div id="track-badge" class="track-badge">MOCHI · LAPS 0</div>
     </section>
 
-    <!-- Solo Journey: Chapter Trail Map -->
+    <!-- Solo Quotes: Two Cats Coffee-Chat Canvas -->
+    <section id="coffee-stage-wrap" class="track-wrap" aria-label="Two cats having coffee chat" hidden>
+      <canvas id="coffee-canvas" class="track-canvas"></canvas>
+      <div id="coffee-badge" class="track-badge">MOCHI &amp; LATTE · COFFEE CHAT</div>
+    </section>
+
+    <!-- Solo Journey: Winding Serpentine Chapter Trail Map -->
     <section id="journey-map-panel" class="battle-panel journey-map-panel" hidden>
       <div class="waiting-header journey-map-header">
         <div>
           <span class="room-badge">THE NEKO TRAIL · SOLO JOURNEY</span>
-          <p class="room-status">Type through 8 cozy pixel worlds with your outfitted cat. Clear Ch. 8 to unlock the exclusive Explorer Cap!</p>
+          <p class="room-status journey-intro-line">
+            Type through 8 cozy pixel worlds with your outfitted cat. Clear Ch. 8 to unlock the exclusive Explorer Cap!
+            <canvas id="journey-intro-cap-canvas" class="journey-intro-cap" aria-label="Explorer Cap preview"></canvas>
+          </p>
         </div>
         <span id="journey-progress-badge" class="field-label">0 / 8 chapters · 0 / 24 ★</span>
       </div>
-      <div id="journey-chapters-grid" class="journey-chapters-grid"></div>
+      <div id="journey-trail-stage" class="journey-trail-stage">
+        <svg id="journey-trail-svg" class="journey-trail-svg" aria-hidden="true"></svg>
+        <div id="journey-chapters-grid" class="journey-trail-grid"></div>
+      </div>
     </section>
 
     <!-- Solo Journey: Themed pixel scenery stage -->
@@ -250,6 +272,36 @@
           <button id="btn-play-again-public" type="button" class="btn-primary" hidden>play again (public) ↻</button>
           <button id="btn-back-lobby" type="button" class="btn-secondary">exit room</button>
         </div>
+      </div>
+    </section>
+
+    <!-- Global Leaderboard root -->
+    <section id="leaderboard-root" class="leaderboard-root" hidden>
+      <p id="leaderboard-error" class="error-banner" role="alert" hidden></p>
+
+      <div class="battle-panel">
+        <div class="waiting-header stats-filter-head">
+          <div>
+            <span class="room-badge">NEKO LEADERBOARD</span>
+            <p class="room-status">Top 50 typists across Neko Type · daily &amp; weekly windows use UTC</p>
+          </div>
+          <div class="stats-filters">
+            <div class="mode-toggle" role="group" aria-label="Rank metric">
+              <button type="button" class="mode-pill active" data-lb-metric="wpm" aria-pressed="true">highest wpm</button>
+              <button type="button" class="mode-pill" data-lb-metric="tests" aria-pressed="false">tests</button>
+              <button type="button" class="mode-pill" data-lb-metric="spent" aria-pressed="false">points spent</button>
+            </div>
+            <div class="mode-toggle" role="group" aria-label="Timeframe">
+              <button type="button" class="mode-pill active" data-lb-period="all" aria-pressed="true">all time</button>
+              <button type="button" class="mode-pill" data-lb-period="week" aria-pressed="false">weekly</button>
+              <button type="button" class="mode-pill" data-lb-period="day" aria-pressed="false">daily</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="leaderboard-me" class="lb-me-box" hidden></div>
+        <div id="leaderboard-list" class="lb-list"></div>
+        <p id="leaderboard-empty" class="room-status" hidden>No rankings recorded in this timeframe yet — be the first!</p>
       </div>
     </section>
 
@@ -571,6 +623,8 @@
         </div>
       </div>
 
+      <p id="quote-source-line" class="quote-source-line" hidden></p>
+
       <div id="controls-row" class="controls-row">
         <button id="restart-btn" type="button" class="btn-restart" title="Restart test (Tab + Enter)">
           ↻ new words
@@ -588,6 +642,8 @@
         </div>
         <p id="res-story-sub" class="room-status"></p>
       </div>
+
+      <p id="res-quote-source" class="quote-source-line res-quote-source" hidden></p>
 
       <div class="results-hero">
         <div class="metric-big">

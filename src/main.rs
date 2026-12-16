@@ -3,6 +3,7 @@ mod catalog;
 mod db;
 mod profile;
 mod qr;
+mod quotes;
 mod rooms;
 mod runs;
 mod words;
@@ -116,6 +117,7 @@ pub fn build_app_with_secret(
                 .layer(DefaultBodyLimit::max(db::MAX_BACKUP_PAYLOAD_BYTES + 8192)),
         )
         .route("/api/stats", get(profile::get_stats))
+        .route("/api/leaderboard", get(profile::get_leaderboard))
         .route("/api/gacha/pull", post(profile::post_gacha_pull))
         .route("/api/cats/buy-accessory", post(profile::post_buy_accessory))
         .route("/api/cats/outfit", post(profile::post_cat_outfit))

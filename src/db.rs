@@ -303,6 +303,7 @@ pub struct GachaPullResponse {
 #[derive(Clone, Copy, Debug)]
 pub struct RunLogInput<'a> {
     pub source: &'a str,
+    pub mode: Option<&'a str>,
     pub duration_secs: u16,
     pub net_wpm: u32,
     pub raw_wpm: u32,
@@ -315,6 +316,8 @@ pub struct RunLogInput<'a> {
 pub struct RunHistoryRow {
     pub id: i64,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub duration_secs: u16,
     pub net_wpm: u32,
     pub raw_wpm: u32,
@@ -323,6 +326,26 @@ pub struct RunHistoryRow {
     pub cat_id: String,
     pub points_awarded: u32,
     pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LeaderboardEntry {
+    pub rank: u32,
+    pub nickname: String,
+    pub active_cat_id: String,
+    pub hat_id: Option<String>,
+    pub necklace_id: Option<String>,
+    pub value: u64,
+    pub secondary: String,
+    pub is_you: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LeaderboardPayload {
+    pub metric: String,
+    pub period: String,
+    pub entries: Vec<LeaderboardEntry>,
+    pub me: Option<LeaderboardEntry>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -372,6 +395,8 @@ pub struct BackupStoryRow {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BackupRunRow {
     pub source: String,
+    #[serde(default)]
+    pub mode: Option<String>,
     pub duration_secs: u16,
     pub net_wpm: u32,
     pub raw_wpm: u32,
@@ -496,6 +521,7 @@ CREATE TABLE IF NOT EXISTS run_history (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id      TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     source         TEXT NOT NULL CHECK (source IN ('solo', 'battle')),
+    mode           TEXT,
     duration_secs  INTEGER NOT NULL,
     net_wpm        INTEGER NOT NULL,
     raw_wpm        INTEGER NOT NULL,
@@ -508,6 +534,20 @@ CREATE TABLE IF NOT EXISTS run_history (
 
 CREATE INDEX IF NOT EXISTS idx_run_history_player_time
     ON run_history (player_id, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_run_history_time
+    ON run_history (created_at DESC, net_wpm DESC);
+
+CREATE TABLE IF NOT EXISTS point_spends (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    amount     INTEGER NOT NULL,
+    reason     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_point_spends_time
+    ON point_spends (created_at DESC, player_id);
 "#;
 
 impl Db {
@@ -540,6 +580,8 @@ impl Db {
         let _ = conn.execute("ALTER TABLE players ADD COLUMN sync_code TEXT", []);
         let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN hat_id TEXT", []);
         let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN necklace_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE run_history ADD COLUMN mode TEXT", []);
+        backfill_legacy_point_spends(&conn);
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -980,11 +1022,12 @@ impl Db {
             )
             .map_err(|_| "db update failed")?;
             tx.execute(
-                "INSERT INTO run_history (player_id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+                "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
                 params![
                     player_id,
                     log.source,
+                    log.mode,
                     log.duration_secs,
                     log.net_wpm,
                     log.raw_wpm,
@@ -1066,11 +1109,12 @@ impl Db {
         .map_err(|_| "db update failed")?;
 
         tx.execute(
-            "INSERT INTO run_history (player_id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 player_id,
                 log.source,
+                log.mode,
                 log.duration_secs,
                 log.net_wpm,
                 log.raw_wpm,
@@ -1118,7 +1162,7 @@ impl Db {
 
         let mut stmt = conn
             .prepare(
-                "SELECT id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
+                "SELECT id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
                  FROM run_history
                  WHERE player_id = ?1
                    AND (?2 = 0 OR duration_secs = ?2)
@@ -1133,14 +1177,15 @@ impl Db {
                 Ok(RunHistoryRow {
                     id: r.get(0)?,
                     source: r.get(1)?,
-                    duration_secs: r.get(2)?,
-                    net_wpm: r.get(3)?,
-                    raw_wpm: r.get(4)?,
-                    accuracy: r.get(5)?,
-                    laps: r.get(6)?,
-                    cat_id: r.get(7)?,
-                    points_awarded: r.get(8)?,
-                    created_at: r.get(9)?,
+                    mode: r.get(2)?,
+                    duration_secs: r.get(3)?,
+                    net_wpm: r.get(4)?,
+                    raw_wpm: r.get(5)?,
+                    accuracy: r.get(6)?,
+                    laps: r.get(7)?,
+                    cat_id: r.get(8)?,
+                    points_awarded: r.get(9)?,
+                    created_at: r.get(10)?,
                 })
             })
             .map_err(|_| "stats query failed")?
@@ -1258,6 +1303,11 @@ impl Db {
             params![new_points, player_id],
         )
         .map_err(|_| "db update failed")?;
+        tx.execute(
+            "INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, ?2, 'gacha', ?3)",
+            params![player_id, cost, now],
+        )
+        .map_err(|_| "db insert spend failed")?;
         tx.commit().map_err(|_| "db commit failed")?;
 
         Ok(GachaPullResponse {
@@ -1293,6 +1343,13 @@ impl Db {
             params![next.tier, new_points, player_id],
         )
         .map_err(|_| "db update failed")?;
+        if next.cost > 0 {
+            tx.execute(
+                "INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, ?2, 'house', ?3)",
+                params![player_id, next.cost, unix_secs_now()],
+            )
+            .map_err(|_| "db insert spend failed")?;
+        }
         tx.commit().map_err(|_| "db commit failed")?;
         Ok((next.tier, new_points))
     }
@@ -1430,6 +1487,13 @@ impl Db {
             params![new_points, player_id],
         )
         .map_err(|_| "db update failed")?;
+        if cost > 0 {
+            tx.execute(
+                "INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, ?2, 'decor', ?3)",
+                params![player_id, cost, unix_secs_now()],
+            )
+            .map_err(|_| "db insert spend failed")?;
+        }
         tx.commit().map_err(|_| "db commit failed")?;
         Ok(new_points)
     }
@@ -1578,6 +1642,14 @@ impl Db {
             params![player_id, def.id, now],
         )
         .map_err(|_| "db insert failed")?;
+
+        if def.cost > 0 {
+            tx.execute(
+                "INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, ?2, 'accessory', ?3)",
+                params![player_id, def.cost, now],
+            )
+            .map_err(|_| "db insert spend failed")?;
+        }
 
         tx.commit().map_err(|_| "db commit failed")?;
         Ok(new_points)
@@ -1883,7 +1955,7 @@ impl Db {
         {
             let mut stmt = conn
                 .prepare(
-                    "SELECT source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
+                    "SELECT source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
                      FROM run_history
                      WHERE player_id = ?1
                      ORDER BY created_at DESC, id DESC
@@ -1894,14 +1966,15 @@ impl Db {
                 .query_map(params![player_id, MAX_BACKUP_RUNS as i64], |r| {
                     Ok(BackupRunRow {
                         source: r.get(0)?,
-                        duration_secs: r.get(1)?,
-                        net_wpm: r.get(2)?,
-                        raw_wpm: r.get(3)?,
-                        accuracy: r.get(4)?,
-                        laps: r.get(5)?,
-                        cat_id: r.get(6)?,
-                        points_awarded: r.get(7)?,
-                        created_at: r.get(8)?,
+                        mode: r.get(1)?,
+                        duration_secs: r.get(2)?,
+                        net_wpm: r.get(3)?,
+                        raw_wpm: r.get(4)?,
+                        accuracy: r.get(5)?,
+                        laps: r.get(6)?,
+                        cat_id: r.get(7)?,
+                        points_awarded: r.get(8)?,
+                        created_at: r.get(9)?,
                     })
                 })
                 .map_err(|_| "db query failed")?
@@ -2061,11 +2134,12 @@ impl Db {
             for run in &data.runs {
                 tx.execute(
                     "INSERT INTO run_history (
-                        player_id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         data.player_id,
                         run.source,
+                        run.mode,
                         run.duration_secs,
                         run.net_wpm,
                         run.raw_wpm,
@@ -2095,6 +2169,248 @@ impl Db {
 
         tx.commit().map_err(|_| "db commit failed")?;
         Ok((data.player_id, new_token, mode))
+    }
+
+    pub fn get_leaderboard(
+        &self,
+        metric: &str,
+        period: &str,
+        viewer_id: Option<&str>,
+        today_days: i64,
+    ) -> Result<LeaderboardPayload, &'static str> {
+        let norm_metric = match metric {
+            "wpm" | "tests" | "spent" => metric,
+            _ => "wpm",
+        };
+        let norm_period = match period {
+            "all" | "week" | "day" => period,
+            _ => "all",
+        };
+        let cutoff: i64 = match norm_period {
+            "day" => today_days * 86_400,
+            "week" => (today_days - 6).max(0) * 86_400,
+            _ => 0,
+        };
+
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries: Vec<LeaderboardEntry> = Vec::with_capacity(50);
+        let mut me: Option<LeaderboardEntry> = None;
+
+        struct RawRow {
+            player_id: String,
+            nickname: String,
+            active_cat_id: String,
+            hat_id: Option<String>,
+            necklace_id: Option<String>,
+            value: u64,
+            secondary: String,
+        }
+
+        let raw_rows: Vec<RawRow> = match norm_metric {
+            "wpm" => {
+                let mut stmt = conn
+                    .prepare(
+                        "WITH best_runs AS (
+                             SELECT r.player_id, r.net_wpm, r.accuracy, r.duration_secs, r.mode, r.created_at,
+                                    ROW_NUMBER() OVER (
+                                        PARTITION BY r.player_id
+                                        ORDER BY r.net_wpm DESC, r.accuracy DESC, r.created_at ASC, r.id ASC
+                                    ) AS rn
+                             FROM run_history r
+                             WHERE r.net_wpm > 0 AND r.accuracy >= 50.0 AND r.created_at >= ?1
+                         )
+                         SELECT b.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
+                                b.net_wpm, b.accuracy, b.duration_secs, b.mode
+                         FROM best_runs b
+                         JOIN players p ON p.id = b.player_id
+                         LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                         WHERE b.rn = 1
+                         ORDER BY b.net_wpm DESC, b.accuracy DESC, b.created_at ASC",
+                    )
+                    .map_err(|_| "leaderboard query failed")?;
+                let rows = stmt
+                    .query_map(params![cutoff], |r| {
+                        let wpm: u64 = r.get(5)?;
+                        let acc: f64 = r.get(6)?;
+                        let dur: u16 = r.get(7)?;
+                        let mode: Option<String> = r.get(8)?;
+                        let tag = match (dur, mode.as_deref()) {
+                            (0, Some("quote")) => "quote",
+                            (0, _) => "story",
+                            (60, _) => "1m",
+                            _ => "30s",
+                        };
+                        Ok(RawRow {
+                            player_id: r.get(0)?,
+                            nickname: r.get(1)?,
+                            active_cat_id: r.get(2)?,
+                            hat_id: r.get(3)?,
+                            necklace_id: r.get(4)?,
+                            value: wpm,
+                            secondary: format!("{acc:.1}% acc · {tag}"),
+                        })
+                    })
+                    .map_err(|_| "leaderboard query failed")?
+                    .filter_map(Result::ok)
+                    .collect();
+                rows
+            }
+            "tests" => {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
+                                COUNT(*) AS cnt, COALESCE(AVG(r.net_wpm), 0.0) AS avg_wpm
+                         FROM run_history r
+                         JOIN players p ON p.id = r.player_id
+                         LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                         WHERE r.created_at >= ?1
+                         GROUP BY r.player_id
+                         ORDER BY cnt DESC, avg_wpm DESC, MIN(r.created_at) ASC",
+                    )
+                    .map_err(|_| "leaderboard query failed")?;
+                let rows = stmt
+                    .query_map(params![cutoff], |r| {
+                        let cnt: u64 = r.get(5)?;
+                        let avg_wpm: f64 = r.get(6)?;
+                        Ok(RawRow {
+                            player_id: r.get(0)?,
+                            nickname: r.get(1)?,
+                            active_cat_id: r.get(2)?,
+                            hat_id: r.get(3)?,
+                            necklace_id: r.get(4)?,
+                            value: cnt,
+                            secondary: format!("avg {avg_wpm:.1} wpm"),
+                        })
+                    })
+                    .map_err(|_| "leaderboard query failed")?
+                    .filter_map(Result::ok)
+                    .collect();
+                rows
+            }
+            _ => {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT s.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
+                                SUM(s.amount) AS total_spent, COUNT(*) AS tx_cnt
+                         FROM point_spends s
+                         JOIN players p ON p.id = s.player_id
+                         LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                         WHERE s.created_at >= ?1
+                         GROUP BY s.player_id
+                         ORDER BY total_spent DESC, tx_cnt DESC, MIN(s.created_at) ASC",
+                    )
+                    .map_err(|_| "leaderboard query failed")?;
+                let rows = stmt
+                    .query_map(params![cutoff], |r| {
+                        let spent: u64 = r.get(5)?;
+                        let tx_cnt: u64 = r.get(6)?;
+                        let sec = if tx_cnt == 1 {
+                            "1 purchase".to_string()
+                        } else {
+                            format!("{tx_cnt} purchases")
+                        };
+                        Ok(RawRow {
+                            player_id: r.get(0)?,
+                            nickname: r.get(1)?,
+                            active_cat_id: r.get(2)?,
+                            hat_id: r.get(3)?,
+                            necklace_id: r.get(4)?,
+                            value: spent,
+                            secondary: sec,
+                        })
+                    })
+                    .map_err(|_| "leaderboard query failed")?
+                    .filter_map(Result::ok)
+                    .collect();
+                rows
+            }
+        };
+
+        for (idx, row) in raw_rows.into_iter().enumerate() {
+            let is_you = viewer_id == Some(row.player_id.as_str());
+            let entry = LeaderboardEntry {
+                rank: (idx + 1) as u32,
+                nickname: row.nickname,
+                active_cat_id: row.active_cat_id,
+                hat_id: row.hat_id,
+                necklace_id: row.necklace_id,
+                value: row.value,
+                secondary: row.secondary,
+                is_you,
+            };
+            if is_you {
+                me = Some(entry.clone());
+            }
+            if entries.len() < 50 {
+                entries.push(entry);
+            }
+        }
+
+        Ok(LeaderboardPayload {
+            metric: norm_metric.to_string(),
+            period: norm_period.to_string(),
+            entries,
+            me,
+        })
+    }
+}
+
+// One-time idempotent backfill for pre-Phase-6 DBs so All-Time "points spent" reflects past house/wardrobe/decor purchases without polluting weekly/daily rankings.
+fn backfill_legacy_point_spends(conn: &Connection) {
+    let existing: i64 = conn
+        .query_row("SELECT COUNT(*) FROM point_spends", [], |r| r.get(0))
+        .unwrap_or(1);
+    if existing > 0 {
+        return;
+    }
+    let players: Vec<(String, u8)> = conn
+        .prepare("SELECT id, house_tier FROM players")
+        .ok()
+        .and_then(|mut st| {
+            st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u8>(1)?)))
+                .ok()
+                .map(|rows| rows.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default();
+
+    for (pid, house_tier) in players {
+        let mut total: u32 = 0;
+        for t in 1..=house_tier {
+            if let Some(def) = catalog::find_house_tier(t) {
+                total = total.saturating_add(def.cost);
+            }
+        }
+        if let Ok(mut st) = conn.prepare("SELECT accessory_id FROM player_accessories WHERE player_id = ?1") {
+            if let Ok(rows) = st.query_map(params![&pid], |r| r.get::<_, String>(0)) {
+                for id in rows.flatten() {
+                    if let Some(def) = catalog::find_accessory(&id) {
+                        if !def.exclusive {
+                            total = total.saturating_add(def.cost);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(mut st) = conn.prepare("SELECT item_id, owned_count FROM player_decor WHERE player_id = ?1") {
+            if let Ok(rows) = st.query_map(params![&pid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))) {
+                for (item_id, cnt) in rows.flatten() {
+                    let unit = if let Some(w) = item_id.strip_prefix("wall:") {
+                        catalog::find_wall_theme(w).map(|d| d.cost).unwrap_or(0)
+                    } else if let Some(f) = item_id.strip_prefix("floor:") {
+                        catalog::find_floor_theme(f).map(|d| d.cost).unwrap_or(0)
+                    } else {
+                        catalog::find_decor(&item_id).map(|d| d.cost).unwrap_or(0)
+                    };
+                    total = total.saturating_add(unit.saturating_mul(cnt));
+                }
+            }
+        }
+        if total > 0 {
+            let _ = conn.execute(
+                "INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, ?2, 'legacy', 0)",
+                params![pid, total],
+            );
+        }
     }
 }
 
@@ -2225,6 +2541,7 @@ mod tests {
     fn log(source: &'static str, duration_secs: u16, net_wpm: u32, accuracy: f64) -> RunLogInput<'static> {
         RunLogInput {
             source,
+            mode: None,
             duration_secs,
             net_wpm,
             raw_wpm: net_wpm + 3,
@@ -2440,6 +2757,7 @@ mod tests {
             400,
             RunLogInput {
                 source: "solo",
+                mode: None,
                 duration_secs: 30,
                 net_wpm: 88,
                 raw_wpm: 90,
@@ -2505,5 +2823,46 @@ mod tests {
         let stats2 = db2.get_stats(&pid, None, None).unwrap();
         assert_eq!(stats2.runs.len(), 1);
         assert_eq!(stats2.runs[0].net_wpm, 88);
+    }
+
+    #[test]
+    fn leaderboard_ranks_wpm_tests_and_points_spent_across_periods() {
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let (p1, _) = db.create_guest().unwrap();
+        let (p2, _) = db.create_guest().unwrap();
+        db.update_profile(&p1, Some("SpeedCat"), None).unwrap();
+        db.update_profile(&p2, Some("ShopCat"), None).unwrap();
+
+        // p1 gets higher WPM (110 vs 75) and 1 test
+        db.credit_run_reward(&p1, 120, log("solo", 30, 110, 98.5), today).unwrap();
+        // p2 runs 3 tests (wins test count) and spends 300+ pts on gacha + beanie
+        db.credit_run_reward(&p2, 200, log("solo", 30, 75, 95.0), today).unwrap();
+        db.credit_run_reward(&p2, 200, log("solo", 60, 72, 96.0), today).unwrap();
+        db.credit_run_reward(&p2, 200, log("solo", 30, 70, 94.0), today).unwrap();
+        db.pull_gacha(&p2, 1).unwrap(); // 150 spent
+        db.buy_accessory(&p2, "beanie").unwrap(); // 80 spent -> 230 total spent
+        db.set_cat_outfit(&p2, "mochi", Some("beanie"), None).unwrap();
+
+        let wpm_board = db.get_leaderboard("wpm", "day", Some(&p2), today).unwrap();
+        assert_eq!(wpm_board.entries.len(), 2);
+        assert_eq!(wpm_board.entries[0].nickname, "SpeedCat");
+        assert_eq!(wpm_board.entries[0].value, 110);
+        assert_eq!(wpm_board.entries[1].nickname, "ShopCat");
+        assert!(wpm_board.entries[1].is_you);
+        assert_eq!(wpm_board.entries[1].hat_id.as_deref(), Some("beanie"));
+        assert_eq!(wpm_board.me.as_ref().unwrap().rank, 2);
+
+        let tests_board = db.get_leaderboard("tests", "week", Some(&p1), today).unwrap();
+        assert_eq!(tests_board.entries[0].nickname, "ShopCat");
+        assert_eq!(tests_board.entries[0].value, 3);
+        assert_eq!(tests_board.entries[1].nickname, "SpeedCat");
+        assert_eq!(tests_board.entries[1].value, 1);
+
+        let spent_board = db.get_leaderboard("spent", "all", Some(&p2), today).unwrap();
+        assert_eq!(spent_board.entries.len(), 1);
+        assert_eq!(spent_board.entries[0].nickname, "ShopCat");
+        assert_eq!(spent_board.entries[0].value, 230);
+        assert_eq!(spent_board.entries[0].secondary, "2 purchases");
     }
 }

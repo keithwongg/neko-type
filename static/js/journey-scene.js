@@ -17,6 +17,188 @@ export const THEME_COLORS = {
   castle: { bg: '#14152b', accent: '#ffd166' },
 };
 
+// 16x16 iconic pixel emblem for each of the 8 Journey stops
+export function renderJourneyStopIcon(canvas, theme) {
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, 16, 16);
+
+  switch (theme) {
+    case 'cafe': {
+      // Steaming latte mug with heart foam
+      ctx.fillStyle = '#c88d55';
+      ctx.fillRect(5, 1, 1, 3);
+      ctx.fillRect(9, 2, 1, 2);
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(3, 5, 9, 9);
+      ctx.fillRect(12, 7, 2, 5);
+      ctx.fillStyle = '#fffaf2';
+      ctx.fillRect(4, 6, 7, 7);
+      ctx.fillRect(12, 8, 1, 3);
+      ctx.fillStyle = '#8c542c';
+      ctx.fillRect(4, 6, 7, 1);
+      ctx.fillStyle = '#d97736';
+      ctx.fillRect(6, 9, 3, 2);
+      ctx.fillRect(7, 11, 1, 1);
+      break;
+    }
+    case 'rooftop': {
+      // Sunlit terracotta roof & smoking chimney
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(1, 1, 4, 4);
+      ctx.fillStyle = '#fffaf2';
+      ctx.fillRect(11, 1, 2, 2);
+      ctx.fillRect(12, 3, 2, 1);
+      ctx.fillStyle = '#6e472b';
+      ctx.fillRect(11, 4, 3, 5);
+      ctx.fillStyle = '#c95f36';
+      ctx.fillRect(7, 5, 2, 2);
+      ctx.fillRect(5, 7, 6, 2);
+      ctx.fillRect(3, 9, 10, 2);
+      ctx.fillStyle = '#8c6d58';
+      ctx.fillRect(4, 11, 8, 4);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(7, 12, 2, 2);
+      break;
+    }
+    case 'bamboo': {
+      // Sunlit green segmented bamboo stalks & leaves
+      ctx.fillStyle = '#4b8a57';
+      ctx.fillRect(4, 2, 3, 13);
+      ctx.fillRect(9, 1, 3, 14);
+      ctx.fillStyle = '#73b87a';
+      ctx.fillRect(5, 2, 1, 13);
+      ctx.fillRect(10, 1, 1, 14);
+      ctx.fillStyle = '#2d5736';
+      for (const y of [5, 9, 13]) {
+        ctx.fillRect(4, y, 3, 1);
+        ctx.fillRect(9, y - 1, 3, 1);
+      }
+      ctx.fillStyle = '#8ad18c';
+      ctx.fillRect(1, 5, 3, 2);
+      ctx.fillRect(12, 4, 3, 2);
+      ctx.fillRect(12, 9, 2, 2);
+      break;
+    }
+    case 'rain': {
+      // Striped market umbrella + pixel raindrops
+      ctx.fillStyle = '#7bc4e8';
+      ctx.fillRect(2, 1, 1, 3);
+      ctx.fillRect(13, 2, 1, 3);
+      ctx.fillRect(1, 11, 1, 3);
+      ctx.fillRect(14, 10, 1, 3);
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(6, 3, 4, 2);
+      ctx.fillRect(3, 5, 10, 4);
+      ctx.fillStyle = '#fffaf2';
+      ctx.fillRect(6, 5, 4, 4);
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(7, 9, 2, 5);
+      ctx.fillRect(6, 13, 2, 2);
+      break;
+    }
+    case 'sakura': {
+      // Pink cherry blossom tree + drifting petals
+      ctx.fillStyle = '#6e473b';
+      ctx.fillRect(7, 8, 2, 7);
+      ctx.fillRect(6, 14, 4, 1);
+      ctx.fillStyle = '#f29cb5';
+      ctx.fillRect(3, 4, 10, 6);
+      ctx.fillRect(5, 2, 6, 2);
+      ctx.fillStyle = '#ffb8cc';
+      ctx.fillRect(5, 3, 5, 4);
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(1, 10, 2, 1);
+      ctx.fillRect(13, 11, 2, 1);
+      ctx.fillRect(12, 2, 2, 1);
+      break;
+    }
+    case 'lantern': {
+      // Glowing red & gold festival lantern
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(7, 1, 2, 2);
+      ctx.fillRect(5, 3, 6, 2);
+      ctx.fillRect(5, 11, 6, 2);
+      ctx.fillStyle = '#d93838';
+      ctx.fillRect(4, 5, 8, 6);
+      ctx.fillRect(3, 6, 10, 4);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(6, 5, 4, 6);
+      ctx.fillRect(7, 13, 2, 2);
+      ctx.fillStyle = '#fffaf2';
+      ctx.fillRect(7, 6, 2, 4);
+      break;
+    }
+    case 'cloud': {
+      // Golden sky-express train on sky-tinted fluffy clouds
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(3, 2, 10, 7);
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(4, 3, 8, 5);
+      ctx.fillStyle = '#bde0fe';
+      ctx.fillRect(5, 4, 6, 2);
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(6, 7, 4, 1);
+      // Outlined cloud bank underneath
+      ctx.fillStyle = '#7ea6cc';
+      ctx.fillRect(1, 10, 14, 5);
+      ctx.fillRect(3, 9, 10, 2);
+      ctx.fillStyle = '#eef6ff';
+      ctx.fillRect(2, 11, 12, 3);
+      ctx.fillRect(4, 10, 8, 2);
+      break;
+    }
+    default: {
+      // Starlight sky castle spire
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(2, 2, 1, 1);
+      ctx.fillRect(13, 3, 1, 1);
+      ctx.fillRect(7, 1, 2, 2);
+      ctx.fillStyle = '#5c60a6';
+      ctx.fillRect(6, 3, 4, 3);
+      ctx.fillStyle = '#2d305c';
+      ctx.fillRect(4, 6, 8, 9);
+      ctx.fillRect(2, 9, 3, 6);
+      ctx.fillRect(11, 9, 3, 6);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(7, 8, 2, 3);
+      ctx.fillRect(7, 12, 2, 3);
+      break;
+    }
+  }
+}
+
+// 16x16 checkered finish-line flag shown at trail end once Explorer Cap is claimed
+export function renderFinishFlag(canvas) {
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, 16, 16);
+
+  // Gold finial + pole
+  ctx.fillStyle = '#f5b82e';
+  ctx.fillRect(2, 1, 3, 2);
+  ctx.fillStyle = '#4a3728';
+  ctx.fillRect(3, 3, 2, 12);
+  ctx.fillRect(2, 14, 4, 1);
+
+  // Checkered racing flag (crisp waving outline + 4x3 squares)
+  ctx.fillStyle = '#4a3728';
+  ctx.fillRect(5, 2, 5, 8);
+  ctx.fillRect(10, 3, 5, 8);
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 4; col++) {
+      const dark = (row + col) % 2 === 0;
+      const wy = col >= 2 ? 1 : 0;
+      ctx.fillStyle = dark ? '#2b1e16' : '#fffaf2';
+      ctx.fillRect(6 + col * 2, 3 + row * 2 + wy, 2, 2);
+    }
+  }
+}
+
 export function drawJourneyBackdrop(ctx, theme, t) {
   switch (theme) {
     case 'cafe': {

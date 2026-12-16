@@ -454,6 +454,7 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
                         s.points_preview,
                         db::RunLogInput {
                             source: "battle",
+                            mode: None,
                             duration_secs: inner.duration_secs,
                             net_wpm: s.net_wpm,
                             raw_wpm: s.raw_wpm,

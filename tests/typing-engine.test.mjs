@@ -117,3 +117,31 @@ test('untimed story passage auto-finishes on final character and never times out
   assert.equal(sub.elapsed_ms, 60_000);
   assert.equal(eng.getLocalResult().net_wpm, 3); // (5+4+4)/5 = 2.6 -> 3 wpm in 1 min
 });
+
+test('smart backspace steps back across correct words to fix an earlier wrong word, then re-locks', () => {
+  const eng = createEngine(['Hello,', 'warm', 'tea!'], 0);
+  // Word 0 wrong ('Helo,'), Word 1 correct ('warm')
+  for (const ch of 'Helo,') eng.handleChar(ch, 1000);
+  eng.handleSpace(1100);
+  for (const ch of 'warm') eng.handleChar(ch, 1200);
+  eng.handleSpace(1300);
+  assert.equal(eng.getSnapshot(1300).activeIndex, 2);
+
+  // Even though word 1 ('warm') is correct, word 0 is wrong -> can step back into word 1!
+  assert.deepEqual(eng.handleBackspace(), { changed: true, steppedBack: true });
+  assert.equal(eng.getSnapshot(1300).activeIndex, 1);
+  // Clear word 1 and step back again into word 0!
+  assert.deepEqual(eng.handleDeleteWord(), { changed: true, steppedBack: false });
+  assert.deepEqual(eng.handleBackspace(), { changed: true, steppedBack: true });
+  assert.equal(eng.getSnapshot(1300).activeIndex, 0);
+
+  // Fix word 0 to 'Hello,' and advance through word 1 cleanly
+  eng.handleDeleteWord();
+  for (const ch of 'Hello,') eng.handleChar(ch, 1500);
+  eng.handleSpace(1600);
+  for (const ch of 'warm') eng.handleChar(ch, 1700);
+  eng.handleSpace(1800);
+
+  // Now all prior words are clean -> backspace locks again
+  assert.deepEqual(eng.handleBackspace(), { changed: false, steppedBack: false });
+});

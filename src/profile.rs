@@ -428,6 +428,26 @@ pub async fn post_cat_outfit(
     Ok(with_optional_cookie(OkResponse { ok: true }, cookie))
 }
 
+#[derive(Deserialize)]
+pub struct LeaderboardQuery {
+    metric: Option<String>,
+    period: Option<String>,
+}
+
+pub async fn get_leaderboard(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+    Query(q): Query<LeaderboardQuery>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let viewer_id = extract_session_token(&headers).and_then(|t| db.resolve_session(&t));
+    let metric = q.metric.as_deref().unwrap_or("wpm");
+    let period = q.period.as_deref().unwrap_or("all");
+    let board = db
+        .get_leaderboard(metric, period, viewer_id.as_deref(), db::utc_days_now())
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    Ok((StatusCode::OK, Json(board)).into_response())
+}
+
 pub async fn get_cat_stats(
     State(db): State<Arc<Db>>,
     headers: HeaderMap,
