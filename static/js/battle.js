@@ -1,6 +1,6 @@
 import { CAT_ROSTER, getCat, renderCatPreview } from './cat-sprites.js';
 import { createRaceTrack } from './race-track.js';
-import { createTrainingTrack } from './training-track.js';
+import { createTrainingTrack, renderStylePreview } from './training-track.js';
 
 const STORAGE_NAME = 'neko_type_name';
 const STORAGE_CAT = 'neko_type_cat';
@@ -170,10 +170,17 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     syncQuickButtonText();
   }
 
+  function refreshStylePreviews() {
+    for (const cv of document.querySelectorAll('[data-style-preview]')) {
+      renderStylePreview(cv, cv.dataset.stylePreview, profile.catId);
+    }
+  }
+
   function selectCat(catId) {
     profile.catId = getCat(catId).id;
     saveProfile(profile.name, profile.catId, profile.style);
     syncCatSelectionUI();
+    refreshStylePreviews();
     if (onCatChange) onCatChange(profile.catId);
     if (roomState && roomState.phase === 'waiting') {
       sendMsg({ type: 'update_profile', name: profile.name, cat_id: profile.catId });
@@ -726,6 +733,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   buildCatCards(catGridEl, false);
   buildCatCards(waitCatStripEl, true);
+  refreshStylePreviews();
   syncCatSelectionUI();
   syncStyleSelectionUI();
 

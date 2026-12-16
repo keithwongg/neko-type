@@ -43,14 +43,67 @@ function sampleTrackPoint(lapFraction, laneOffset = 0) {
   return { x: CX - s + (d - 3 * s - 2 * arc), y: CY + r, flipX: false };
 }
 
-function drawStadiumPath(ctx, radius) {
-  ctx.beginPath();
-  ctx.moveTo(CX - STRAIGHT_HALF, CY - radius);
-  ctx.lineTo(CX + STRAIGHT_HALF, CY - radius);
-  ctx.arc(CX + STRAIGHT_HALF, CY, radius, -Math.PI / 2, Math.PI / 2);
-  ctx.lineTo(CX - STRAIGHT_HALF, CY + radius);
-  ctx.arc(CX - STRAIGHT_HALF, CY, radius, Math.PI / 2, (3 * Math.PI) / 2);
-  ctx.closePath();
+function parseHex(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// Crisp, zero-antialiasing pixel-art oval stadium rasterizer via exact signed distance.
+function rasterizeStadium(ctx, w, h, cx, cy, straightHalf, laneR, laneHalfW, stripeW = 10) {
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const C = {
+    surround: parseHex('#dde5cc'),
+    outline: parseHex('#4a3728'),
+    chalk: parseHex('#fff5e4'),
+    clay: parseHex('#c9714d'),
+    dash: parseHex('#e8a98a'),
+    grassA: parseHex('#7da672'),
+    grassB: parseHex('#89b37d'),
+  };
+
+  const outerOutline = laneR + laneHalfW + 2;
+  const outerChalk = laneR + laneHalfW;
+  const outerClay = laneR + laneHalfW - 1;
+  const innerChalk = laneR - laneHalfW + 1;
+  const innerGrass = laneR - laneHalfW;
+
+  for (let y = 0; y < h; y++) {
+    const py = y + 0.5;
+    const dy = py - cy;
+    for (let x = 0; x < w; x++) {
+      const px = x + 0.5;
+      const dx = Math.max(0, Math.abs(px - cx) - straightHalf);
+      const dist = Math.hypot(dx, dy);
+
+      let rgb;
+      if (dist > outerOutline) {
+        rgb = C.surround;
+      } else if (dist > outerChalk) {
+        rgb = C.outline;
+      } else if (dist > outerClay) {
+        rgb = C.chalk;
+      } else if (dist > innerChalk) {
+        // Hard-edged dashed center lane divider
+        const onMid = Math.abs(dist - laneR) <= 0.55;
+        const dashPhase = dx === 0
+          ? Math.floor(px / 4) & 1
+          : Math.floor((Math.atan2(dy, px - (px > cx ? cx + straightHalf : cx - straightHalf)) * laneR) / 4) & 1;
+        rgb = onMid && dashPhase === 0 ? C.dash : C.clay;
+      } else if (dist > innerGrass) {
+        rgb = C.chalk;
+      } else {
+        rgb = (Math.floor(x / stripeW) & 1) === 0 ? C.grassA : C.grassB;
+      }
+
+      const idx = (y * w + x) * 4;
+      data[idx] = rgb[0];
+      data[idx + 1] = rgb[1];
+      data[idx + 2] = rgb[2];
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 function buildTrackBackdrop() {
@@ -60,9 +113,7 @@ function buildTrackBackdrop() {
   const ctx = off.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
-  // Warm sunlit garden surround matching cozy milk-tea stationery theme
-  ctx.fillStyle = '#dde5cc';
-  ctx.fillRect(0, 0, W, H);
+  rasterizeStadium(ctx, W, H, CX, CY, STRAIGHT_HALF, LANE_R, LANE_HALF_W, 10);
 
   // Subtle corner pixel grass tufts & tiny daisies
   for (const [tx, ty, flower] of [
@@ -77,50 +128,6 @@ function buildTrackBackdrop() {
       ctx.fillRect(tx + 1, ty - 2, 1, 1);
     }
   }
-
-  // Crisp espresso pixel outer border
-  drawStadiumPath(ctx, LANE_R + LANE_HALF_W + 2);
-  ctx.fillStyle = '#5c4636';
-  ctx.fill();
-
-  // Outer chalk ring
-  drawStadiumPath(ctx, LANE_R + LANE_HALF_W);
-  ctx.fillStyle = '#fff5e4';
-  ctx.fill();
-
-  // Warm terracotta clay track surface
-  drawStadiumPath(ctx, LANE_R + LANE_HALF_W - 1);
-  ctx.fillStyle = '#c9714d';
-  ctx.fill();
-
-  // Dashed lane divider
-  drawStadiumPath(ctx, LANE_R);
-  ctx.save();
-  ctx.strokeStyle = '#e5a485';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([4, 4]);
-  ctx.stroke();
-  ctx.restore();
-
-  // Inner chalk ring
-  drawStadiumPath(ctx, LANE_R - LANE_HALF_W + 1);
-  ctx.fillStyle = '#fff5e4';
-  ctx.fill();
-
-  // Cozy sage infield grass
-  drawStadiumPath(ctx, LANE_R - LANE_HALF_W);
-  ctx.fillStyle = '#7da672';
-  ctx.fill();
-
-  // Mowed grass vertical stripes clipped inside infield
-  ctx.save();
-  drawStadiumPath(ctx, LANE_R - LANE_HALF_W);
-  ctx.clip();
-  ctx.fillStyle = '#89b37d';
-  for (let x = 60; x < 300; x += 20) {
-    ctx.fillRect(x, 20, 10, 60);
-  }
-  ctx.restore();
 
   // Cozy infield props: ceramic water bowl + berry yarn ball + subtle paw emblem
   ctx.fillStyle = '#fffaf2';
@@ -150,6 +157,52 @@ function buildTrackBackdrop() {
   }
 
   return off;
+}
+
+// Mini pixel preview cards for the Battle Track style selector (96x34 logical pixels)
+export function renderStylePreview(canvas, style, catId = 'mochi') {
+  const pw = 96;
+  const ph = 34;
+  canvas.width = pw;
+  canvas.height = ph;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  const chosenCat = getCat(catId);
+
+  if (style === 'track') {
+    rasterizeStadium(ctx, pw, ph, 48, 17, 22, 10, 4, 6);
+    for (let row = 0; row < 4; row++) {
+      ctx.fillStyle = row % 2 === 0 ? '#fffaf2' : '#3b2b20';
+      ctx.fillRect(47, 23 + row * 2, 2, 2);
+    }
+    const rival = chosenCat.id === 'matcha' ? getCat('sakura') : getCat('matcha');
+    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: 52, y: 18, flipX: false });
+    drawCat(ctx, { pose: 'run', frame: 2, cat: rival, x: 26, y: 1, flipX: true });
+    return;
+  }
+
+  // Nyan Cat mini preview: starry space + stepped rainbow + flying cat
+  ctx.fillStyle = '#141526';
+  ctx.fillRect(0, 0, pw, ph);
+  ctx.fillStyle = '#fff4d6';
+  for (const [sx, sy] of [[8, 6], [24, 26], [42, 5], [72, 28], [86, 8], [16, 22], [60, 4]]) {
+    ctx.fillRect(sx, sy, 1, 1);
+  }
+  const catX = 62;
+  const catY = 11;
+  const colors = chosenCat.trail;
+  let xEnd = catX + 3;
+  while (xEnd > 0) {
+    const col = Math.floor((xEnd - 1) / 5);
+    const xStart = Math.max(0, col * 5);
+    const wave = (col & 1) === 0 ? 0 : 1;
+    for (let b = 0; b < colors.length; b++) {
+      ctx.fillStyle = colors[b];
+      ctx.fillRect(xStart, catY + 3 + b + wave, xEnd - xStart, 1);
+    }
+    xEnd = xStart;
+  }
+  drawCat(ctx, { pose: 'sprint', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
 }
 
 export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null, initialCat = STARTER_CAT) {

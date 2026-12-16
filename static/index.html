@@ -47,11 +47,19 @@
           <div id="cat-picker-grid" class="cat-picker-grid"></div>
         </div>
 
-        <div class="style-picker-row">
+        <div class="style-picker-section">
           <span class="field-label">battle track</span>
-          <div class="mode-toggle" role="group" aria-label="Battle track style">
-            <button type="button" class="mode-pill active" data-battle-style="nyan" aria-pressed="true">nyan cat</button>
-            <button type="button" class="mode-pill" data-battle-style="track" aria-pressed="false">running track</button>
+          <div class="style-card-grid" role="group" aria-label="Battle track style">
+            <button type="button" class="style-card active" data-battle-style="nyan" aria-pressed="true">
+              <canvas class="style-preview-canvas" data-style-preview="nyan" aria-hidden="true"></canvas>
+              <span class="style-card-title">nyan cat</span>
+              <span class="style-card-sub">rainbow space sprint</span>
+            </button>
+            <button type="button" class="style-card" data-battle-style="track" aria-pressed="false">
+              <canvas class="style-preview-canvas" data-style-preview="track" aria-hidden="true"></canvas>
+              <span class="style-card-title">running track</span>
+              <span class="style-card-sub">oval laps &amp; overtaking</span>
+            </button>
           </div>
         </div>
 
@@ -94,11 +102,17 @@
           <div id="wait-cat-strip" class="wait-cat-strip"></div>
         </div>
 
-        <div id="host-style-row" class="style-picker-row" hidden>
+        <div id="host-style-row" class="style-picker-section" hidden>
           <span class="field-label">battle track (host)</span>
-          <div class="mode-toggle" role="group" aria-label="Private room battle track">
-            <button type="button" class="mode-pill active" data-host-style="nyan" aria-pressed="true">nyan cat</button>
-            <button type="button" class="mode-pill" data-host-style="track" aria-pressed="false">running track</button>
+          <div class="style-card-grid style-card-grid-compact" role="group" aria-label="Private room battle track">
+            <button type="button" class="style-card style-card-compact active" data-host-style="nyan" aria-pressed="true">
+              <canvas class="style-preview-canvas" data-style-preview="nyan" aria-hidden="true"></canvas>
+              <span class="style-card-title">nyan cat</span>
+            </button>
+            <button type="button" class="style-card style-card-compact" data-host-style="track" aria-pressed="false">
+              <canvas class="style-preview-canvas" data-style-preview="track" aria-hidden="true"></canvas>
+              <span class="style-card-title">running track</span>
+            </button>
           </div>
         </div>
 

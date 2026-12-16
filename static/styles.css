@@ -41,7 +41,7 @@ body {
 
 .shell {
   width: 100%;
-  max-width: 740px;
+  max-width: 724px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -515,8 +515,79 @@ body.is-typing .controls-row {
 .share-card[hidden],
 .host-controls[hidden],
 .style-picker-row[hidden],
+.style-picker-section[hidden],
 .track-wrap[hidden] {
   display: none;
+}
+
+.style-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.style-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.style-card {
+  background: var(--bg);
+  color: var(--text);
+  border: 2px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 10px;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.style-card:hover {
+  border-color: var(--border);
+}
+
+.style-card.active {
+  border-color: var(--border);
+  background: var(--accent-soft);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.style-card-compact {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 6px 10px;
+  gap: 10px;
+}
+
+.style-preview-canvas {
+  display: block;
+  width: 192px;
+  max-width: 100%;
+  aspect-ratio: 96 / 34;
+  border-radius: 6px;
+  border: 1.5px solid var(--border);
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.style-card-compact .style-preview-canvas {
+  width: 96px;
+  flex-shrink: 0;
+}
+
+.style-card-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.style-card-sub {
+  font-size: 0.72rem;
+  color: var(--subtle);
 }
 
 .battle-panel {
