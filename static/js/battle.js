@@ -59,6 +59,7 @@ export function createBattleController({ typingHost, onDurationLock }) {
   const raceTrack = createRaceTrack(
     document.getElementById('race-canvas'),
     document.getElementById('race-rank-badge'),
+    document.getElementById('race-labels'),
   );
 
   // Results

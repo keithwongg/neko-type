@@ -162,6 +162,44 @@ body.is-typing .controls-row {
   background: rgba(20, 21, 38, 0.8);
 }
 
+.race-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.race-lane-label {
+  position: absolute;
+  left: 8px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(20, 21, 38, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.72rem;
+  line-height: 1.2;
+  color: #e4e7f7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.race-lane-label[hidden] {
+  display: none;
+}
+
+.race-lane-label.is-you {
+  color: var(--accent);
+  border-color: rgba(229, 169, 92, 0.4);
+}
+
+.race-lane-wpm {
+  color: #9aa3d9;
+  font-size: 0.68rem;
+}
+
 .race-countdown {
   position: absolute;
   inset: 0;

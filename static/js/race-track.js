@@ -5,7 +5,7 @@ const H = 128;
 const STAR_COUNT = 34;
 const SPARK_COUNT = 32;
 
-export function createRaceTrack(canvas, rankBadgeEl) {
+export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
@@ -44,6 +44,8 @@ export function createRaceTrack(canvas, rankBadgeEl) {
   let rafId = null;
   let lastFrameMs = 0;
   let active = false;
+  let lastLabelKey = '';
+  const labelNodes = [];
 
   function spawnSpark(x, y, vx, vy, color, maxLife = 0.35) {
     for (let i = 0; i < SPARK_COUNT; i++) {
@@ -123,30 +125,67 @@ export function createRaceTrack(canvas, rankBadgeEl) {
       r.wpm = 0;
     }
     for (const s of sparks) s.alive = false;
+    lastLabelKey = '';
   }
 
-  function drawRainbowTrail(cat, catX, catY, trailLen, bandH, waveTick) {
+  function drawRainbowTrail(cat, catX, catY, bandH, waveTick) {
     const colors = cat.trail;
     const totalH = colors.length * bandH;
     const startY = Math.round(catY + (SPRITE_H - totalH) / 2);
     const tailX = Math.round(catX + 3);
     const segW = 6;
-    const segs = Math.max(2, Math.floor(trailLen / segW));
 
-    for (let s = 0; s < segs; s++) {
-      const sx = tailX - (s + 1) * segW;
-      if (sx + segW < 0) break;
-      const drawX = Math.max(0, sx);
-      const drawW = sx < 0 ? segW + sx : segW;
-      const waveOffset = ((s + waveTick) & 1) === 0 ? 0 : 1;
-      const fade = 1 - (s / segs) * 0.45;
-      ctx.globalAlpha = fade;
+    // Grid-aligned stepped rainbow streaming unbroken all the way back to x = 0
+    let xEnd = tailX;
+    while (xEnd > 0) {
+      const col = Math.floor((xEnd - 1) / segW);
+      const xStart = Math.max(0, col * segW);
+      const drawW = xEnd - xStart;
+      const waveOffset = ((col + waveTick) & 1) === 0 ? 0 : 1;
       for (let b = 0; b < colors.length; b++) {
         ctx.fillStyle = colors[b];
-        ctx.fillRect(drawX, startY + b * bandH + waveOffset, drawW, bandH);
+        ctx.fillRect(xStart, startY + b * bandH + waveOffset, drawW, bandH);
       }
+      xEnd = xStart;
     }
-    ctx.globalAlpha = 1;
+  }
+
+  function syncLaneLabels(visible, topPad, laneH) {
+    if (!labelsEl) return;
+    let key = `${visible.length}|${racing ? 1 : 0}`;
+    for (let i = 0; i < visible.length; i++) {
+      const r = visible[i];
+      key += `|${r.id}:${r.name}:${r.id === youId ? 1 : 0}:${racing ? r.effectiveWpm : 0}`;
+    }
+    if (key === lastLabelKey) return;
+    lastLabelKey = key;
+
+    while (labelNodes.length < visible.length) {
+      const el = document.createElement('div');
+      el.className = 'race-lane-label';
+      const nameSpan = document.createElement('span');
+      const wpmSpan = document.createElement('span');
+      wpmSpan.className = 'race-lane-wpm';
+      el.append(nameSpan, wpmSpan);
+      labelsEl.appendChild(el);
+      labelNodes.push({ el, nameSpan, wpmSpan });
+    }
+    for (let i = visible.length; i < labelNodes.length; i++) {
+      labelNodes[i].el.hidden = true;
+    }
+
+    for (let i = 0; i < visible.length; i++) {
+      const r = visible[i];
+      const node = labelNodes[i];
+      const laneCy = topPad + i * laneH + laneH / 2;
+      const isYou = r.id === youId;
+      node.el.hidden = false;
+      node.el.classList.toggle('is-you', isYou);
+      node.el.style.top = `${(laneCy / H) * 100}%`;
+      const displayName = r.name.length > 12 ? `${r.name.slice(0, 11)}…` : r.name;
+      node.nameSpan.textContent = isYou ? `▸ ${displayName}` : displayName;
+      node.wpmSpan.textContent = racing && r.effectiveWpm > 0 ? `${r.effectiveWpm} wpm` : '';
+    }
   }
 
   function renderFrame(dt) {
@@ -267,23 +306,21 @@ export function createRaceTrack(canvas, rankBadgeEl) {
         ctx.fillRect(0, Math.round(laneTop), W, 1);
       }
 
-      // Compute relative horizontal X
+      // Compute relative horizontal X (leaves clean margin for crisp left-edge name pills)
       let catX;
       if (leaderChars < 40) {
-        catX = 52 + (r.displayChars / 40) * 184;
+        catX = 66 + (r.displayChars / 40) * 190;
       } else {
         const span = Math.max(80, leaderChars * 0.45);
         const gap = Math.max(0, leaderChars - r.displayChars);
-        catX = Math.max(44, 278 - (gap / span) * 224);
+        catX = Math.max(62, 294 - (gap / span) * 224);
       }
       const bob = racing && r.effectiveWpm > 0 ? (Math.sin(animTime * 11 + i) > 0 ? -1 : 0) : 0;
       const catY = laneCy - SPRITE_H / 2 + bob;
 
-      // Nyan Cat rainbow trail length scales smoothly with live WPM
-      const trailLen = racing
-        ? Math.min(142, 16 + r.effectiveWpm * 1.25)
-        : 18;
-      drawRainbowTrail(cat, catX, catY, trailLen, bandH, waveTick + i);
+      // Unbroken Nyan Cat rainbow trail streaming all the way back to the left edge
+      const waveRate = racing ? Math.floor(animTime * (7 + Math.min(10, r.effectiveWpm * 0.08))) : waveTick;
+      drawRainbowTrail(cat, catX, catY, bandH, waveRate + i);
 
       // Emit trailing pixel star sparkles for fast cats
       if (emitSpark && r.effectiveWpm >= 55) {
@@ -316,21 +353,9 @@ export function createRaceTrack(canvas, rankBadgeEl) {
         ctx.fillStyle = '#7bc4e8';
         ctx.fillRect(Math.round(catX + 12), Math.round(catY - 3), 2, 2);
       }
-
-      // Crisp left-edge racer tag + live WPM
-      const label = r.name.length > 9 ? `${r.name.slice(0, 8)}…` : r.name;
-      ctx.font = 'bold 7px ui-monospace, monospace';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(20, 21, 38, 0.72)';
-      ctx.fillRect(4, Math.round(laneCy - 5), 54, 10);
-      ctx.fillStyle = isYou ? '#e5a95c' : '#d6d9f0';
-      ctx.fillText(isYou ? `▸${label}` : label, 6, Math.round(laneCy));
-
-      if (racing && r.effectiveWpm > 0) {
-        ctx.fillStyle = '#9aa3d9';
-        ctx.fillText(`${r.effectiveWpm}`, Math.min(W - 18, Math.round(catX + SPRITE_W + 3)), Math.round(laneCy));
-      }
     }
+
+    syncLaneLabels(visible, topPad, laneH);
   }
 
   function loop(nowMs) {
