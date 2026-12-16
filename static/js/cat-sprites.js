@@ -297,3 +297,136 @@ export function renderCatPreview(canvas, catOrId) {
   ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
   drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false });
 }
+
+// 24x16 procedural pixel Bongo Cat using the exact same cat palette.
+const BONGO_W = 24;
+const BONGO_H = 16;
+const BONGO_EXTRAS = {
+  d: '#f7e6c4', // bongo skin
+  m: '#c97b3c', // bongo wood
+  n: '#8f4f22', // bongo shadow
+  p: '#f0943b', // tap beat spark
+};
+
+const BONGO_FRAMES = {
+  rest: [
+    '.......o........o.......',
+    '......oeo......oeo......',
+    '.....ofssfoooosssfo.....',
+    '.....offfffffffffso.....',
+    '....offwkffffffwkffo....',
+    '....ofeffbbkkbbffefo....',
+    '..oo.offffbbbbffffo.oo..',
+    '.obbo.offbbbbbbffo.obbo.',
+    '.obbo..offbbbbffo..obbo.',
+    '..oo...offbbbbffo...oo..',
+    '.ooooo.oooooooooo.ooooo.',
+    'odddddo..........odddddo',
+    'ommmmmmo........ommmmmmo',
+    'onmmmmno........onmmmmno',
+    '.onnnno..........onnnno.',
+    '..oooo............oooo..',
+  ],
+  left: [
+    '.......o........o.......',
+    '......oeo......oeo......',
+    '.....ofssfoooosssfo.....',
+    '.....offfffffffffso.....',
+    '....offwkffffffwkffo....',
+    '....ofeffbbkkbbffefo....',
+    '..pp.offffbbbbffffo.oo..',
+    '.p..p.offbbbbbbffo.obbo.',
+    '.......offbbbbffo..obbo.',
+    '..oooo.offbbbbffo...oo..',
+    '.obbbo.oooooooooo.ooooo.',
+    'odbbddo..........odddddo',
+    'ommmmmmo........ommmmmmo',
+    'onmmmmno........onmmmmno',
+    '.onnnno..........onnnno.',
+    '..oooo............oooo..',
+  ],
+  right: [
+    '.......o........o.......',
+    '......oeo......oeo......',
+    '.....ofssfoooosssfo.....',
+    '.....offfffffffffso.....',
+    '....offwkffffffwkffo....',
+    '....ofeffbbkkbbffefo....',
+    '..oo.offffbbbbffffo.pp..',
+    '.obbo.offbbbbbbffo.p..p.',
+    '.obbo..offbbbbffo.......',
+    '..oo...offbbbbffo.oooo..',
+    '.ooooo.oooooooooo.obbbo.',
+    'odddddo..........odbbddo',
+    'ommmmmmo........ommmmmmo',
+    'onmmmmno........onmmmmno',
+    '.onnnno..........onnnno.',
+    '..oooo............oooo..',
+  ],
+};
+
+const bongoCache = new Map();
+
+function getBongoSprite(frameName, cat) {
+  const key = `${cat.id}:${frameName}`;
+  let off = bongoCache.get(key);
+  if (off) return off;
+
+  off = document.createElement('canvas');
+  off.width = BONGO_W;
+  off.height = BONGO_H;
+  const octx = off.getContext('2d');
+  const grid = BONGO_FRAMES[frameName] ?? BONGO_FRAMES.rest;
+  const pal = { ...BONGO_EXTRAS, ...cat.palette };
+
+  for (let y = 0; y < grid.length; y++) {
+    const row = grid[y];
+    for (let x = 0; x < row.length; x++) {
+      const color = pal[row[x]];
+      if (color) {
+        octx.fillStyle = color;
+        octx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  bongoCache.set(key, off);
+  return off;
+}
+
+export function createBongoCat(canvas, initialCat = STARTER_CAT) {
+  canvas.width = BONGO_W;
+  canvas.height = BONGO_H;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  let cat = typeof initialCat === 'string' ? getCat(initialCat) : initialCat;
+  let nextSide = 'left';
+  let currentFrame = 'rest';
+  let restTimer = null;
+
+  function draw(frameName) {
+    currentFrame = frameName;
+    ctx.clearRect(0, 0, BONGO_W, BONGO_H);
+    ctx.drawImage(getBongoSprite(frameName, cat), 0, 0);
+  }
+
+  function setCat(catOrId) {
+    cat = typeof catOrId === 'string' ? getCat(catOrId) : catOrId;
+    draw(currentFrame);
+  }
+
+  function hit() {
+    draw(nextSide);
+    nextSide = nextSide === 'left' ? 'right' : 'left';
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => draw('rest'), 140);
+  }
+
+  function reset() {
+    clearTimeout(restTimer);
+    draw('rest');
+  }
+
+  draw('rest');
+  return { setCat, hit, reset };
+}

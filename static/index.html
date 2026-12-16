@@ -31,7 +31,7 @@
       <div id="track-badge" class="track-badge">MOCHI · LAPS 0</div>
     </section>
 
-    <!-- Battle root (lobby, waiting room, Nyan Cat race track, podium) -->
+    <!-- Battle root (lobby, waiting room, Nyan Cat or Track race, podium) -->
     <section id="battle-root" class="battle-root" hidden>
       <p id="battle-error" class="error-banner" hidden></p>
 
@@ -47,8 +47,16 @@
           <div id="cat-picker-grid" class="cat-picker-grid"></div>
         </div>
 
+        <div class="style-picker-row">
+          <span class="field-label">battle track</span>
+          <div class="mode-toggle" role="group" aria-label="Battle track style">
+            <button type="button" class="mode-pill active" data-battle-style="nyan" aria-pressed="true">nyan cat</button>
+            <button type="button" class="mode-pill" data-battle-style="track" aria-pressed="false">running track</button>
+          </div>
+        </div>
+
         <div class="battle-actions-row">
-          <button id="btn-quick-battle" type="button" class="btn-primary">quick battle (30s · public)</button>
+          <button id="btn-quick-battle" type="button" class="btn-primary">quick battle (nyan · 30s)</button>
           <button id="btn-create-private" type="button" class="btn-secondary">create private room (link + QR)</button>
         </div>
 
@@ -62,7 +70,7 @@
       <div id="battle-waiting" class="battle-panel" hidden>
         <div class="waiting-header">
           <div>
-            <span id="battle-room-badge" class="room-badge">PUBLIC · 30s</span>
+            <span id="battle-room-badge" class="room-badge">PUBLIC · NYAN CAT · 30s</span>
             <p id="battle-room-status" class="room-status">Waiting for cats…</p>
           </div>
           <button id="btn-leave-room" type="button" class="btn-ghost">leave</button>
@@ -86,6 +94,14 @@
           <div id="wait-cat-strip" class="wait-cat-strip"></div>
         </div>
 
+        <div id="host-style-row" class="style-picker-row" hidden>
+          <span class="field-label">battle track (host)</span>
+          <div class="mode-toggle" role="group" aria-label="Private room battle track">
+            <button type="button" class="mode-pill active" data-host-style="nyan" aria-pressed="true">nyan cat</button>
+            <button type="button" class="mode-pill" data-host-style="track" aria-pressed="false">running track</button>
+          </div>
+        </div>
+
         <div id="battle-roster" class="roster-grid"></div>
 
         <div id="host-controls" class="host-controls" hidden>
@@ -94,11 +110,20 @@
         </div>
       </div>
 
-      <!-- Nyan Cat rainbow race canvas -->
-      <div id="battle-race-wrap" class="track-wrap race-wrap" hidden>
-        <canvas id="race-canvas" class="race-canvas"></canvas>
-        <div id="race-labels" class="race-labels" aria-hidden="true"></div>
-        <div id="race-rank-badge" class="track-badge">NYAN BATTLE</div>
+      <!-- Battle race stage (switches cleanly between Nyan Cat space & multi-cat Oval Track) -->
+      <div id="battle-race-wrap" class="track-wrap race-wrap race-wrap-nyan" hidden>
+        <div id="nyan-race-stage" class="race-stage">
+          <canvas id="race-canvas" class="race-canvas"></canvas>
+          <div id="race-labels" class="race-labels" aria-hidden="true"></div>
+          <div id="race-rank-badge" class="track-badge">NYAN BATTLE</div>
+        </div>
+
+        <div id="oval-race-stage" class="race-stage" hidden>
+          <canvas id="battle-track-canvas" class="track-canvas"></canvas>
+          <div id="battle-track-badge" class="track-badge">TRACK BATTLE</div>
+          <div id="battle-track-laps" class="track-laps-strip" aria-live="polite"></div>
+        </div>
+
         <div id="race-countdown" class="race-countdown" hidden>3</div>
       </div>
 
@@ -127,11 +152,17 @@
       <button id="retry-btn" type="button" class="btn-secondary" hidden>Retry</button>
     </div>
 
-    <!-- Shared crisp typing stage (used by both Solo and Battle) -->
-    <section id="typing-section" class="typing-section">
+    <!-- Cozy Milk-Tea Typing Notebook Card (shared by Solo & Battle) -->
+    <section id="typing-section" class="typing-card">
       <div class="hud-row">
-        <span id="timer" class="hud-timer">30</span>
-        <span id="live-wpm" class="hud-wpm"></span>
+        <div class="hud-left">
+          <span class="hud-pill-label">time</span>
+          <span id="timer" class="hud-timer">30</span>
+        </div>
+        <div class="hud-right">
+          <span id="live-wpm" class="hud-wpm"></span>
+          <canvas id="bongo-canvas" class="bongo-canvas" aria-hidden="true"></canvas>
+        </div>
       </div>
 
       <div id="typing-stage" class="typing-stage">
@@ -156,9 +187,9 @@
 
       <div id="controls-row" class="controls-row">
         <button id="restart-btn" type="button" class="btn-restart" title="Restart test (Tab + Enter)">
-          ↻ restart
+          ↻ new words
         </button>
-        <span class="shortcut-hint">tab + enter to restart</span>
+        <span class="shortcut-hint">tab + enter</span>
       </div>
     </section>
 

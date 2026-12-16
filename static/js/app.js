@@ -1,7 +1,8 @@
 import { createEngine } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
-import { createBattleController } from './battle.js';
+import { createBongoCat } from './cat-sprites.js';
+import { createBattleController, loadSavedCatId } from './battle.js';
 
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
@@ -33,10 +34,14 @@ const view = createTypingView({
   errorBannerEl: document.getElementById('error-banner'),
 });
 
+const initialCatId = loadSavedCatId();
 const track = createTrainingTrack(
   document.getElementById('track-canvas'),
   document.getElementById('track-badge'),
+  null,
+  initialCatId,
 );
+const bongoCat = createBongoCat(document.getElementById('bongo-canvas'), initialCatId);
 
 let navMode = 'solo'; // 'solo' | 'battle'
 let durationSecs = 30;
@@ -122,6 +127,7 @@ function startTickLoop() {
 
     if (justFinished) {
       stopTickLoop();
+      bongoCat.reset();
       if (navMode === 'solo') {
         finishSoloRun();
       } else {
@@ -144,6 +150,7 @@ async function finishSoloRun() {
   if (finishing || !engine || !currentRun) return;
   finishing = true;
   stopTickLoop();
+  bongoCat.reset();
 
   const runId = currentRun.run_id;
   inputEl.blur();
@@ -180,6 +187,7 @@ async function loadSoloRun(dur = durationSecs) {
   retryBtn.hidden = true;
   view.showTypingView();
   track.reset();
+  bongoCat.reset();
 
   try {
     currentRun = await consumeRun(dur);
@@ -207,6 +215,7 @@ const typingHost = {
     battleCallbacks = null;
     engine = createEngine(words, dur);
     controlsRowEl.hidden = true;
+    bongoCat.reset();
     view.showTypingView();
     view.renderWords(words);
     view.updateHud(engine.getSnapshot(performance.now()));
@@ -229,6 +238,7 @@ const typingHost = {
     if (!engine) return null;
     battleTypingLocked = true;
     stopTickLoop();
+    bongoCat.reset();
     inputEl.blur();
     return engine.getSubmission('');
   },
@@ -236,11 +246,11 @@ const typingHost = {
     if (!engine) return null;
     battleTypingLocked = true;
     stopTickLoop();
+    bongoCat.reset();
     inputEl.blur();
     const now = performance.now();
     engine.tick(now);
     const sub = engine.getSubmission('');
-    // Guard against minor client/server clock skew when server ends the race first
     if (sub.elapsed_ms < durSecs * 1000) {
       sub.elapsed_ms = durSecs * 1000;
     }
@@ -250,6 +260,7 @@ const typingHost = {
     stopTickLoop();
     battleTypingLocked = true;
     battleCallbacks = null;
+    bongoCat.reset();
     if (navMode === 'battle') {
       engine = null;
       document.getElementById('typing-section').hidden = true;
@@ -265,6 +276,10 @@ const battle = createBattleController({
     if (navMode === 'battle') {
       updateDurationButtons(activeDur, locked);
     }
+  },
+  onCatChange(catId) {
+    track.setCat(catId);
+    bongoCat.setCat(catId);
   },
 });
 
@@ -285,6 +300,7 @@ function switchNav(target, roomCode = null) {
   } else {
     stopTickLoop();
     track.stop();
+    bongoCat.reset();
     finishing = false;
     soloTrackWrap.hidden = true;
     document.getElementById('results-card').hidden = true;
@@ -304,6 +320,7 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   const now = performance.now();
   const snap = engine.getSnapshot(now);
   view.syncSnapshot(snap, touchedIndices);
+  bongoCat.hit();
 
   if (navMode === 'solo') {
     track.updateTelemetry({
@@ -326,6 +343,7 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
     if (hadError) battleCallbacks.onError();
     if (finishedNow) {
       battleTypingLocked = true;
+      bongoCat.reset();
       inputEl.blur();
       battleCallbacks.onFinish();
     }
@@ -400,6 +418,7 @@ inputEl.addEventListener('input', () => {
 
 inputEl.addEventListener('focus', () => view.setFocused(true));
 inputEl.addEventListener('blur', () => {
+  bongoCat.reset();
   if (isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
     view.setFocused(false);
   }
@@ -442,7 +461,6 @@ restartBtn.addEventListener('click', () => loadSoloRun(durationSecs));
 nextTestBtn.addEventListener('click', () => loadSoloRun(durationSecs));
 retryBtn.addEventListener('click', () => loadSoloRun(durationSecs));
 
-// Direct /room/<CODE> boot support for shared invite links & QR scans
 const roomMatch = window.location.pathname.match(/^\/room\/([A-Za-z0-9]{4,10})\/?$/);
 if (roomMatch) {
   switchNav('battle', roomMatch[1].toUpperCase());
