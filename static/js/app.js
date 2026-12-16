@@ -22,7 +22,6 @@ const soloSubmodeBar = document.getElementById('solo-submode-bar');
 const soloSubmodeButtons = Array.from(document.querySelectorAll('[data-solo-submode]'));
 const journeyBackBtn = document.getElementById('btn-journey-back');
 const journeyMapPanel = document.getElementById('journey-map-panel');
-const journeyIntroCapCanvas = document.getElementById('journey-intro-cap-canvas');
 const journeyProgressBadge = document.getElementById('journey-progress-badge');
 const journeyTrailStage = document.getElementById('journey-trail-stage');
 const journeyTrailSvg = document.getElementById('journey-trail-svg');
@@ -429,8 +428,6 @@ function drawJourneyTrailConnectors() {
 }
 
 function renderJourneyMap() {
-  renderAccessoryPreview(journeyIntroCapCanvas, 'traveler_cap');
-
   const chapters = catalogData?.story_chapters || [];
   const progressList = profileData?.story_progress || [];
   const ownedAcc = profileData?.owned_accessories || [];
@@ -1005,7 +1002,7 @@ function switchNav(target, roomCode = null) {
   }
   guideBtn.classList.toggle('active', target === 'guide');
   soloSubmodeBar.hidden = target !== 'solo';
-  durationNavEl.hidden = (target !== 'solo' || soloSubMode !== 'free') && target !== 'battle';
+  durationNavEl.hidden = !(target === 'solo' && soloSubMode === 'free');
   quoteLengthNavEl.hidden = !(target === 'solo' && soloSubMode === 'quotes');
   view.showError('');
   retryBtn.hidden = true;

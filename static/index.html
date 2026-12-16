@@ -31,18 +31,6 @@
           <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
           <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">profile</button>
         </nav>
-        <div class="topbar-right-slot">
-          <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
-            <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
-            <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
-          </nav>
-          <nav id="quote-length-nav" class="mode-toggle" aria-label="Quote length" hidden>
-            <button type="button" class="mode-pill active" data-quote-len="all" aria-pressed="true">all</button>
-            <button type="button" class="mode-pill" data-quote-len="short" aria-pressed="false">short</button>
-            <button type="button" class="mode-pill" data-quote-len="medium" aria-pressed="false">med</button>
-            <button type="button" class="mode-pill" data-quote-len="long" aria-pressed="false">long</button>
-          </nav>
-        </div>
       </div>
     </header>
 
@@ -110,7 +98,19 @@
         <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">quotes</button>
         <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
       </nav>
-      <button id="btn-journey-back" type="button" class="btn-ghost" hidden>← chapters</button>
+      <div class="solo-submode-right">
+        <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
+          <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
+          <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
+        </nav>
+        <nav id="quote-length-nav" class="mode-toggle" aria-label="Quote length" hidden>
+          <button type="button" class="mode-pill active" data-quote-len="all" aria-pressed="true">all</button>
+          <button type="button" class="mode-pill" data-quote-len="short" aria-pressed="false">short</button>
+          <button type="button" class="mode-pill" data-quote-len="medium" aria-pressed="false">med</button>
+          <button type="button" class="mode-pill" data-quote-len="long" aria-pressed="false">long</button>
+        </nav>
+        <button id="btn-journey-back" type="button" class="btn-ghost" hidden>← chapters</button>
+      </div>
     </div>
 
     <!-- Solo training track -->
@@ -130,10 +130,7 @@
       <div class="waiting-header journey-map-header">
         <div>
           <span class="room-badge">THE NEKO TRAIL · SOLO JOURNEY</span>
-          <p class="room-status journey-intro-line">
-            Type through 8 cozy pixel worlds with your outfitted cat. Clear Ch. 8 to unlock the exclusive Explorer Cap!
-            <canvas id="journey-intro-cap-canvas" class="journey-intro-cap" aria-label="Explorer Cap preview"></canvas>
-          </p>
+          <p class="room-status">Type through 8 cozy pixel worlds with your outfitted cat. Clear Ch. 8 to unlock the exclusive Explorer Cap!</p>
         </div>
         <span id="journey-progress-badge" class="field-label">0 / 8 chapters · 0 / 24 ★</span>
       </div>
@@ -155,8 +152,17 @@
 
       <div id="battle-entry" class="battle-panel">
         <div class="battle-profile-row">
-          <label class="field-label" for="battle-name-input">nickname</label>
-          <input id="battle-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
+          <div class="battle-inline-field">
+            <label class="field-label" for="battle-name-input">nickname</label>
+            <input id="battle-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
+          </div>
+          <div class="battle-inline-field">
+            <span class="field-label">duration</span>
+            <nav class="mode-toggle" aria-label="Battle duration">
+              <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
+              <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
+            </nav>
+          </div>
         </div>
 
         <div class="cat-picker-section">

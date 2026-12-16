@@ -113,15 +113,30 @@ export function createTypingView(els) {
     const wEl = wordEls[activeIndex];
     if (!wEl) return;
 
+    const baseRect = wordsInnerEl.getBoundingClientRect();
     let x;
-    const y = wEl.offsetTop;
-    if (typedLen < wEl.children.length) {
-      x = wEl.offsetLeft + wEl.children[typedLen].offsetLeft;
-    } else if (wEl.children.length > 0) {
-      const last = wEl.children[wEl.children.length - 1];
-      x = wEl.offsetLeft + last.offsetLeft + last.offsetWidth;
+    let y;
+    if (baseRect.width > 0) {
+      const wRect = wEl.getBoundingClientRect();
+      y = wRect.top - baseRect.top;
+      if (typedLen < wEl.children.length) {
+        x = wEl.children[typedLen].getBoundingClientRect().left - baseRect.left;
+      } else if (wEl.children.length > 0) {
+        const last = wEl.children[wEl.children.length - 1];
+        x = last.getBoundingClientRect().right - baseRect.left;
+      } else {
+        x = wRect.left - baseRect.left;
+      }
     } else {
-      x = wEl.offsetLeft;
+      y = wEl.offsetTop;
+      if (typedLen < wEl.children.length) {
+        x = wEl.offsetLeft + wEl.children[typedLen].offsetLeft;
+      } else if (wEl.children.length > 0) {
+        const last = wEl.children[wEl.children.length - 1];
+        x = wEl.offsetLeft + last.offsetLeft + last.offsetWidth;
+      } else {
+        x = wEl.offsetLeft;
+      }
     }
 
     let shiftPx = 0;
@@ -129,16 +144,22 @@ export function createTypingView(els) {
       const lineIdx = Math.round(y / lineHeight);
       const shiftLines = lineIdx >= 2 ? lineIdx - 1 : 0;
       shiftPx = shiftLines * lineHeight;
-      wordsInnerEl.style.transform = `translate3d(0, -${shiftPx}px, 0)`;
+      wordsInnerEl.style.transform = `translate3d(0, -${shiftPx.toFixed(2)}px, 0)`;
     }
 
-    caretEl.style.transform = `translate3d(${x}px, ${y - shiftPx + 3}px, 0)`;
-
-    if (activelyTyping) {
-      caretEl.classList.add('typing');
-      clearTimeout(caretIdleTimer);
-      caretIdleTimer = setTimeout(() => caretEl.classList.remove('typing'), 500);
+    if (!activelyTyping) {
+      caretEl.classList.add('no-anim');
+      caretEl.style.transform = `translate3d(${x.toFixed(2)}px, ${(y - shiftPx + 3).toFixed(2)}px, 0)`;
+      // Force layout commit so subsequent keystrokes glide smoothly from this snapped origin
+      void caretEl.offsetWidth;
+      caretEl.classList.remove('no-anim');
+      return;
     }
+
+    caretEl.style.transform = `translate3d(${x.toFixed(2)}px, ${(y - shiftPx + 3).toFixed(2)}px, 0)`;
+    caretEl.classList.add('typing');
+    clearTimeout(caretIdleTimer);
+    caretIdleTimer = setTimeout(() => caretEl.classList.remove('typing'), 500);
   }
 
   function syncSnapshot(snap, touchedIndices) {
