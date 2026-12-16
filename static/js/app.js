@@ -958,7 +958,7 @@ for (const btn of modeButtons) {
 }
 
 function applyCbMode(enabled) {
-  document.body.classList.toggle('cb-mode', enabled);
+  document.documentElement.classList.toggle('cb-mode', enabled);
   cbToggleBtn.classList.toggle('active', enabled);
   cbToggleBtn.setAttribute('aria-pressed', String(enabled));
   cbToggleBtn.title = enabled
@@ -976,7 +976,7 @@ try {
 }
 
 cbToggleBtn.addEventListener('click', () => {
-  applyCbMode(!document.body.classList.contains('cb-mode'));
+  applyCbMode(!document.documentElement.classList.contains('cb-mode'));
 });
 
 guideBtn.addEventListener('click', () => {

@@ -24,7 +24,7 @@
 }
 
 /* Color-blind-safe & high-contrast mode (Okabe-Ito Blue / Vermilion palette: Protanopia, Deuteranopia & Tritanopia safe) */
-body.cb-mode {
+html.cb-mode {
   --bg: #eef2f6;
   --dot: #d0dae6;
   --surface: #ffffff;
@@ -49,14 +49,14 @@ body.cb-mode {
 }
 
 /* High-contrast blue luminance ramp for streak heatmap in Color-Blind mode */
-body.cb-mode .hm-0, body.cb-mode .hm-swatch.hm-0 { fill: #e2e8f0; background: #e2e8f0; }
-body.cb-mode .hm-1, body.cb-mode .hm-swatch.hm-1 { fill: #93c5fd; background: #93c5fd; }
-body.cb-mode .hm-2, body.cb-mode .hm-swatch.hm-2 { fill: #3b82f6; background: #3b82f6; }
-body.cb-mode .hm-3, body.cb-mode .hm-swatch.hm-3 { fill: #1d4ed8; background: #1d4ed8; }
-body.cb-mode .hm-4, body.cb-mode .hm-swatch.hm-4 { fill: #172554; background: #172554; }
-body.cb-mode .caret { width: 4px; }
-body.cb-mode .chart-area { fill: rgba(191, 78, 0, 0.16); }
-body.cb-mode .chart-acc-line { opacity: 0.95; stroke-width: 2; }
+html.cb-mode .hm-0, html.cb-mode .hm-swatch.hm-0 { fill: #e2e8f0; background: #e2e8f0; }
+html.cb-mode .hm-1, html.cb-mode .hm-swatch.hm-1 { fill: #93c5fd; background: #93c5fd; }
+html.cb-mode .hm-2, html.cb-mode .hm-swatch.hm-2 { fill: #3b82f6; background: #3b82f6; }
+html.cb-mode .hm-3, html.cb-mode .hm-swatch.hm-3 { fill: #1d4ed8; background: #1d4ed8; }
+html.cb-mode .hm-4, html.cb-mode .hm-swatch.hm-4 { fill: #172554; background: #172554; }
+html.cb-mode .caret { width: 4px; }
+html.cb-mode .chart-area { fill: rgba(191, 78, 0, 0.16); }
+html.cb-mode .chart-acc-line { opacity: 0.95; stroke-width: 2; }
 
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
@@ -90,6 +90,7 @@ html, body {
 }
 
 body {
+  min-height: 100vh;
   display: flex;
   justify-content: center;
   padding: 26px 20px 48px;
