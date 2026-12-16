@@ -13,7 +13,11 @@ use std::path::Path;
 use std::process;
 use std::sync::Arc;
 
-use axum::extract::FromRef;
+use axum::extract::{FromRef, Request};
+use axum::http::header::CACHE_CONTROL;
+use axum::http::HeaderValue;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::Router;
 use tower_http::services::{ServeDir, ServeFile};
@@ -55,6 +59,17 @@ impl FromRef<AppState> for Arc<LinkRateLimiter> {
     }
 }
 
+async fn revalidate_static_assets(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let is_static = !path.starts_with("/api/") && !path.starts_with("/ws/");
+    let mut res = next.run(req).await;
+    if is_static && !res.headers().contains_key(CACHE_CONTROL) {
+        res.headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    res
+}
+
 pub fn build_app(
     runs: Arc<RunStore>,
     rooms: Arc<RoomHub>,
@@ -89,6 +104,7 @@ pub fn build_app(
         .route_service("/room/{code}", ServeFile::new(index_path))
         .with_state(state)
         .fallback_service(ServeDir::new(static_dir))
+        .layer(middleware::from_fn(revalidate_static_assets))
 }
 
 #[tokio::main]
@@ -131,5 +147,38 @@ async fn main() {
     {
         eprintln!("Server error: {err}");
         process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn static_assets_send_cache_control_no_cache() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = build_app(
+            Arc::new(RunStore::new()),
+            Arc::new(RoomHub::new(Arc::clone(&db))),
+            db,
+            "static",
+        );
+
+        for uri in ["/", "/js/house.js", "/styles.css"] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "uri {uri}");
+            assert_eq!(
+                res.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+                Some("no-cache"),
+                "uri {uri} must send Cache-Control: no-cache"
+            );
+        }
     }
 }
