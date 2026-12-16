@@ -1508,10 +1508,10 @@ body.is-typing .controls-row {
 }
 
 .hm-0 { fill: #ebe0cf; }
-.hm-1 { fill: #1a4731; }
-.hm-2 { fill: #237a46; }
-.hm-3 { fill: #2fb859; }
-.hm-4 { fill: #56e878; }
+.hm-1 { fill: #6e3819; }
+.hm-2 { fill: #a85222; }
+.hm-3 { fill: #d97736; }
+.hm-4 { fill: #ff9b42; }
 
 .heatmap-legend {
   display: flex;
@@ -1531,10 +1531,10 @@ body.is-typing .controls-row {
 }
 
 .hm-swatch.hm-0 { background: #ebe0cf; }
-.hm-swatch.hm-1 { background: #1a4731; }
-.hm-swatch.hm-2 { background: #237a46; }
-.hm-swatch.hm-3 { background: #2fb859; }
-.hm-swatch.hm-4 { background: #56e878; }
+.hm-swatch.hm-1 { background: #6e3819; }
+.hm-swatch.hm-2 { background: #a85222; }
+.hm-swatch.hm-3 { background: #d97736; }
+.hm-swatch.hm-4 { background: #ff9b42; }
 
 .confetti-canvas {
   position: fixed;
