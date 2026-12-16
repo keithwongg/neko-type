@@ -348,8 +348,8 @@ pub const CATS: &[CatDef] = &[
         trail: ["#ffadad", "#ffd6a5", "#fdffb6", "#caffbf", "#9bf6ff", "#bdb2ff"],
     },
     CatDef {
-        id: "capu",
-        name: "Capu",
+        id: "sora",
+        name: "Sora",
         rarity: Rarity::Legendary,
         house_bonus_pct: 6,
         accessory: Some("sparkle"),
@@ -681,7 +681,7 @@ mod tests {
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Rare).count(), 8);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Epic).count(), 6);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Legendary).count(), 4);
-        assert!(find_cat("capu").is_some());
+        assert!(find_cat("sora").is_some());
         assert_eq!(HOUSE_TIERS.len(), 4);
         assert_eq!(DECOR_ITEMS.len(), 12);
         assert_eq!(ACCESSORIES.len(), 15);

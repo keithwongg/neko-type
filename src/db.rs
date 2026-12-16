@@ -581,6 +581,10 @@ impl Db {
         let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN hat_id TEXT", []);
         let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN necklace_id TEXT", []);
         let _ = conn.execute("ALTER TABLE run_history ADD COLUMN mode TEXT", []);
+        // Migrate renamed sky-blue legendary cat id 'capu' -> 'sora' cleanly for existing DBs
+        let _ = conn.execute("UPDATE players SET active_cat_id = 'sora' WHERE active_cat_id = 'capu'", []);
+        let _ = conn.execute("UPDATE player_cats SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
+        let _ = conn.execute("UPDATE run_history SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
         backfill_legacy_point_spends(&conn);
         Ok(Self {
             conn: Mutex::new(conn),
@@ -2671,7 +2675,7 @@ mod tests {
         assert!(db.set_cat_outfit(&pid, "mochi", Some("bell_collar"), None).is_err());
         assert!(db.set_cat_outfit(&pid, "mochi", None, Some("beanie")).is_err());
         assert!(db.set_cat_outfit(&pid, "mochi", Some("royal_crown"), None).is_err());
-        assert!(db.set_cat_outfit(&pid, "capu", Some("beanie"), None).is_err());
+        assert!(db.set_cat_outfit(&pid, "sora", Some("beanie"), None).is_err());
 
         // Equipping owned hat + necklace persists on profile & get_cat_outfit
         db.set_cat_outfit(&pid, "mochi", Some("beanie"), Some("bell_collar")).unwrap();
@@ -2752,7 +2756,7 @@ mod tests {
         let secret = BackupSecret::from_bytes(b"test-super-secret-key".to_vec());
         let db1 = Db::open_in_memory().unwrap();
         let (pid, tok1) = db1.create_guest().unwrap();
-        db1.update_profile(&pid, Some("CapooFan"), None).unwrap();
+        db1.update_profile(&pid, Some("SoraFan"), None).unwrap();
         db1.credit_run_reward(
             &pid,
             400,
@@ -2774,11 +2778,11 @@ mod tests {
         db1.record_story_clear(&pid, 1, 3, 88, 80, None).unwrap();
 
         let (backup, nick) = db1.export_signed_backup(&pid, &secret).unwrap();
-        assert_eq!(nick, "CapooFan");
+        assert_eq!(nick, "SoraFan");
 
         // Tampering even 1 digit in payload fails signature check
         let mut tampered = backup.clone();
-        tampered.payload = tampered.payload.replacen("CapooFan", "Hacker99", 1);
+        tampered.payload = tampered.payload.replacen("SoraFan", "Hacker99", 1);
         assert_eq!(
             db1.restore_signed_backup(&tampered, &secret, None).unwrap_err(),
             "invalid or tampered backup file"
@@ -2815,7 +2819,7 @@ mod tests {
         assert_eq!(db2.resolve_session(&tok3).as_deref(), Some(pid.as_str()));
 
         let prof2 = db2.get_profile(&pid, 20_800).unwrap();
-        assert_eq!(prof2.nickname, "CapooFan");
+        assert_eq!(prof2.nickname, "SoraFan");
         assert_eq!(prof2.points, pts_before_pull);
         assert!(prof2.owned_accessories.contains(&"beanie".to_string()));
         assert_eq!(prof2.cats[0].hat_id.as_deref(), Some("beanie"));

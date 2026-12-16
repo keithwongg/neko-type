@@ -189,172 +189,6 @@ const POSES = {
   ],
 };
 
-// Dedicated chubby 6-legged bugcat silhouette for Legendary "Capu"
-const CAPU_POSES = {
-  idle: [
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oofbofbofboo..',
-      '....oo.oo.oo....',
-      '................',
-      '................',
-    ],
-    [
-      '................',
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oofbofbofboo..',
-      '....oo.oo.oo....',
-      '................',
-      '................',
-    ],
-  ],
-  run: [
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..ofooofboofoo..',
-      '..oo...oo..oo...',
-      '................',
-      '................',
-    ],
-    [
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oofbofbofboo..',
-      '....oo.oo.oo....',
-      '................',
-      '................',
-      '................',
-    ],
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oo.ofboofbo...',
-      '.....oo...oo....',
-      '................',
-      '................',
-    ],
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oofbofbofboo..',
-      '....oo.oo.oo....',
-      '................',
-      '................',
-    ],
-  ],
-  sprint: [
-    [
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..ofooofboofoo..',
-      '..oo...oo..oo...',
-      '................',
-      '................',
-      '................',
-    ],
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '...ofo.ofo.ofo..',
-      '...oo..oo..oo...',
-      '................',
-      '................',
-    ],
-    [
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oo.ofboofbo...',
-      '.....oo...oo....',
-      '................',
-      '................',
-      '................',
-    ],
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffffffo.',
-      '.ofsfsffffkffko.',
-      '.offfffffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oofbofbofboo..',
-      '....oo.oo.oo....',
-      '................',
-      '................',
-    ],
-  ],
-  stumble: [
-    [
-      '................',
-      '........oo..oo..',
-      '..oooooooffoffo.',
-      '.ofsfsffffkffko.',
-      '.ofsfsfffffeefo.',
-      '.offfffffffeefo.',
-      '.offfbbbbbbfffo.',
-      '..oofbofbofboo..',
-      '....oo.oo.oo....',
-      '................',
-      '................',
-      '................',
-    ],
-  ],
-};
-
 const spriteCache = new Map();
 const bongoCache = new Map();
 const outfitMap = new Map();
@@ -383,7 +217,8 @@ export function getOutfitForCat(catId) {
 }
 
 export function getCat(id) {
-  return CAT_ROSTER.find((c) => c.id === id) ?? CAT_ROSTER[0] ?? STARTER_CAT;
+  const key = id === 'capu' ? 'sora' : id;
+  return CAT_ROSTER.find((c) => c.id === key) ?? CAT_ROSTER[0] ?? STARTER_CAT;
 }
 
 function drawRunnerAccessory(octx, acc) {
@@ -649,8 +484,7 @@ export function renderAccessoryPreview(canvas, accessoryId) {
 }
 
 function getOffscreenSprite(pose, frameIndex, cat, outfit = null) {
-  const poseSet = cat.id === 'capu' ? CAPU_POSES : POSES;
-  const frames = poseSet[pose] ?? poseSet.idle;
+  const frames = POSES[pose] ?? POSES.idle;
   const idx = ((frameIndex % frames.length) + frames.length) % frames.length;
   const resolved = outfit ?? outfitMap.get(cat.id) ?? { hat_id: null, necklace_id: null };
   const hatId = resolved.hat_id || '';
@@ -676,15 +510,13 @@ function getOffscreenSprite(pose, frameIndex, cat, outfit = null) {
       }
     }
   }
-  const dx = cat.id === 'capu' ? -1 : 0;
-  const dy = cat.id === 'capu' ? 1 : 0;
   if (hatId) {
-    drawRunnerHat(octx, hatId, dx, 0);
+    drawRunnerHat(octx, hatId, 0, 0);
   } else {
     drawRunnerAccessory(octx, cat.accessory);
   }
   if (neckId) {
-    drawRunnerNecklace(octx, neckId, dx, dy);
+    drawRunnerNecklace(octx, neckId, 0, 0);
   }
 
   spriteCache.set(key, off);
