@@ -384,6 +384,60 @@ pub async fn put_house_layout(
     Ok(with_optional_cookie(OkResponse { ok: true }, cookie))
 }
 
+#[derive(Deserialize)]
+pub struct BuyAccessoryRequest {
+    accessory_id: String,
+}
+
+pub async fn post_buy_accessory(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+    Json(req): Json<BuyAccessoryRequest>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let (pid, cookie) = ensure_player(&db, &headers)?;
+    let total_points = db
+        .buy_accessory(&pid, &req.accessory_id)
+        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    Ok(with_optional_cookie(
+        BuyDecorResponse { total_points },
+        cookie,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct CatOutfitRequest {
+    cat_id: String,
+    hat_id: Option<String>,
+    necklace_id: Option<String>,
+}
+
+pub async fn post_cat_outfit(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+    Json(req): Json<CatOutfitRequest>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let (pid, cookie) = ensure_player(&db, &headers)?;
+    db.set_cat_outfit(
+        &pid,
+        &req.cat_id,
+        req.hat_id.as_deref(),
+        req.necklace_id.as_deref(),
+    )
+    .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    Ok(with_optional_cookie(OkResponse { ok: true }, cookie))
+}
+
+pub async fn get_cat_stats(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let (pid, cookie) = ensure_player(&db, &headers)?;
+    let stats = db
+        .get_cat_stats(&pid)
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    Ok(with_optional_cookie(stats, cookie))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

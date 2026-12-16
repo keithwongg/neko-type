@@ -357,12 +357,29 @@ const CAPU_POSES = {
 
 const spriteCache = new Map();
 const bongoCache = new Map();
+const outfitMap = new Map();
 
 export function hydrateCatalogCats(cats) {
   if (!Array.isArray(cats) || cats.length === 0) return;
   CAT_ROSTER = cats;
   spriteCache.clear();
   bongoCache.clear();
+}
+
+export function hydrateProfileOutfits(ownedCats) {
+  if (!Array.isArray(ownedCats)) return;
+  outfitMap.clear();
+  for (const c of ownedCats) {
+    if (c.hat_id || c.necklace_id) {
+      outfitMap.set(c.cat_id, { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null });
+    }
+  }
+  spriteCache.clear();
+  bongoCache.clear();
+}
+
+export function getOutfitForCat(catId) {
+  return outfitMap.get(catId) ?? { hat_id: null, necklace_id: null };
 }
 
 export function getCat(id) {
@@ -489,11 +506,145 @@ function drawRunnerAccessory(octx, acc) {
   }
 }
 
-function getOffscreenSprite(pose, frameIndex, cat) {
+function drawRunnerHat(octx, hatId, dx = 0, dy = 0) {
+  if (!hatId) return;
+  switch (hatId) {
+    case 'beanie':
+      octx.fillStyle = '#d95d39';
+      octx.fillRect(9 + dx, 1 + dy, 5, 2);
+      octx.fillRect(10 + dx, 0 + dy, 3, 1);
+      octx.fillStyle = '#fff5e4';
+      octx.fillRect(9 + dx, 2 + dy, 5, 1);
+      octx.fillRect(11 + dx, 0 + dy, 1, 1);
+      break;
+    case 'beret':
+      octx.fillStyle = '#7c2d48';
+      octx.fillRect(8 + dx, 1 + dy, 6, 2);
+      octx.fillRect(10 + dx, 0 + dy, 3, 1);
+      octx.fillStyle = '#3b1522';
+      octx.fillRect(11 + dx, 0 + dy, 1, 1);
+      break;
+    case 'straw_hat':
+      octx.fillStyle = '#f2c94c';
+      octx.fillRect(8 + dx, 2 + dy, 7, 1);
+      octx.fillRect(10 + dx, 0 + dy, 3, 2);
+      octx.fillStyle = '#d94854';
+      octx.fillRect(10 + dx, 1 + dy, 3, 1);
+      break;
+    case 'party_hat':
+      octx.fillStyle = '#5b9bd5';
+      octx.fillRect(10 + dx, 1 + dy, 3, 2);
+      octx.fillRect(11 + dx, 0 + dy, 1, 1);
+      octx.fillStyle = '#ff6b9d';
+      octx.fillRect(10 + dx, 2 + dy, 3, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11 + dx, 0 + dy, 1, 1);
+      break;
+    case 'top_hat':
+      octx.fillStyle = '#242730';
+      octx.fillRect(8 + dx, 2 + dy, 7, 1);
+      octx.fillRect(10 + dx, 0 + dy, 3, 2);
+      octx.fillStyle = '#f5b82e';
+      octx.fillRect(10 + dx, 1 + dy, 3, 1);
+      break;
+    case 'witch_hat':
+      octx.fillStyle = '#5b2c87';
+      octx.fillRect(8 + dx, 2 + dy, 7, 1);
+      octx.fillRect(10 + dx, 1 + dy, 3, 1);
+      octx.fillRect(11 + dx, 0 + dy, 2, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11 + dx, 1 + dy, 1, 1);
+      break;
+    case 'chef_hat':
+      octx.fillStyle = '#4a3728';
+      octx.fillRect(9 + dx, 0 + dy, 5, 3);
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(10 + dx, 0 + dy, 3, 2);
+      octx.fillRect(9 + dx, 1 + dy, 5, 1);
+      octx.fillStyle = '#d9cfc1';
+      octx.fillRect(10 + dx, 2 + dy, 3, 1);
+      break;
+    case 'royal_crown':
+      octx.fillStyle = '#f5b82e';
+      octx.fillRect(9 + dx, 1 + dy, 5, 2);
+      octx.fillRect(9 + dx, 0 + dy, 1, 1);
+      octx.fillRect(11 + dx, 0 + dy, 1, 1);
+      octx.fillRect(13 + dx, 0 + dy, 1, 1);
+      octx.fillStyle = '#e0483e';
+      octx.fillRect(11 + dx, 1 + dy, 1, 1);
+      break;
+  }
+}
+
+function drawRunnerNecklace(octx, necklaceId, dx = 0, dy = 0) {
+  if (!necklaceId) return;
+  switch (necklaceId) {
+    case 'red_collar':
+      octx.fillStyle = '#d94854';
+      octx.fillRect(9 + dx, 6 + dy, 4, 1);
+      break;
+    case 'bell_collar':
+      octx.fillStyle = '#d94854';
+      octx.fillRect(9 + dx, 6 + dy, 4, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11 + dx, 7 + dy, 2, 1);
+      break;
+    case 'bowtie':
+      octx.fillStyle = '#e0483e';
+      octx.fillRect(9 + dx, 6 + dy, 4, 1);
+      octx.fillRect(10 + dx, 7 + dy, 2, 1);
+      octx.fillStyle = '#ff8fab';
+      octx.fillRect(11 + dx, 6 + dy, 1, 1);
+      break;
+    case 'scarf_neck':
+      octx.fillStyle = '#d97736';
+      octx.fillRect(8 + dx, 6 + dy, 5, 1);
+      octx.fillRect(8 + dx, 7 + dy, 2, 2);
+      octx.fillStyle = '#fff5e4';
+      octx.fillRect(10 + dx, 6 + dy, 1, 1);
+      octx.fillRect(8 + dx, 8 + dy, 1, 1);
+      break;
+    case 'pearl_necklace':
+      octx.fillStyle = '#8fa4b8';
+      octx.fillRect(9 + dx, 6 + dy, 5, 1);
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(9 + dx, 6 + dy, 1, 1);
+      octx.fillRect(11 + dx, 7 + dy, 1, 1);
+      octx.fillRect(13 + dx, 6 + dy, 1, 1);
+      break;
+    case 'star_pendant':
+      octx.fillStyle = '#483d8b';
+      octx.fillRect(9 + dx, 6 + dy, 4, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11 + dx, 7 + dy, 1, 2);
+      octx.fillRect(10 + dx, 7 + dy, 3, 1);
+      break;
+  }
+}
+
+export function renderAccessoryPreview(canvas, accessoryId) {
+  canvas.width = 16;
+  canvas.height = 12;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, 16, 12);
+  if (!accessoryId) return;
+  const isHat = ['beanie', 'beret', 'straw_hat', 'party_hat', 'top_hat', 'witch_hat', 'chef_hat', 'royal_crown'].includes(accessoryId);
+  if (isHat) {
+    drawRunnerHat(ctx, accessoryId, -3, 4);
+  } else {
+    drawRunnerNecklace(ctx, accessoryId, -3, -1);
+  }
+}
+
+function getOffscreenSprite(pose, frameIndex, cat, outfit = null) {
   const poseSet = cat.id === 'capu' ? CAPU_POSES : POSES;
   const frames = poseSet[pose] ?? poseSet.idle;
   const idx = ((frameIndex % frames.length) + frames.length) % frames.length;
-  const key = `${cat.id}:${pose}:${idx}`;
+  const resolved = outfit ?? outfitMap.get(cat.id) ?? { hat_id: null, necklace_id: null };
+  const hatId = resolved.hat_id || '';
+  const neckId = resolved.necklace_id || '';
+  const key = `${cat.id}:${pose}:${idx}:${hatId}:${neckId}`;
   let off = spriteCache.get(key);
   if (off) return off;
 
@@ -514,7 +665,16 @@ function getOffscreenSprite(pose, frameIndex, cat) {
       }
     }
   }
-  drawRunnerAccessory(octx, cat.accessory);
+  const dx = cat.id === 'capu' ? -1 : 0;
+  const dy = cat.id === 'capu' ? 1 : 0;
+  if (hatId) {
+    drawRunnerHat(octx, hatId, dx, 0);
+  } else {
+    drawRunnerAccessory(octx, cat.accessory);
+  }
+  if (neckId) {
+    drawRunnerNecklace(octx, neckId, dx, dy);
+  }
 
   spriteCache.set(key, off);
   return off;
@@ -524,8 +684,8 @@ export function poseFrameCount(pose) {
   return (POSES[pose] ?? POSES.idle).length;
 }
 
-export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false }) {
-  const sprite = getOffscreenSprite(pose, frame, cat);
+export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false, outfit = null }) {
+  const sprite = getOffscreenSprite(pose, frame, cat, outfit);
   const dx = Math.round(x);
   const dy = Math.round(y);
   if (!flipX) {
@@ -539,14 +699,14 @@ export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 
   ctx.restore();
 }
 
-export function renderCatPreview(canvas, catOrId) {
+export function renderCatPreview(canvas, catOrId, outfit = null) {
   const cat = typeof catOrId === 'string' ? getCat(catOrId) : catOrId;
   canvas.width = SPRITE_W;
   canvas.height = SPRITE_H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
-  drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false });
+  drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false, outfit });
 }
 
 export function renderCatSilhouette(canvas) {
@@ -774,7 +934,116 @@ function drawBongoAccessory(ctx, acc) {
   }
 }
 
-function drawBongoDome(ctx, pal, acc) {
+function drawBongoHat(ctx, hatId) {
+  if (!hatId) return;
+  switch (hatId) {
+    case 'beanie':
+      ctx.fillStyle = '#d95d39';
+      ctx.fillRect(17, 1, 8, 3);
+      ctx.fillRect(19, 0, 4, 1);
+      ctx.fillStyle = '#fff5e4';
+      ctx.fillRect(17, 3, 8, 1);
+      ctx.fillRect(20, 0, 2, 1);
+      break;
+    case 'beret':
+      ctx.fillStyle = '#7c2d48';
+      ctx.fillRect(16, 1, 10, 3);
+      ctx.fillRect(19, 0, 4, 1);
+      ctx.fillStyle = '#3b1522';
+      ctx.fillRect(20, 0, 2, 1);
+      break;
+    case 'straw_hat':
+      ctx.fillStyle = '#f2c94c';
+      ctx.fillRect(15, 3, 12, 2);
+      ctx.fillRect(18, 0, 6, 3);
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(18, 2, 6, 1);
+      break;
+    case 'party_hat':
+      ctx.fillStyle = '#5b9bd5';
+      ctx.fillRect(18, 2, 6, 2);
+      ctx.fillRect(19, 1, 4, 1);
+      ctx.fillRect(20, 0, 2, 1);
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(18, 3, 6, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(20, 0, 2, 1);
+      break;
+    case 'top_hat':
+      ctx.fillStyle = '#242730';
+      ctx.fillRect(16, 3, 10, 1);
+      ctx.fillRect(18, 0, 6, 3);
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(18, 2, 6, 1);
+      break;
+    case 'witch_hat':
+      ctx.fillStyle = '#5b2c87';
+      ctx.fillRect(15, 3, 12, 1);
+      ctx.fillRect(18, 1, 6, 2);
+      ctx.fillRect(20, 0, 3, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(20, 2, 2, 1);
+      break;
+    case 'chef_hat':
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(17, 0, 8, 3);
+      ctx.fillRect(18, 3, 6, 1);
+      ctx.fillStyle = '#d9cfc1';
+      ctx.fillRect(18, 3, 6, 1);
+      break;
+    case 'royal_crown':
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(18, 1, 7, 3);
+      ctx.fillRect(18, 0, 1, 1);
+      ctx.fillRect(21, 0, 1, 1);
+      ctx.fillRect(24, 0, 1, 1);
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(21, 2, 1, 1);
+      break;
+  }
+}
+
+function drawBongoNecklace(ctx, necklaceId) {
+  if (!necklaceId) return;
+  switch (necklaceId) {
+    case 'red_collar':
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(12, 12, 10, 1);
+      break;
+    case 'bell_collar':
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(12, 12, 10, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(16, 13, 2, 2);
+      break;
+    case 'bowtie':
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(14, 12, 6, 2);
+      ctx.fillStyle = '#ff8fab';
+      ctx.fillRect(16, 12, 2, 2);
+      break;
+    case 'scarf_neck':
+      ctx.fillStyle = '#d97736';
+      ctx.fillRect(11, 12, 12, 2);
+      ctx.fillStyle = '#fff5e4';
+      ctx.fillRect(14, 12, 2, 2);
+      ctx.fillRect(19, 12, 2, 2);
+      break;
+    case 'pearl_necklace':
+      ctx.fillStyle = '#ffffff';
+      for (let x = 12; x <= 21; x += 2) ctx.fillRect(x, 12 + (x === 16 || x === 18 ? 1 : 0), 1, 1);
+      break;
+    case 'star_pendant':
+      ctx.fillStyle = '#483d8b';
+      ctx.fillRect(12, 12, 10, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(16, 13, 3, 1);
+      ctx.fillRect(17, 12, 1, 3);
+      break;
+  }
+}
+
+function drawBongoDome(ctx, pal, acc, outfit) {
   const domeRows = [
     [1,  '.............oo..........'],
     [2,  '............offo.........'],
@@ -817,11 +1086,19 @@ function drawBongoDome(ctx, pal, acc) {
   ctx.fillRect(19, 9, 1, 1);
   ctx.fillRect(21, 10, 2, 2);
 
-  drawBongoAccessory(ctx, acc);
+  if (outfit?.hat_id) {
+    drawBongoHat(ctx, outfit.hat_id);
+  } else {
+    drawBongoAccessory(ctx, acc);
+  }
+  if (outfit?.necklace_id) {
+    drawBongoNecklace(ctx, outfit.necklace_id);
+  }
 }
 
 function getBongoSprite(frameName, cat) {
-  const key = `${cat.id}:${frameName}`;
+  const outfit = outfitMap.get(cat.id) ?? { hat_id: null, necklace_id: null };
+  const key = `${cat.id}:${frameName}:${outfit.hat_id || ''}:${outfit.necklace_id || ''}`;
   let off = bongoCache.get(key);
   if (off) return off;
 
@@ -837,7 +1114,7 @@ function getBongoSprite(frameName, cat) {
     ...cat.palette,
   };
 
-  drawBongoDome(octx, pal, cat.accessory);
+  drawBongoDome(octx, pal, cat.accessory, outfit);
 
   octx.fillStyle = pal.o;
   for (let x = 2; x < 34; x++) {

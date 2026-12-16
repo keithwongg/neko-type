@@ -448,6 +448,7 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
         x: pos.x - SPRITE_W / 2,
         y: pos.y - SPRITE_H + 4,
         flipX: pos.flipX,
+        outfit: { hat_id: r.hat_id, necklace_id: r.necklace_id },
       });
 
       // Tiny golden pointer above YOUR cat so you never lose it during overtakes
@@ -530,6 +531,8 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
       if (prev) {
         prev.name = r.name;
         prev.cat_id = r.cat_id;
+        prev.hat_id = r.hat_id || null;
+        prev.necklace_id = r.necklace_id || null;
         prev.serverChars = r.chars;
         prev.wpm = r.wpm;
       } else {
@@ -537,6 +540,8 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
           id: r.id,
           name: r.name,
           cat_id: r.cat_id,
+          hat_id: r.hat_id || null,
+          necklace_id: r.necklace_id || null,
           serverChars: r.chars,
           displayDist: r.chars,
           wpm: r.wpm,

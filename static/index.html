@@ -25,6 +25,7 @@
           <button type="button" class="mode-pill active" data-nav="solo" aria-pressed="true">solo</button>
           <button type="button" class="mode-pill" data-nav="battle" aria-pressed="false">battle</button>
           <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
+          <button type="button" class="mode-pill" data-nav="cats" aria-pressed="false">cats</button>
           <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
           <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">profile</button>
         </nav>
@@ -248,6 +249,71 @@
           <span id="dex-count" class="field-label">1 / 28 discovered</span>
         </div>
         <div id="cat-dex-grid" class="cat-dex-grid"></div>
+      </div>
+    </section>
+
+    <!-- Cats Wardrobe, Accessories & Per-Cat Stats root -->
+    <section id="cats-root" class="cats-root" hidden>
+      <p id="cats-error" class="error-banner" hidden></p>
+
+      <div id="cats-grid-view" class="battle-panel">
+        <div class="waiting-header">
+          <div>
+            <span class="room-badge">YOUR CATS &amp; WARDROBE</span>
+            <p class="room-status">Click any cat to dress it up with hats &amp; necklaces and view its typing stats.</p>
+          </div>
+          <span id="cats-owned-count" class="field-label">1 / 28 owned</span>
+        </div>
+        <div id="cats-owned-grid" class="cat-dex-grid"></div>
+      </div>
+
+      <div id="cats-detail-view" class="battle-panel" hidden>
+        <div class="waiting-header cats-detail-top">
+          <button id="btn-cats-back" type="button" class="btn-secondary">← all cats</button>
+          <div class="cats-detail-actions">
+            <span id="cat-detail-rarity" class="rarity-pill rarity-common">common</span>
+            <button id="btn-cat-detail-equip" type="button" class="btn-primary">equip cat</button>
+          </div>
+        </div>
+
+        <div class="cat-detail-hero">
+          <div class="cat-detail-stage">
+            <canvas id="cat-detail-canvas" class="cat-detail-canvas" aria-hidden="true"></canvas>
+            <button id="btn-cat-pose-toggle" type="button" class="btn-ghost cat-pose-btn">pose: run</button>
+          </div>
+          <div class="cat-detail-info">
+            <h2 id="cat-detail-name" class="cat-detail-name">Mochi</h2>
+            <p id="cat-detail-meta" class="room-status">+1% house bonus · ×1 owned</p>
+            <div class="cat-stats-grid">
+              <div class="kpi-box">
+                <span class="metric-label">tests</span>
+                <span id="cat-kpi-runs" class="kpi-val">0</span>
+              </div>
+              <div class="kpi-box">
+                <span class="metric-label">avg wpm</span>
+                <span id="cat-kpi-avg" class="kpi-val accent">0.0</span>
+              </div>
+              <div class="kpi-box">
+                <span class="metric-label">best wpm</span>
+                <span id="cat-kpi-best" class="kpi-val">0</span>
+              </div>
+              <div class="kpi-box">
+                <span class="metric-label">avg acc</span>
+                <span id="cat-kpi-acc" class="kpi-val">0.0%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="wardrobe-section">
+          <span class="field-label">hats (unlock once · wear on any cat)</span>
+          <div id="cat-hats-grid" class="wardrobe-grid"></div>
+        </div>
+
+        <div class="wardrobe-section">
+          <span class="field-label">necklaces (unlock once · wear on any cat)</span>
+          <div id="cat-necklaces-grid" class="wardrobe-grid"></div>
+        </div>
       </div>
     </section>
 

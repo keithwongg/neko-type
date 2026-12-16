@@ -1,9 +1,10 @@
 import { createEngine } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
-import { createBongoCat, hydrateCatalogCats, renderCatPreview } from './cat-sprites.js';
+import { createBongoCat, hydrateCatalogCats, hydrateProfileOutfits, renderCatPreview } from './cat-sprites.js';
 import { createBattleController, loadSavedCatId } from './battle.js';
 import { createGachaController } from './gacha.js';
+import { createCatsController } from './cats.js';
 import { createHouseController } from './house.js';
 import { createStatsController } from './stats.js';
 
@@ -101,6 +102,7 @@ function renderTopEconomy() {
 
 function applyProfileEverywhere(prof) {
   profileData = prof;
+  hydrateProfileOutfits(prof.cats);
   renderTopEconomy();
   track.setCat(prof.active_cat_id);
   bongoCat.setCat(prof.active_cat_id);
@@ -110,6 +112,7 @@ function applyProfileEverywhere(prof) {
   }
   battle.syncFromProfile(prof);
   gacha.setData(catalogData, prof);
+  cats.setData(catalogData, prof);
   house.setData(catalogData, prof);
   stats.setProfile(prof);
 }
@@ -390,6 +393,11 @@ const gacha = createGachaController({
   onEquipCat: equipCatServer,
 });
 
+const cats = createCatsController({
+  onProfileRefresh: refreshProfile,
+  onEquipCat: equipCatServer,
+});
+
 const house = createHouseController({
   onProfileRefresh: refreshProfile,
 });
@@ -412,6 +420,7 @@ function switchNav(target, roomCode = null) {
 
   if (target !== 'battle') battle.exit();
   if (target !== 'gacha') gacha.hide();
+  if (target !== 'cats') cats.hide();
   if (target !== 'house') house.hide();
   if (target !== 'stats') stats.hide();
   landingRootEl.hidden = target !== 'guide';
@@ -442,6 +451,10 @@ function switchNav(target, roomCode = null) {
   } else if (target === 'gacha') {
     markWelcomeSeen();
     gacha.show();
+    refreshProfile();
+  } else if (target === 'cats') {
+    markWelcomeSeen();
+    cats.show();
     refreshProfile();
   } else if (target === 'house') {
     markWelcomeSeen();

@@ -74,6 +74,8 @@ struct Racer {
     player_id: Option<String>,
     name: String,
     cat_id: String,
+    hat_id: Option<String>,
+    necklace_id: Option<String>,
     is_bot: bool,
     connected: bool,
     chars: u32,
@@ -166,6 +168,8 @@ struct RacerSummary {
     id: String,
     name: String,
     cat_id: String,
+    hat_id: Option<String>,
+    necklace_id: Option<String>,
     is_bot: bool,
     chars: u32,
     wpm: u32,
@@ -185,6 +189,8 @@ pub struct Standing {
     pub id: String,
     pub name: String,
     pub cat_id: String,
+    pub hat_id: Option<String>,
+    pub necklace_id: Option<String>,
     pub is_bot: bool,
     pub net_wpm: u32,
     pub raw_wpm: u32,
@@ -284,6 +290,8 @@ fn room_state_json(inner: &RoomInner, now: Instant, countdown_total: u64) -> Str
             id: r.id.clone(),
             name: r.name.clone(),
             cat_id: r.cat_id.clone(),
+            hat_id: r.hat_id.clone(),
+            necklace_id: r.necklace_id.clone(),
             is_bot: r.is_bot,
             chars: r.chars,
             wpm: r.wpm,
@@ -346,6 +354,8 @@ fn spawn_bot_locked(inner: &mut RoomInner) {
         player_id: None,
         name,
         cat_id,
+        hat_id: None,
+        necklace_id: None,
         is_bot: true,
         connected: true,
         chars: 0,
@@ -368,6 +378,8 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
                     id: r.id.clone(),
                     name: r.name.clone(),
                     cat_id: r.cat_id.clone(),
+                    hat_id: None,
+                    necklace_id: None,
                     is_bot: true,
                     net_wpm: s.net_wpm,
                     raw_wpm: s.raw_wpm,
@@ -382,6 +394,8 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
                     id: r.id.clone(),
                     name: r.name.clone(),
                     cat_id: r.cat_id.clone(),
+                    hat_id: r.hat_id.clone(),
+                    necklace_id: r.necklace_id.clone(),
                     is_bot: false,
                     net_wpm: sub.net_wpm,
                     raw_wpm: sub.raw_wpm,
@@ -398,6 +412,8 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
                     id: r.id.clone(),
                     name: r.name.clone(),
                     cat_id: r.cat_id.clone(),
+                    hat_id: r.hat_id.clone(),
+                    necklace_id: r.necklace_id.clone(),
                     is_bot: false,
                     net_wpm: net_wpm.min(350),
                     raw_wpm: r.wpm.min(350),
@@ -649,16 +665,26 @@ impl RoomHub {
         }
     }
 
-    fn resolve_human_cat(&self, player_id: Option<&str>, raw: &str) -> String {
-        if raw == "mochi" {
-            return "mochi".to_string();
-        }
-        if let Some(pid) = player_id {
+    fn resolve_human_cat(
+        &self,
+        player_id: Option<&str>,
+        raw: &str,
+    ) -> (String, Option<String>, Option<String>) {
+        let cat_id = if raw == "mochi" {
+            "mochi".to_string()
+        } else if let Some(pid) = player_id {
             if self.db.owns_cat(pid, raw) {
-                return raw.to_string();
+                raw.to_string()
+            } else {
+                "mochi".to_string()
             }
-        }
-        "mochi".to_string()
+        } else {
+            "mochi".to_string()
+        };
+        let (hat_id, necklace_id) = player_id
+            .map(|pid| self.db.get_cat_outfit(pid, &cat_id))
+            .unwrap_or((None, None));
+        (cat_id, hat_id, necklace_id)
     }
 
     pub fn is_active_private_room(&self, code: &str) -> bool {
@@ -765,7 +791,7 @@ impl RoomHub {
             return Err("duration_secs must be 30 or 60");
         }
         let style = sanitize_style(race_style);
-        let safe_cat = self.resolve_human_cat(player_id.as_deref(), cat_id);
+        let (safe_cat, hat_id, necklace_id) = self.resolve_human_cat(player_id.as_deref(), cat_id);
         let bucket_key = (duration_secs, style.clone());
         let now = Instant::now();
 
@@ -783,7 +809,7 @@ impl RoomHub {
             if matches!(inner.phase, Phase::Waiting { .. }) && inner.racers.len() < PUBLIC_MAX_RACERS
             {
                 let rx = room.tx.subscribe();
-                let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat);
+                let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
                 let full = inner.racers.len() >= PUBLIC_MAX_RACERS;
                 let state_msg = if full {
                     start_countdown_locked(&mut inner, now, &self.word_pool, self.countdown_secs)
@@ -819,7 +845,7 @@ impl RoomHub {
         let rx = room.tx.subscribe();
         let (racer_id, state_msg) = {
             let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let id = add_human_locked(&mut inner, player_id, name, &safe_cat);
+            let id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
             let msg = room_state_json(&inner, now, self.countdown_secs);
             (id, msg)
         };
@@ -847,7 +873,7 @@ impl RoomHub {
             return Err("duration_secs must be 30 or 60");
         }
         let style = sanitize_style(race_style);
-        let safe_cat = self.resolve_human_cat(player_id.as_deref(), cat_id);
+        let (safe_cat, hat_id, necklace_id) = self.resolve_human_cat(player_id.as_deref(), cat_id);
         let now = Instant::now();
         let (code, room) = {
             let mut hub = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -856,7 +882,7 @@ impl RoomHub {
         let rx = room.tx.subscribe();
         let (racer_id, state_msg) = {
             let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let id = add_human_locked(&mut inner, player_id, name, &safe_cat);
+            let id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
             inner.host_id = Some(id.clone());
             let msg = room_state_json(&inner, now, self.countdown_secs);
             (id, msg)
@@ -880,7 +906,7 @@ impl RoomHub {
         cat_id: &str,
     ) -> JoinResult {
         let code = raw_code.trim().to_ascii_uppercase();
-        let safe_cat = self.resolve_human_cat(player_id.as_deref(), cat_id);
+        let (safe_cat, hat_id, necklace_id) = self.resolve_human_cat(player_id.as_deref(), cat_id);
         let room = {
             let hub = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             hub.rooms.get(&code).cloned()
@@ -906,7 +932,7 @@ impl RoomHub {
         }
 
         let rx = room.tx.subscribe();
-        let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat);
+        let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
         if inner.host_id.is_none() {
             inner.host_id = Some(racer_id.clone());
         }
@@ -1029,10 +1055,13 @@ impl RoomHub {
                         .iter()
                         .find(|r| r.id == racer_id)
                         .and_then(|r| r.player_id.clone());
-                    let safe_cat = self.resolve_human_cat(pid.as_deref(), &cat_id);
+                    let (safe_cat, hat_id, necklace_id) =
+                        self.resolve_human_cat(pid.as_deref(), &cat_id);
                     if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
                         r.name = sanitize_name(&name);
                         r.cat_id = safe_cat;
+                        r.hat_id = hat_id;
+                        r.necklace_id = necklace_id;
                         bcast = Some(room_state_json(&inner, now, self.countdown_secs));
                     }
                 }
@@ -1168,6 +1197,8 @@ fn add_human_locked(
     player_id: Option<String>,
     name: &str,
     cat_id: &str,
+    hat_id: Option<String>,
+    necklace_id: Option<String>,
 ) -> String {
     inner.next_racer_num += 1;
     let id = format!("p{}", inner.next_racer_num);
@@ -1176,6 +1207,8 @@ fn add_human_locked(
         player_id,
         name: sanitize_name(name),
         cat_id: cat_id.to_string(),
+        hat_id,
+        necklace_id,
         is_bot: false,
         connected: true,
         chars: 0,

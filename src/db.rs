@@ -98,6 +98,16 @@ pub struct OwnedCat {
     pub cat_id: String,
     pub count: u32,
     pub in_house: bool,
+    pub hat_id: Option<String>,
+    pub necklace_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CatStatsRow {
+    pub runs: u32,
+    pub avg_wpm: f64,
+    pub best_wpm: u32,
+    pub avg_accuracy: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,6 +128,7 @@ pub struct ProfilePayload {
     pub is_synced: bool,
     pub sync_code: Option<String>,
     pub cats: Vec<OwnedCat>,
+    pub owned_accessories: Vec<String>,
     pub owned_decor: HashMap<String, u32>,
     pub owned_walls: Vec<String>,
     pub owned_floors: Vec<String>,
@@ -228,7 +239,16 @@ CREATE TABLE IF NOT EXISTS player_cats (
     count         INTEGER NOT NULL DEFAULT 1,
     in_house      INTEGER NOT NULL DEFAULT 0,
     discovered_at INTEGER NOT NULL,
+    hat_id        TEXT,
+    necklace_id   TEXT,
     PRIMARY KEY (player_id, cat_id)
+);
+
+CREATE TABLE IF NOT EXISTS player_accessories (
+    player_id    TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    accessory_id TEXT NOT NULL,
+    purchased_at INTEGER NOT NULL,
+    PRIMARY KEY (player_id, accessory_id)
 );
 
 CREATE TABLE IF NOT EXISTS player_decor (
@@ -292,8 +312,10 @@ impl Db {
         .map_err(|e| format!("sqlite pragmas: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("sqlite schema: {e}"))?;
-        // Idempotent migration for pre-existing DBs created before sync_code column existed
+        // Idempotent migrations for pre-existing DBs
         let _ = conn.execute("ALTER TABLE players ADD COLUMN sync_code TEXT", []);
+        let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN hat_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN necklace_id TEXT", []);
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -397,6 +419,19 @@ impl Db {
         .unwrap_or(false)
     }
 
+    pub fn get_cat_outfit(&self, player_id: &str, cat_id: &str) -> (Option<String>, Option<String>) {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT hat_id, necklace_id FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
+            params![player_id, cat_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or((None, None))
+    }
+
     pub fn get_profile(&self, player_id: &str, today_days: i64) -> Result<ProfilePayload, &'static str> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let today = format_utc_date(today_days);
@@ -452,7 +487,7 @@ impl Db {
         };
 
         let mut cats_stmt = conn
-            .prepare("SELECT cat_id, count, in_house FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
+            .prepare("SELECT cat_id, count, in_house, hat_id, necklace_id FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
             .map_err(|_| "db query failed")?;
         let cats: Vec<OwnedCat> = cats_stmt
             .query_map(params![player_id], |r| {
@@ -460,8 +495,19 @@ impl Db {
                     cat_id: r.get(0)?,
                     count: r.get(1)?,
                     in_house: r.get::<_, i64>(2)? != 0,
+                    hat_id: r.get(3)?,
+                    necklace_id: r.get(4)?,
                 })
             })
+            .map_err(|_| "db query failed")?
+            .filter_map(Result::ok)
+            .collect();
+
+        let mut acc_stmt = conn
+            .prepare("SELECT accessory_id FROM player_accessories WHERE player_id = ?1 ORDER BY purchased_at ASC")
+            .map_err(|_| "db query failed")?;
+        let owned_accessories: Vec<String> = acc_stmt
+            .query_map(params![player_id], |r| r.get(0))
             .map_err(|_| "db query failed")?
             .filter_map(Result::ok)
             .collect();
@@ -522,6 +568,7 @@ impl Db {
             is_synced: row.has_sync,
             sync_code: row.sync_code,
             cats,
+            owned_accessories,
             owned_decor,
             owned_walls,
             owned_floors,
@@ -729,6 +776,8 @@ impl Db {
                         cat_id: r.get(0)?,
                         count: r.get(1)?,
                         in_house: true,
+                        hat_id: None,
+                        necklace_id: None,
                     })
                 })
                 .map_err(|_| "db query failed")?
@@ -1072,6 +1121,8 @@ impl Db {
                 cat_id: id.clone(),
                 count: 1,
                 in_house: true,
+                hat_id: None,
+                necklace_id: None,
             })
             .collect();
         Ok(compute_house_bonus_pct(&dummy, house_tier))
@@ -1238,6 +1289,141 @@ impl Db {
         }
         tx.commit().map_err(|_| "db commit failed")?;
         Ok(())
+    }
+
+    pub fn buy_accessory(&self, player_id: &str, accessory_id: &str) -> Result<u32, &'static str> {
+        let def = catalog::find_accessory(accessory_id).ok_or("unknown accessory")?;
+        let now = unix_secs_now();
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let already: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM player_accessories WHERE player_id = ?1 AND accessory_id = ?2",
+                params![player_id, def.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?;
+        if already.is_some() {
+            return Err("accessory already owned");
+        }
+
+        let points: u32 = tx
+            .query_row(
+                "SELECT points FROM players WHERE id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "player not found")?;
+        if points < def.cost {
+            return Err("not enough Neko Points");
+        }
+        let new_points = points - def.cost;
+
+        tx.execute(
+            "UPDATE players SET points = ?1 WHERE id = ?2",
+            params![new_points, player_id],
+        )
+        .map_err(|_| "db update failed")?;
+
+        tx.execute(
+            "INSERT INTO player_accessories (player_id, accessory_id, purchased_at) VALUES (?1, ?2, ?3)",
+            params![player_id, def.id, now],
+        )
+        .map_err(|_| "db insert failed")?;
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(new_points)
+    }
+
+    pub fn set_cat_outfit(
+        &self,
+        player_id: &str,
+        cat_id: &str,
+        hat_id: Option<&str>,
+        necklace_id: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let owns_cat: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
+                params![player_id, cat_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?;
+        if owns_cat.is_none() {
+            return Err("cat not owned");
+        }
+
+        for (slot, maybe_id) in [("hat", hat_id), ("necklace", necklace_id)] {
+            if let Some(acc_id) = maybe_id {
+                let def = catalog::find_accessory(acc_id).ok_or("unknown accessory")?;
+                if def.slot != slot {
+                    return Err("accessory slot mismatch");
+                }
+                let owned: Option<i64> = tx
+                    .query_row(
+                        "SELECT 1 FROM player_accessories WHERE player_id = ?1 AND accessory_id = ?2",
+                        params![player_id, acc_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|_| "db query failed")?;
+                if owned.is_none() {
+                    return Err("accessory not owned");
+                }
+            }
+        }
+
+        tx.execute(
+            "UPDATE player_cats SET hat_id = ?1, necklace_id = ?2 WHERE player_id = ?3 AND cat_id = ?4",
+            params![hat_id, necklace_id, player_id, cat_id],
+        )
+        .map_err(|_| "db update failed")?;
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(())
+    }
+
+    pub fn get_cat_stats(&self, player_id: &str) -> Result<HashMap<String, CatStatsRow>, &'static str> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn
+            .prepare(
+                "SELECT cat_id, COUNT(*), COALESCE(AVG(net_wpm), 0.0), COALESCE(MAX(net_wpm), 0), COALESCE(AVG(accuracy), 0.0)
+                 FROM run_history
+                 WHERE player_id = ?1
+                 GROUP BY cat_id",
+            )
+            .map_err(|_| "cat stats query failed")?;
+        let mut out = HashMap::new();
+        let rows = stmt
+            .query_map(params![player_id], |r| {
+                let avg_wpm: f64 = r.get(2)?;
+                let avg_acc: f64 = r.get(4)?;
+                Ok((
+                    r.get::<_, String>(0)?,
+                    CatStatsRow {
+                        runs: r.get(1)?,
+                        avg_wpm: (avg_wpm * 10.0).round() / 10.0,
+                        best_wpm: r.get(3)?,
+                        avg_accuracy: (avg_acc * 10.0).round() / 10.0,
+                    },
+                ))
+            })
+            .map_err(|_| "cat stats query failed")?;
+        for row in rows.flatten() {
+            out.insert(row.0, row.1);
+        }
+        Ok(out)
     }
 }
 
@@ -1407,5 +1593,44 @@ mod tests {
             Placement { item_id: "cushion".into(), zone: "floor".into(), gx: 2, gy: 0 },
         ];
         assert!(db.save_house_layout(&pid, "matcha", "oak", &too_many).is_err());
+    }
+
+    #[test]
+    fn cat_accessories_outfits_and_per_cat_stats_work() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+        db.credit_run_reward(&pid, 500, log("solo", 30, 80, 96.0), 20_800).unwrap();
+        db.credit_run_reward(&pid, 100, log("battle", 60, 100, 98.0), 20_800).unwrap();
+
+        // Buying a hat & necklace succeeds; duplicate buy rejected
+        let pts_after_hat = db.buy_accessory(&pid, "beanie").unwrap();
+        assert!(db.buy_accessory(&pid, "beanie").is_err());
+        let pts_after_neck = db.buy_accessory(&pid, "bell_collar").unwrap();
+        assert_eq!(pts_after_hat - pts_after_neck, 100);
+
+        // Slot mismatch & unowned accessories rejected
+        assert!(db.set_cat_outfit(&pid, "mochi", Some("bell_collar"), None).is_err());
+        assert!(db.set_cat_outfit(&pid, "mochi", None, Some("beanie")).is_err());
+        assert!(db.set_cat_outfit(&pid, "mochi", Some("royal_crown"), None).is_err());
+        assert!(db.set_cat_outfit(&pid, "capu", Some("beanie"), None).is_err());
+
+        // Equipping owned hat + necklace persists on profile & get_cat_outfit
+        db.set_cat_outfit(&pid, "mochi", Some("beanie"), Some("bell_collar")).unwrap();
+        assert_eq!(
+            db.get_cat_outfit(&pid, "mochi"),
+            (Some("beanie".to_string()), Some("bell_collar".to_string()))
+        );
+        let prof = db.get_profile(&pid, 20_800).unwrap();
+        assert_eq!(prof.owned_accessories, vec!["beanie", "bell_collar"]);
+        assert_eq!(prof.cats[0].hat_id.as_deref(), Some("beanie"));
+        assert_eq!(prof.cats[0].necklace_id.as_deref(), Some("bell_collar"));
+
+        // Per-cat typing stats aggregate cleanly from run_history
+        let stats = db.get_cat_stats(&pid).unwrap();
+        let mochi = stats.get("mochi").unwrap();
+        assert_eq!(mochi.runs, 2);
+        assert_eq!(mochi.avg_wpm, 90.0);
+        assert_eq!(mochi.best_wpm, 100);
+        assert_eq!(mochi.avg_accuracy, 97.0);
     }
 }

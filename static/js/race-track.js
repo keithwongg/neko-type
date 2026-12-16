@@ -76,6 +76,8 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       if (prev) {
         prev.name = r.name;
         prev.cat_id = r.cat_id;
+        prev.hat_id = r.hat_id || null;
+        prev.necklace_id = r.necklace_id || null;
         prev.is_bot = r.is_bot;
         prev.serverChars = r.chars;
         prev.wpm = r.wpm;
@@ -84,6 +86,8 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
           id: r.id,
           name: r.name,
           cat_id: r.cat_id,
+          hat_id: r.hat_id || null,
+          necklace_id: r.necklace_id || null,
           is_bot: r.is_bot,
           serverChars: r.chars,
           displayChars: r.chars,
@@ -346,6 +350,7 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
         x: catX,
         y: catY,
         flipX: false,
+        outfit: { hat_id: r.hat_id, necklace_id: r.necklace_id },
       });
 
       // Tiny sweat-drop above player's cat on typo

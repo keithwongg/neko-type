@@ -84,6 +84,14 @@ pub struct DecorDef {
     pub cost: u32,
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub struct AccessoryDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub slot: &'static str,
+    pub cost: u32,
+}
+
 pub const CATS: &[CatDef] = &[
     // Common (6 cats, 55% pull rate, +1% house bonus)
     CatDef {
@@ -379,6 +387,25 @@ pub const DECOR_ITEMS: &[DecorDef] = &[
     DecorDef { id: "fairy_lights", name: "Fairy Lights", zone: "wall", cost: 150 },
 ];
 
+pub const ACCESSORIES: &[AccessoryDef] = &[
+    // 8 Hats
+    AccessoryDef { id: "beanie", name: "Cozy Beanie", slot: "hat", cost: 80 },
+    AccessoryDef { id: "beret", name: "Cafe Beret", slot: "hat", cost: 100 },
+    AccessoryDef { id: "straw_hat", name: "Sun Straw Hat", slot: "hat", cost: 120 },
+    AccessoryDef { id: "party_hat", name: "Party Cone", slot: "hat", cost: 120 },
+    AccessoryDef { id: "top_hat", name: "Dapper Top Hat", slot: "hat", cost: 160 },
+    AccessoryDef { id: "witch_hat", name: "Starry Witch Hat", slot: "hat", cost: 200 },
+    AccessoryDef { id: "chef_hat", name: "Bakery Chef Hat", slot: "hat", cost: 220 },
+    AccessoryDef { id: "royal_crown", name: "Mini Gold Crown", slot: "hat", cost: 320 },
+    // 6 Necklaces
+    AccessoryDef { id: "red_collar", name: "Classic Collar", slot: "necklace", cost: 70 },
+    AccessoryDef { id: "bell_collar", name: "Golden Bell", slot: "necklace", cost: 100 },
+    AccessoryDef { id: "bowtie", name: "Cozy Bowtie", slot: "necklace", cost: 120 },
+    AccessoryDef { id: "scarf_neck", name: "Knit Scarf", slot: "necklace", cost: 150 },
+    AccessoryDef { id: "pearl_necklace", name: "Pearl Strand", slot: "necklace", cost: 220 },
+    AccessoryDef { id: "star_pendant", name: "Starlight Pendant", slot: "necklace", cost: 280 },
+];
+
 pub fn find_cat(id: &str) -> Option<&'static CatDef> {
     CATS.iter().find(|c| c.id == id)
 }
@@ -397,6 +424,10 @@ pub fn find_floor_theme(id: &str) -> Option<&'static ThemeDef> {
 
 pub fn find_decor(id: &str) -> Option<&'static DecorDef> {
     DECOR_ITEMS.iter().find(|d| d.id == id)
+}
+
+pub fn find_accessory(id: &str) -> Option<&'static AccessoryDef> {
+    ACCESSORIES.iter().find(|a| a.id == id)
 }
 
 fn pick_cat_of_rarity<R: Rng + ?Sized>(rarity: Rarity, rng: &mut R) -> &'static CatDef {
@@ -466,6 +497,7 @@ pub struct CatalogPayload {
     pub wall_themes: &'static [ThemeDef],
     pub floor_themes: &'static [ThemeDef],
     pub decor_items: &'static [DecorDef],
+    pub accessories: &'static [AccessoryDef],
     pub gacha: GachaMeta,
 }
 
@@ -476,6 +508,7 @@ pub fn full_catalog() -> CatalogPayload {
         wall_themes: WALL_THEMES,
         floor_themes: FLOOR_THEMES,
         decor_items: DECOR_ITEMS,
+        accessories: ACCESSORIES,
         gacha: GachaMeta {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,
@@ -521,5 +554,8 @@ mod tests {
         assert!(find_cat("capu").is_some());
         assert_eq!(HOUSE_TIERS.len(), 4);
         assert_eq!(DECOR_ITEMS.len(), 12);
+        assert_eq!(ACCESSORIES.len(), 14);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 8);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "necklace").count(), 6);
     }
 }
