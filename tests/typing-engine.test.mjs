@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createEngine, scoreRun, MAX_EXTRA_CHARS } from '../static/js/typing-engine.js';
+
+test('starts only on first valid character and guards double-space', () => {
+  const eng = createEngine(['cat', 'jump', 'soft'], 30);
+  assert.equal(eng.getSnapshot(0).status, 'idle');
+  assert.equal(eng.handleSpace(100).advanced, false);
+  assert.equal(eng.handleChar(' ', 100).accepted, false);
+  assert.equal(eng.getSnapshot(100).status, 'idle');
+
+  assert.deepEqual(eng.handleChar('c', 1000), { accepted: true, error: false });
+  assert.equal(eng.getSnapshot(1000).status, 'running');
+  assert.equal(eng.handleChar('a', 1100).error, false);
+  assert.equal(eng.handleChar('t', 1200).error, false);
+  assert.equal(eng.handleSpace(1300).advanced, true);
+  // Double-space on empty word must be ignored
+  assert.equal(eng.handleSpace(1350).advanced, false);
+  assert.equal(eng.getSnapshot(1350).activeIndex, 1);
+});
+
+test('backspace locks clean previous words but allows stepping back into errored words', () => {
+  const eng = createEngine(['cat', 'jump', 'soft'], 30);
+  for (const ch of 'cat') eng.handleChar(ch, 1000);
+  eng.handleSpace(1100);
+  // Previous word 'cat' was clean -> cannot step back
+  assert.deepEqual(eng.handleBackspace(), { changed: false, steppedBack: false });
+
+  // Type errored word 'jamp' and advance
+  for (const ch of 'jamp') eng.handleChar(ch, 1200);
+  eng.handleSpace(1300);
+  assert.equal(eng.getSnapshot(1300).activeIndex, 2);
+
+  // Can step back into errored word 'jamp'
+  assert.deepEqual(eng.handleBackspace(), { changed: true, steppedBack: true });
+  assert.equal(eng.getSnapshot(1300).activeIndex, 1);
+
+  // Alt/Ctrl+Backspace clears active word in one stroke
+  assert.deepEqual(eng.handleDeleteWord(), { changed: true, steppedBack: false });
+  assert.equal(eng.getSnapshot(1300).typed[1], '');
+});
+
+test('caps extra characters and keeps track progress monotonic on mistakes', () => {
+  const eng = createEngine(['cat', 'dog'], 30);
+  for (const ch of 'cat') eng.handleChar(ch, 1000);
+  const progressBefore = eng.getSnapshot(1000).trackChars;
+  assert.equal(progressBefore, 3);
+
+  for (let i = 0; i < MAX_EXTRA_CHARS; i++) {
+    assert.equal(eng.handleChar('x', 1050).accepted, true);
+  }
+  // +11th extra char rejected
+  assert.equal(eng.handleChar('x', 1060).accepted, false);
+  // Track progress never went backward despite mistake
+  assert.equal(eng.getSnapshot(1060).trackChars, 3);
+});
+
+test('tick finishes test at duration and matches canonical Rust scoring formula', () => {
+  const words = ['cat', 'jump', 'soft', 'warm'];
+  const eng = createEngine(words, 30);
+  for (const ch of 'cat') eng.handleChar(ch, 1000);
+  eng.handleSpace(1500);
+  for (const ch of 'jamp') eng.handleChar(ch, 2000);
+  eng.handleSpace(2500);
+  for (const ch of 'so') eng.handleChar(ch, 3000);
+  eng.handleSpace(3500);
+  for (const ch of 'wa') eng.handleChar(ch, 4000);
+
+  assert.equal(eng.tick(15_000), false);
+  assert.equal(eng.tick(31_000), true);
+  assert.equal(eng.getSnapshot(31_000).status, 'finished');
+  assert.equal(eng.getSnapshot(31_000).wpmSamples.length, 30);
+
+  const sub = eng.getSubmission('r1');
+  assert.deepEqual(sub.completed_words, ['cat', 'jamp', 'so']);
+  assert.equal(sub.current_word, 'wa');
+
+  // Verify parity with Rust score_run unit test case
+  const res = scoreRun(words, 30, ['cat', 'jamp', 'so'], 'wa', 30_000, { correct: 11, incorrect: 3 });
+  assert.deepEqual(res, {
+    net_wpm: 2,
+    raw_wpm: 6,
+    accuracy: 78.6,
+    chars: { correct: 10, incorrect: 1, extra: 0, missed: 2 },
+    laps: 0.04,
+    points_preview: 2,
+  });
+});

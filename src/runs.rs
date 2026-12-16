@@ -1,0 +1,510 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::Json;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+
+use crate::words;
+
+const RUN_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+const MAX_ACTIVE_RUNS: usize = 10_000;
+const MAX_EXTRA_CHARS: usize = 10;
+const MAX_NET_WPM: u32 = 350;
+const LAP_CHARS: f64 = 150.0;
+
+struct RunRecord {
+    words: Vec<String>,
+    duration_secs: u16,
+    created_at: Instant,
+}
+
+// ponytail: global Mutex<HashMap> for Phase 1 in-memory runs; replace with SQLite in Phase 3
+pub struct RunStore {
+    word_pool: Vec<&'static str>,
+    runs: Mutex<HashMap<String, RunRecord>>,
+    max_entries: usize,
+    ttl: Duration,
+}
+
+impl RunStore {
+    pub fn new() -> Self {
+        Self::with_limits(MAX_ACTIVE_RUNS, RUN_TTL)
+    }
+
+    fn with_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            word_pool: words::load_words(),
+            runs: Mutex::new(HashMap::new()),
+            max_entries,
+            ttl,
+        }
+    }
+
+    pub fn create_run(&self, duration_secs: u16, now: Instant) -> Result<(String, Vec<String>), &'static str> {
+        let count = words::batch_size(duration_secs).ok_or("duration_secs must be 30 or 60")?;
+        let mut rng = rand::thread_rng();
+        let batch = words::generate_batch(&self.word_pool, count, &mut rng);
+        let mut id_bytes = [0u8; 16];
+        rng.fill_bytes(&mut id_bytes);
+        let run_id = hex_lower(&id_bytes);
+
+        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        evict_stale_and_overflow(&mut map, now, self.ttl, self.max_entries);
+        map.insert(
+            run_id.clone(),
+            RunRecord {
+                words: batch.clone(),
+                duration_secs,
+                created_at: now,
+            },
+        );
+        Ok((run_id, batch))
+    }
+
+    fn take_run(&self, run_id: &str, now: Instant) -> Option<RunRecord> {
+        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        let record = map.remove(run_id)?;
+        if now.saturating_duration_since(record.created_at) > self.ttl {
+            return None;
+        }
+        Some(record)
+    }
+}
+
+fn evict_stale_and_overflow(
+    map: &mut HashMap<String, RunRecord>,
+    now: Instant,
+    ttl: Duration,
+    max_entries: usize,
+) {
+    map.retain(|_, rec| now.saturating_duration_since(rec.created_at) <= ttl);
+    if map.len() < max_entries {
+        return;
+    }
+    // ponytail: O(n log n) oldest-eviction only triggers at 10k active runs; swap to VecDeque/SQLite if cap is routinely hit
+    let mut keys_by_age: Vec<(Instant, String)> = map
+        .iter()
+        .map(|(k, v)| (v.created_at, k.clone()))
+        .collect();
+    keys_by_age.sort_by_key(|(ts, _)| *ts);
+    let to_remove = map.len() - max_entries + 1;
+    for (_, key) in keys_by_age.into_iter().take(to_remove) {
+        map.remove(&key);
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[derive(Serialize)]
+pub struct HealthResponse {
+    status: &'static str,
+}
+
+#[derive(Deserialize)]
+pub struct StartRunRequest {
+    duration_secs: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct StartRunResponse {
+    pub run_id: String,
+    pub duration_secs: u16,
+    pub words: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+pub struct Keystrokes {
+    pub correct: u32,
+    pub incorrect: u32,
+}
+
+#[derive(Deserialize)]
+pub struct FinishRunRequest {
+    pub run_id: String,
+    pub completed_words: Vec<String>,
+    pub current_word: String,
+    pub elapsed_ms: u64,
+    pub keystrokes: Keystrokes,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct CharStats {
+    pub correct: u32,
+    pub incorrect: u32,
+    pub extra: u32,
+    pub missed: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct FinishRunResponse {
+    pub net_wpm: u32,
+    pub raw_wpm: u32,
+    pub accuracy: f64,
+    pub chars: CharStats,
+    pub laps: f64,
+    pub points_preview: u32,
+}
+
+#[derive(Serialize)]
+pub struct ErrorResponse {
+    error: &'static str,
+}
+
+fn api_error(status: StatusCode, error: &'static str) -> (StatusCode, Json<ErrorResponse>) {
+    (status, Json(ErrorResponse { error }))
+}
+
+pub async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse { status: "ok" })
+}
+
+pub async fn start_run(
+    State(store): State<Arc<RunStore>>,
+    Json(req): Json<StartRunRequest>,
+) -> Result<Json<StartRunResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let (run_id, words) = store
+        .create_run(req.duration_secs, Instant::now())
+        .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
+    Ok(Json(StartRunResponse {
+        run_id,
+        duration_secs: req.duration_secs,
+        words,
+    }))
+}
+
+pub async fn finish_run(
+    State(store): State<Arc<RunStore>>,
+    Json(req): Json<FinishRunRequest>,
+) -> Result<Json<FinishRunResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let record = store
+        .take_run(&req.run_id, Instant::now())
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "run not found or expired"))?;
+    let scored = score_run(&record.words, record.duration_secs, &req)
+        .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
+    Ok(Json(scored))
+}
+
+fn is_valid_typed_word(word: &str, target_len: usize) -> bool {
+    word.len() <= target_len + MAX_EXTRA_CHARS && word.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+// ponytail: Phase 1 trusts elapsed_ms within duration window & keystroke counts; Phase 3 economy should add start-ping/timing checks before persisting points
+pub fn score_run(
+    target_words: &[String],
+    duration_secs: u16,
+    req: &FinishRunRequest,
+) -> Result<FinishRunResponse, &'static str> {
+    if req.completed_words.len() > target_words.len() {
+        return Err("completed_words exceeds word list");
+    }
+    let finished_early = req.completed_words.len() == target_words.len();
+    if finished_early && !req.current_word.is_empty() {
+        return Err("current_word must be empty when all words are completed");
+    }
+
+    let duration_ms = u64::from(duration_secs) * 1000;
+    let min_ms = if finished_early { 1_000 } else { duration_ms - 500 };
+    let max_ms = duration_ms + 2_500;
+    if req.elapsed_ms < min_ms || req.elapsed_ms > max_ms {
+        return Err("elapsed_ms outside valid range");
+    }
+
+    let total_ks = req
+        .keystrokes
+        .correct
+        .checked_add(req.keystrokes.incorrect)
+        .ok_or("keystrokes overflow")?;
+    if total_ks > u32::from(duration_secs) * 90 {
+        return Err("keystrokes exceeds sanity limit");
+    }
+
+    let mut chars = CharStats {
+        correct: 0,
+        incorrect: 0,
+        extra: 0,
+        missed: 0,
+    };
+    let mut wpm_correct_chars: u32 = 0;
+
+    for (target, typed) in target_words.iter().zip(req.completed_words.iter()) {
+        if !is_valid_typed_word(typed, target.len()) {
+            return Err("invalid completed word");
+        }
+        let t_bytes = target.as_bytes();
+        let y_bytes = typed.as_bytes();
+        let common = t_bytes.len().min(y_bytes.len());
+        for i in 0..common {
+            if t_bytes[i] == y_bytes[i] {
+                chars.correct += 1;
+            } else {
+                chars.incorrect += 1;
+            }
+        }
+        if y_bytes.len() > t_bytes.len() {
+            chars.extra += (y_bytes.len() - t_bytes.len()) as u32;
+        } else if y_bytes.len() < t_bytes.len() {
+            chars.missed += (t_bytes.len() - y_bytes.len()) as u32;
+        }
+        if typed == target {
+            wpm_correct_chars += target.len() as u32 + 1;
+        }
+    }
+
+    if !req.current_word.is_empty() {
+        let target = &target_words[req.completed_words.len()];
+        if !is_valid_typed_word(&req.current_word, target.len()) {
+            return Err("invalid current word");
+        }
+        let t_bytes = target.as_bytes();
+        let y_bytes = req.current_word.as_bytes();
+        let common = t_bytes.len().min(y_bytes.len());
+        for i in 0..common {
+            if t_bytes[i] == y_bytes[i] {
+                chars.correct += 1;
+            } else {
+                chars.incorrect += 1;
+            }
+        }
+        if y_bytes.len() > t_bytes.len() {
+            chars.extra += (y_bytes.len() - t_bytes.len()) as u32;
+        }
+        if target.starts_with(&req.current_word) {
+            wpm_correct_chars += req.current_word.len() as u32;
+        }
+    }
+
+    let minutes = if finished_early {
+        req.elapsed_ms as f64 / 60_000.0
+    } else {
+        f64::from(duration_secs) / 60.0
+    };
+
+    let net_wpm = ((f64::from(wpm_correct_chars) / 5.0) / minutes).round() as u32;
+    if net_wpm > MAX_NET_WPM {
+        return Err("net_wpm exceeds sanity ceiling");
+    }
+    let raw_wpm = ((f64::from(total_ks) / 5.0) / minutes).round() as u32;
+    let accuracy = if total_ks == 0 {
+        0.0
+    } else {
+        ((f64::from(req.keystrokes.correct) / f64::from(total_ks)) * 1000.0).round() / 10.0
+    };
+    let laps = ((f64::from(wpm_correct_chars) / LAP_CHARS) * 100.0).round() / 100.0;
+    let multiplier = if duration_secs == 60 { 2.0 } else { 1.0 };
+    let points_preview = if net_wpm == 0 || accuracy < 50.0 {
+        0
+    } else {
+        (f64::from(net_wpm) * (accuracy / 100.0) * multiplier)
+            .round()
+            .max(1.0) as u32
+    };
+
+    Ok(FinishRunResponse {
+        net_wpm,
+        raw_wpm,
+        accuracy,
+        chars,
+        laps,
+        points_preview,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn scores_perfect_and_partial_runs_canonically() {
+        let target = words(&["cat", "jump", "soft", "warm"]);
+        let req = FinishRunRequest {
+            run_id: "r1".into(),
+            completed_words: words(&["cat", "jamp", "so"]),
+            current_word: "wa".into(),
+            elapsed_ms: 30_000,
+            keystrokes: Keystrokes {
+                correct: 11,
+                incorrect: 3,
+            },
+        };
+        let res = score_run(&target, 30, &req).unwrap();
+        // "cat" exact -> 4 chars; "jamp" mismatch -> 0; "so" missed 2 -> 0; "wa" prefix -> 2; total wpm_correct_chars = 6
+        assert_eq!(res.net_wpm, 2); // (6 / 5) / 0.5 = 2.4 -> 2
+        assert_eq!(res.raw_wpm, 6); // (14 / 5) / 0.5 = 5.6 -> 6
+        assert_eq!(res.accuracy, 78.6);
+        assert_eq!(
+            res.chars,
+            CharStats {
+                correct: 10,   // cat(3) + jmp(3) + so(2) + wa(2)
+                incorrect: 1,  // a vs u
+                extra: 0,
+                missed: 2,     // ft in "soft"; "rm" in in-progress "warm" is NOT missed
+            }
+        );
+        assert_eq!(res.laps, 0.04);
+        assert_eq!(res.points_preview, 2);
+    }
+
+    #[test]
+    fn applies_60s_multiplier_and_low_accuracy_zero_points() {
+        let target = words(&["cat"; 40]);
+        let req_60 = FinishRunRequest {
+            run_id: "r".into(),
+            completed_words: words(&["cat"; 25]),
+            current_word: String::new(),
+            elapsed_ms: 60_000,
+            keystrokes: Keystrokes {
+                correct: 100,
+                incorrect: 0,
+            },
+        };
+        let res_60 = score_run(&target, 60, &req_60).unwrap();
+        // 25 * 4 = 100 chars -> 20 WPM -> 20 * 1.0 * 2.0 = 40 points
+        assert_eq!(res_60.net_wpm, 20);
+        assert_eq!(res_60.points_preview, 40);
+
+        let low_acc = FinishRunRequest {
+            run_id: "r".into(),
+            completed_words: words(&["cat"; 5]),
+            current_word: String::new(),
+            elapsed_ms: 30_000,
+            keystrokes: Keystrokes {
+                correct: 10,
+                incorrect: 15,
+            },
+        };
+        assert_eq!(score_run(&target, 30, &low_acc).unwrap().points_preview, 0);
+    }
+
+    #[test]
+    fn rejects_invalid_inputs_and_extra_char_overflow() {
+        let target = words(&["cat", "dog"]);
+        let bad_extra = FinishRunRequest {
+            run_id: "r".into(),
+            completed_words: words(&["catxxxxxxxxxxx"]), // +11 > +10 cap
+            current_word: String::new(),
+            elapsed_ms: 30_000,
+            keystrokes: Keystrokes {
+                correct: 3,
+                incorrect: 11,
+            },
+        };
+        assert!(score_run(&target, 30, &bad_extra).is_err());
+
+        let bad_ascii = FinishRunRequest {
+            run_id: "r".into(),
+            completed_words: words(&["cat "]),
+            current_word: String::new(),
+            elapsed_ms: 30_000,
+            keystrokes: Keystrokes {
+                correct: 3,
+                incorrect: 1,
+            },
+        };
+        assert!(score_run(&target, 30, &bad_ascii).is_err());
+
+        let bad_time = FinishRunRequest {
+            run_id: "r".into(),
+            completed_words: words(&["cat"]),
+            current_word: String::new(),
+            elapsed_ms: 5_000,
+            keystrokes: Keystrokes {
+                correct: 4,
+                incorrect: 0,
+            },
+        };
+        assert!(score_run(&target, 30, &bad_time).is_err());
+    }
+
+    #[test]
+    fn evicts_expired_and_oldest_runs_at_capacity() {
+        let store = RunStore::with_limits(2, Duration::from_secs(60));
+        let t0 = Instant::now();
+        let (id1, _) = store.create_run(30, t0).unwrap();
+        let (id2, _) = store.create_run(30, t0 + Duration::from_secs(10)).unwrap();
+        let (id3, _) = store.create_run(30, t0 + Duration::from_secs(20)).unwrap();
+        // id1 evicted by capacity cap of 2
+        assert!(store.take_run(&id1, t0 + Duration::from_secs(25)).is_none());
+        // id2 expired after 60s TTL
+        assert!(store.take_run(&id2, t0 + Duration::from_secs(75)).is_none());
+        // id3 still valid at t0 + 75 (age 55s <= 60s)
+        assert!(store.take_run(&id3, t0 + Duration::from_secs(75)).is_some());
+    }
+
+    #[tokio::test]
+    async fn api_start_finish_and_replay_rejection() {
+        let app = crate::build_app(Arc::new(RunStore::new()), "static");
+
+        let start_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"duration_secs":30}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(start_res.status(), StatusCode::OK);
+        let bytes = to_bytes(start_res.into_body(), usize::MAX).await.unwrap();
+        let started: StartRunResponse = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(started.words.len(), 180);
+
+        let finish_payload = serde_json::json!({
+            "run_id": started.run_id,
+            "completed_words": [started.words[0], started.words[1]],
+            "current_word": "",
+            "elapsed_ms": 30000,
+            "keystrokes": { "correct": 12, "incorrect": 0 }
+        })
+        .to_string();
+
+        let finish_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(finish_payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(finish_res.status(), StatusCode::OK);
+
+        // Replaying the same run_id must return 404
+        let replay_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(finish_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay_res.status(), StatusCode::NOT_FOUND);
+    }
+}

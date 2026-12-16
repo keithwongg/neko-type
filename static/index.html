@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neko Type</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">=^._.^=</span>
+        <span class="brand-name">neko type</span>
+      </div>
+      <nav class="mode-toggle" aria-label="Test duration">
+        <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
+        <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
+      </nav>
+    </header>
+
+    <section class="track-wrap" aria-label="Cat training track">
+      <canvas id="track-canvas" class="track-canvas"></canvas>
+      <div id="track-badge" class="track-badge">MOCHI · LAPS 0</div>
+    </section>
+
+    <div class="error-row">
+      <p id="error-banner" class="error-banner" hidden></p>
+      <button id="retry-btn" type="button" class="btn-secondary" hidden>Retry</button>
+    </div>
+
+    <section id="typing-section" class="typing-section">
+      <div class="hud-row">
+        <span id="timer" class="hud-timer">30</span>
+        <span id="live-wpm" class="hud-wpm"></span>
+      </div>
+
+      <div id="typing-stage" class="typing-stage">
+        <input
+          id="typing-input"
+          class="hidden-input"
+          type="text"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-label="Type the words shown"
+        />
+        <div class="words-viewport">
+          <div id="words-inner" class="words-inner"></div>
+          <div id="caret" class="caret" aria-hidden="true"></div>
+        </div>
+        <div id="focus-overlay" class="focus-overlay" hidden>
+          Click or press any key to focus
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <button id="restart-btn" type="button" class="btn-restart" title="Restart test (Tab + Enter)">
+          ↻ restart
+        </button>
+        <span class="shortcut-hint">tab + enter to restart</span>
+      </div>
+    </section>
+
+    <section id="results-card" class="results-card" hidden>
+      <div class="results-hero">
+        <div class="metric-big">
+          <span class="metric-label">wpm</span>
+          <span id="res-wpm" class="metric-value accent">0</span>
+        </div>
+        <div class="metric-big">
+          <span class="metric-label">acc</span>
+          <span id="res-acc" class="metric-value">0%</span>
+        </div>
+        <div class="metric-big">
+          <span class="metric-label">neko points</span>
+          <span id="res-points" class="metric-value points">+0</span>
+          <span class="metric-sub">preview · saved in phase 3</span>
+        </div>
+      </div>
+
+      <div id="res-chart" class="results-chart"></div>
+
+      <div class="results-grid">
+        <div class="metric-small">
+          <span class="metric-label">raw wpm</span>
+          <span id="res-raw" class="metric-sm-value">0</span>
+        </div>
+        <div class="metric-small">
+          <span class="metric-label">characters (ok/err/ext/miss)</span>
+          <span id="res-chars" class="metric-sm-value">0 / 0 / 0 / 0</span>
+        </div>
+        <div class="metric-small">
+          <span class="metric-label">cat laps</span>
+          <span id="res-laps" class="metric-sm-value">0.00</span>
+        </div>
+      </div>
+
+      <p id="res-note" class="results-note" hidden></p>
+
+      <div class="results-actions">
+        <button id="next-test-btn" type="button" class="btn-primary">next test ↻</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
