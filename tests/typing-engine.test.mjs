@@ -145,3 +145,25 @@ test('smart backspace steps back across correct words to fix an earlier wrong wo
   // Now all prior words are clean -> backspace locks again
   assert.deepEqual(eng.handleBackspace(), { changed: false, steppedBack: false });
 });
+
+test('timed 10s duel short quote auto-finishes on exact final character and scores by elapsed time', () => {
+  const words = ['Quiet', 'cats', 'win.'];
+  const eng = createEngine(words, 10);
+  eng.startNow(1000);
+  for (const ch of 'Quiet') eng.handleChar(ch, 1500);
+  eng.handleSpace(2000);
+  for (const ch of 'cats') eng.handleChar(ch, 3000);
+  eng.handleSpace(3500);
+  for (const ch of 'win') assert.equal(eng.handleChar(ch, 5000).finished, undefined);
+  const last = eng.handleChar('.', 6000);
+  assert.equal(last.finished, true);
+  assert.equal(eng.getSnapshot(6000).status, 'finished');
+  const sub = eng.getSubmission('duel-r1');
+  assert.deepEqual(sub.completed_words, words);
+  assert.equal(sub.current_word, '');
+  assert.equal(sub.elapsed_ms, 5000);
+  const res = eng.getLocalResult();
+  // (6 + 5 + 5) = 16 chars / 5 = 3.2 words in 5s (1/12 min) -> 38.4 -> 38 WPM, 100% acc
+  assert.equal(res.net_wpm, 38);
+  assert.equal(res.accuracy, 100);
+});

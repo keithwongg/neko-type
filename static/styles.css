@@ -233,7 +233,7 @@ body.is-typing .topbar {
   background: #dde5cc;
 }
 
-.race-wrap-nyan {
+.race-wrap-space {
   background: #141526;
 }
 
@@ -281,12 +281,212 @@ body.is-typing .topbar {
   pointer-events: none;
 }
 
-.race-wrap-nyan .track-badge {
+.race-wrap-space .track-badge,
+.race-wrap-city .track-badge {
   left: auto;
   right: 10px;
   color: #eef0ff;
   background: rgba(20, 21, 38, 0.85);
   border-color: rgba(255, 255, 255, 0.16);
+}
+
+.race-wrap-beach {
+  background: #74c5e8;
+}
+
+.race-wrap-beach .track-badge {
+  left: auto;
+  right: 10px;
+  color: #3b2b20;
+  background: rgba(255, 250, 242, 0.92);
+  border-color: var(--border);
+}
+
+.race-wrap-beach .race-lane-label {
+  background: rgba(255, 250, 242, 0.92);
+  border-color: rgba(74, 55, 40, 0.35);
+  color: #2b1e16;
+}
+
+.race-wrap-beach .race-lane-label.is-you {
+  background: var(--accent);
+  border-color: #2b1e16;
+  color: #fffaf2;
+}
+
+.race-wrap-beach .race-lane-wpm {
+  color: #6b523e;
+}
+
+.race-wrap-beach .race-lane-label.is-you .race-lane-wpm {
+  color: #ffe8c8;
+}
+
+.race-wrap-city {
+  background: #15132e;
+}
+
+.race-wrap-duel {
+  background: #1b1530;
+}
+
+/* 1v1 Cat Duel Arena HUD & Round Banner */
+.duel-stage {
+  position: relative;
+}
+
+.duel-hud {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.duel-fighter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(20, 15, 34, 0.82);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 5px 8px;
+  min-width: 0;
+}
+
+.duel-fighter-left {
+  border-color: rgba(255, 209, 102, 0.45);
+}
+
+.duel-fighter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.duel-name {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fffaf2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duel-fighter-left .duel-name {
+  color: #ffd166;
+}
+
+.duel-hp-text {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #dfe4ff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.duel-hp-bar {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  height: 7px;
+}
+
+.duel-hp-bar-right {
+  direction: rtl;
+}
+
+.duel-hp-pip {
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  transition: background-color 180ms ease;
+}
+
+.duel-hp-pip.filled {
+  background: #5ec76a;
+}
+
+.duel-hp-bar-right .duel-hp-pip.filled {
+  background: #e85d6c;
+}
+
+.duel-hp-pip.filled.low {
+  background: #f59e0b;
+}
+
+.duel-hp-pip.lost {
+  background: #fff5c2;
+}
+
+.duel-prog-track {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.duel-prog-fill {
+  height: 100%;
+  width: 0%;
+  background: #ffd166;
+  transition: width 120ms linear;
+}
+
+.duel-prog-fill-right {
+  margin-left: auto;
+  background: #ff86bc;
+}
+
+.duel-round-badge {
+  align-self: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fff6d6;
+  background: rgba(28, 20, 48, 0.9);
+  border: 1.5px solid rgba(255, 209, 102, 0.55);
+  border-radius: 6px;
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+
+.duel-banner {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fffaf2;
+  background: rgba(22, 16, 38, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
+}
+
+.duel-banner.is-crit {
+  color: #2b1e16;
+  background: #ffe05c;
+  border-color: #fff7cf;
+}
+
+.duel-banner.is-ko {
+  border-color: #ff6b7a;
+}
+
+.duel-banner[hidden] {
+  display: none;
 }
 
 .track-laps-strip {
@@ -627,8 +827,54 @@ body.is-typing .controls-row {
 .host-controls[hidden],
 .style-picker-row[hidden],
 .style-picker-section[hidden],
+.duel-mode-card[hidden],
+.battle-inline-field[hidden],
 .track-wrap[hidden] {
   display: none;
+}
+
+.battle-mode-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.battle-mode-bar {
+  width: fit-content;
+}
+
+.duel-mode-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.duel-preview-canvas {
+  width: 168px;
+  flex-shrink: 0;
+}
+
+.duel-mode-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.duel-mode-rules {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--subtle);
+}
+
+.duel-mode-rules strong {
+  color: var(--text);
 }
 
 .style-picker-section {
@@ -2761,6 +3007,14 @@ body.is-typing .controls-row {
   border-color: var(--border);
 }
 
+html.cb-mode .duel-hp-pip.filled {
+  background: #38bdf8;
+}
+
+html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
+  background: #f59e0b;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -2799,5 +3053,18 @@ body.is-typing .controls-row {
   }
   .cat-detail-info {
     width: 100%;
+  }
+  .duel-mode-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .duel-hud {
+    gap: 5px;
+    top: 5px;
+    left: 6px;
+    right: 6px;
+  }
+  .duel-fighter {
+    padding: 4px 6px;
   }
 }

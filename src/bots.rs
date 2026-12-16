@@ -95,8 +95,24 @@ pub struct BotFinalScore {
     pub points_preview: u32,
 }
 
-pub fn finalize_bot_score(bot: &BotState, duration_secs: u16) -> BotFinalScore {
-    let minutes = f64::from(duration_secs) / 60.0;
+pub fn new_duel_bot_state<R: Rng + ?Sized>(rng: &mut R) -> BotState {
+    let accuracy = if rng.gen_range(0..100) < 20 {
+        100.0
+    } else {
+        rng.gen_range(93.0..=98.5)
+    };
+    BotState {
+        base_wpm: rng.gen_range(46.0..=74.0),
+        accuracy,
+        phase: rng.gen_range(0.0..std::f64::consts::TAU),
+        freq: rng.gen_range(0.5..=0.9),
+        pause_phase: rng.gen_range(0.0..std::f64::consts::TAU),
+        chars_f64: 0.0,
+    }
+}
+
+pub fn finalize_bot_score_with_elapsed(bot: &BotState, elapsed_secs: f64, duration_secs: u16) -> BotFinalScore {
+    let minutes = elapsed_secs.max(1.0) / 60.0;
     let net_chars = bot.chars_f64.round();
     let net_wpm = ((net_chars / 5.0) / minutes).round() as u32;
     let accuracy = (bot.accuracy * 10.0).round() / 10.0;
@@ -121,6 +137,10 @@ pub fn finalize_bot_score(bot: &BotState, duration_secs: u16) -> BotFinalScore {
         laps,
         points_preview,
     }
+}
+
+pub fn finalize_bot_score(bot: &BotState, duration_secs: u16) -> BotFinalScore {
+    finalize_bot_score_with_elapsed(bot, f64::from(duration_secs), duration_secs)
 }
 
 #[cfg(test)]

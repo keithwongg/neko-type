@@ -3,7 +3,278 @@ import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W } from './cat-sprit
 const W = 360;
 const H = 128;
 const STAR_COUNT = 34;
-const SPARK_COUNT = 32;
+const SPARK_COUNT = 36;
+
+export function normalizeRaceTheme(style) {
+  if (style === 'beach' || style === 'city' || style === 'space') return style;
+  return 'space';
+}
+
+function drawPalmTree(ctx, x, baseY) {
+  // Curved pixel trunk
+  ctx.fillStyle = '#7a4f2d';
+  ctx.fillRect(x, baseY - 12, 2, 4);
+  ctx.fillRect(x + 1, baseY - 8, 2, 4);
+  ctx.fillRect(x + 2, baseY - 4, 2, 5);
+  ctx.fillStyle = '#9c683d';
+  ctx.fillRect(x, baseY - 12, 1, 4);
+  ctx.fillRect(x + 1, baseY - 8, 1, 4);
+  // Lush pixel fronds
+  ctx.fillStyle = '#2d7d46';
+  ctx.fillRect(x - 6, baseY - 13, 6, 2);
+  ctx.fillRect(x - 7, baseY - 11, 3, 2);
+  ctx.fillRect(x + 2, baseY - 13, 6, 2);
+  ctx.fillRect(x + 6, baseY - 11, 3, 2);
+  ctx.fillStyle = '#4fb35e';
+  ctx.fillRect(x - 4, baseY - 15, 5, 2);
+  ctx.fillRect(x + 1, baseY - 15, 5, 2);
+  ctx.fillRect(x - 2, baseY - 16, 6, 2);
+  // Tiny coconuts
+  ctx.fillStyle = '#5c381e';
+  ctx.fillRect(x - 1, baseY - 12, 2, 2);
+  ctx.fillRect(x + 1, baseY - 11, 2, 2);
+}
+
+function drawBeachUmbrella(ctx, x, baseY) {
+  ctx.fillStyle = '#6b4d35';
+  ctx.fillRect(x + 4, baseY - 8, 1, 9);
+  ctx.fillStyle = '#e55959';
+  ctx.fillRect(x, baseY - 10, 9, 3);
+  ctx.fillRect(x + 1, baseY - 11, 7, 1);
+  ctx.fillStyle = '#fff9ed';
+  ctx.fillRect(x + 2, baseY - 10, 2, 3);
+  ctx.fillRect(x + 6, baseY - 10, 2, 3);
+  ctx.fillRect(x + 3, baseY - 11, 3, 1);
+}
+
+export function drawRaceBackdrop(ctx, theme, scrollDist, animTime, stars = null) {
+  if (theme === 'beach') {
+    // Sunny sky gradient bands
+    ctx.fillStyle = '#74c5e8';
+    ctx.fillRect(0, 0, W, 10);
+    ctx.fillStyle = '#9cdcf2';
+    ctx.fillRect(0, 10, W, 6);
+
+    // Pixel sun
+    ctx.fillStyle = '#fff2b2';
+    ctx.fillRect(315, 3, 10, 10);
+    ctx.fillStyle = '#ffd966';
+    ctx.fillRect(317, 5, 6, 6);
+
+    // Drifting clouds
+    const cloudShift = Math.floor(scrollDist * 0.12) % (W + 40);
+    for (const [cx, cy, cw] of [[42, 4, 18], [156, 6, 22], [248, 3, 16], [340, 7, 18]]) {
+      let x = cx - cloudShift;
+      if (x < -26) x += W + 40;
+      ctx.fillStyle = '#fffdf7';
+      ctx.fillRect(x, cy + 2, cw, 3);
+      ctx.fillRect(x + 3, cy, cw - 6, 3);
+      ctx.fillStyle = '#dff3fb';
+      ctx.fillRect(x + 1, cy + 4, cw - 2, 1);
+    }
+
+    // Turquoise ocean + animated whitecaps
+    ctx.fillStyle = '#259ab8';
+    ctx.fillRect(0, 16, W, 6);
+    ctx.fillStyle = '#47bed1';
+    ctx.fillRect(0, 22, W, 5);
+    const waveShift = Math.floor(scrollDist * 0.45);
+    ctx.fillStyle = '#e5fbff';
+    for (let i = 0; i < 16; i++) {
+      const wx = ((i * 29 - waveShift) % (W + 24) + (W + 24)) % (W + 24) - 12;
+      const wy = 18 + (i % 3) * 3;
+      const bob = Math.sin(animTime * 4 + i) > 0 ? 0 : 1;
+      ctx.fillRect(wx, wy + bob, 6 + (i % 3) * 2, 1);
+    }
+
+    // Frothy surf edge & wet shoreline sand
+    const foamPhase = Math.floor(animTime * 4);
+    ctx.fillStyle = '#f0fcff';
+    for (let x = 0; x < W; x += 6) {
+      const bump = ((Math.floor(x / 6) + foamPhase) & 1) === 0 ? 0 : 1;
+      ctx.fillRect(x, 26 + bump, 6, 2);
+    }
+    ctx.fillStyle = '#d9b576';
+    ctx.fillRect(0, 28, W, 3);
+
+    // Wide sunlit golden beach sand
+    ctx.fillStyle = '#f3d79e';
+    ctx.fillRect(0, 31, W, H - 31);
+    ctx.fillStyle = '#eccb8c';
+    for (let sy = 44; sy < H; sy += 24) {
+      ctx.fillRect(0, sy, W, 12);
+    }
+
+    // Scrolling coastal palms & beach umbrellas along the upper shore
+    const shoreShift = Math.floor(scrollDist * 0.55);
+    for (let i = 0; i < 5; i++) {
+      const px = ((i * 84 - shoreShift) % (W + 60) + (W + 60)) % (W + 60) - 24;
+      if (i % 2 === 0) drawPalmTree(ctx, px, 29);
+      else drawBeachUmbrella(ctx, px, 30);
+    }
+
+    // Scrolling seashells, pebbles & tiny starfish on the sand
+    const sandShift = Math.floor(scrollDist * 0.95);
+    for (let i = 0; i < 14; i++) {
+      const sx = ((i * 31 - sandShift) % (W + 20) + (W + 20)) % (W + 20) - 10;
+      const sy = 36 + ((i * 23) % (H - 42));
+      if (i % 5 === 0) {
+        // Tiny pixel starfish
+        ctx.fillStyle = '#e27456';
+        ctx.fillRect(sx, sy, 3, 1);
+        ctx.fillRect(sx + 1, sy - 1, 1, 3);
+      } else if (i % 3 === 0) {
+        // Pink shell
+        ctx.fillStyle = '#f09ba3';
+        ctx.fillRect(sx, sy, 3, 2);
+        ctx.fillStyle = '#ffe2e5';
+        ctx.fillRect(sx + 1, sy, 1, 1);
+      } else {
+        // Warm sand pebble
+        ctx.fillStyle = '#cfa968';
+        ctx.fillRect(sx, sy, 2, 1);
+      }
+    }
+    return;
+  }
+
+  if (theme === 'city') {
+    // Twilight indigo-purple sky
+    ctx.fillStyle = '#15132e';
+    ctx.fillRect(0, 0, W, 14);
+    ctx.fillStyle = '#231b46';
+    ctx.fillRect(0, 14, W, 12);
+    ctx.fillStyle = '#3c255c';
+    ctx.fillRect(0, 26, W, 8);
+
+    // Pixel full moon & subtle sky stars
+    ctx.fillStyle = 'rgba(255, 240, 191, 0.16)';
+    ctx.fillRect(175, 2, 10, 10);
+    ctx.fillStyle = '#fff0bf';
+    ctx.fillRect(178, 3, 4, 8);
+    ctx.fillRect(176, 5, 8, 4);
+    ctx.fillStyle = '#a8b0e6';
+    for (const [sx, sy] of [[24, 5], [76, 8], [134, 4], [224, 7], [268, 5], [312, 9]]) {
+      ctx.fillRect(sx, sy, 1, 1);
+    }
+
+    // Far skyline parallax
+    const farShift = Math.floor(scrollDist * 0.16);
+    const farBuildings = [
+      [0, 18, 22], [20, 12, 18], [36, 20, 24], [58, 10, 20], [76, 17, 26],
+      [100, 14, 18], [116, 22, 22], [136, 11, 24], [158, 19, 20], [176, 15, 26],
+    ];
+    for (let rep = 0; rep < 3; rep++) {
+      for (const [bx, bh, bw] of farBuildings) {
+        const x = rep * 202 + bx - (farShift % 202);
+        if (x + bw < 0 || x > W) continue;
+        ctx.fillStyle = '#20183d';
+        ctx.fillRect(x, 34 - bh, bw, bh);
+      }
+    }
+
+    // Near skyline parallax with lit amber / cyan / pink windows
+    const nearShift = Math.floor(scrollDist * 0.38);
+    const nearBuildings = [
+      [0, 24, 24, '#ffd170'], [26, 18, 20, '#6ce5ff'], [48, 28, 22, '#ff86bc'],
+      [72, 16, 26, '#ffd170'], [100, 25, 22, '#6ce5ff'], [124, 20, 24, '#ffd170'],
+      [150, 27, 22, '#ff86bc'], [174, 19, 24, '#6ce5ff'],
+    ];
+    const span = 200;
+    const blinkOn = Math.floor(animTime * 2) % 2 === 0;
+    for (let rep = 0; rep < 3; rep++) {
+      for (let idx = 0; idx < nearBuildings.length; idx++) {
+        const [bx, bh, bw, winCol] = nearBuildings[idx];
+        const x = rep * span + bx - (nearShift % span);
+        if (x + bw < -4 || x > W + 4) continue;
+        const topY = 34 - bh;
+        ctx.fillStyle = '#121024';
+        ctx.fillRect(x, topY, bw, bh);
+        ctx.fillStyle = '#28244a';
+        ctx.fillRect(x, topY, bw, 1);
+        // Rooftop antenna beacon on tall towers
+        if (bh >= 25) {
+          ctx.fillStyle = '#4e527a';
+          ctx.fillRect(x + Math.floor(bw / 2), topY - 4, 1, 4);
+          ctx.fillStyle = blinkOn ? '#ff5c77' : '#6e2636';
+          ctx.fillRect(x + Math.floor(bw / 2), topY - 5, 1, 1);
+        }
+        // Pixel window grid
+        ctx.fillStyle = winCol;
+        for (let wy = topY + 3; wy < 31; wy += 4) {
+          for (let wx = x + 3; wx < x + bw - 3; wx += 4) {
+            if (((wx + wy + idx) % 3) !== 0) {
+              ctx.fillRect(wx, wy, 2, 2);
+            }
+          }
+        }
+      }
+    }
+
+    // Sidewalk curb & glowing streetlamps
+    ctx.fillStyle = '#4a4e6d';
+    ctx.fillRect(0, 34, W, 3);
+    ctx.fillStyle = '#7379a3';
+    ctx.fillRect(0, 34, W, 1);
+
+    const lampShift = Math.floor(scrollDist * 0.72);
+    for (let i = 0; i < 6; i++) {
+      const lx = ((i * 76 - lampShift) % (W + 40) + (W + 40)) % (W + 40) - 20;
+      ctx.fillStyle = '#62688c';
+      ctx.fillRect(lx, 23, 2, 12);
+      ctx.fillRect(lx + 1, 22, 4, 1);
+      ctx.fillStyle = '#ffe599';
+      ctx.fillRect(lx + 3, 23, 3, 2);
+      ctx.fillStyle = 'rgba(255, 226, 140, 0.14)';
+      ctx.fillRect(lx, 25, 9, 12);
+    }
+
+    // Night boulevard asphalt
+    ctx.fillStyle = '#24263a';
+    ctx.fillRect(0, 37, W, H - 37);
+    ctx.fillStyle = '#2c2f47';
+    ctx.fillRect(0, 37, W, 2);
+    ctx.fillStyle = '#1b1d2e';
+    ctx.fillRect(0, H - 3, W, 3);
+
+    // Neon road dashes scrolling fast
+    const dashShift = Math.floor(scrollDist * 1.15);
+    ctx.fillStyle = '#494e73';
+    for (let ry = 58; ry < H - 8; ry += 22) {
+      for (let x = -(dashShift % 22); x < W; x += 22) {
+        ctx.fillRect(x, ry, 10, 1);
+      }
+    }
+    return;
+  }
+
+  // Space theme (default)
+  ctx.fillStyle = '#141526';
+  ctx.fillRect(0, 0, W, H);
+  const starList = stars || Array.from({ length: STAR_COUNT }, (_, i) => ({
+    x: ((i * 53 - Math.floor(scrollDist * (i % 2 === 1 ? 1.0 : 0.45))) % W + W) % W,
+    y: 5 + ((i * 29) % (H - 10)),
+    layer: i % 2,
+    phase: i * 0.7,
+  }));
+  for (let i = 0; i < starList.length; i++) {
+    const st = starList[i];
+    const sx = Math.round(st.x);
+    const sy = Math.round(st.y);
+    const twinkle = Math.sin(animTime * 4.5 + st.phase);
+    if (st.layer === 0) {
+      ctx.fillStyle = twinkle > 0 ? '#54588a' : '#35385c';
+      ctx.fillRect(sx, sy, 1, 1);
+    } else {
+      ctx.fillStyle = twinkle > 0.2 ? '#fff4d6' : '#9aa3d9';
+      ctx.fillRect(sx, sy, 1, 1);
+      if (twinkle > 0.35) {
+        ctx.fillRect(sx - 1, sy, 3, 1);
+        ctx.fillRect(sx, sy - 1, 1, 3);
+      }
+    }
+  }
+}
 
 export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
   canvas.width = W;
@@ -11,15 +282,15 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
-  // Parallax twinkling pixel stars
+  // Parallax twinkling pixel stars for Space theme
   const stars = Array.from({ length: STAR_COUNT }, (_, i) => ({
     x: ((i * 53) % W),
     y: 5 + ((i * 29) % (H - 10)),
-    layer: i % 2, // 0 = distant dot, 1 = brighter twinkle cross
+    layer: i % 2,
     phase: i * 0.7,
   }));
 
-  // Pooled rainbow star sparkles
+  // Pooled trail sparkles / sea-foam / neon embers
   const sparks = Array.from({ length: SPARK_COUNT }, () => ({
     alive: false,
     x: 0,
@@ -31,21 +302,31 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
     color: '#ffffff',
   }));
 
+  let theme = 'space';
   let youId = null;
   let racing = false;
   let localTrackChars = 0;
   let localLiveWpm = 0;
   let localStumbleMs = 0;
-  let racers = new Map(); // id -> { id, name, cat_id, is_bot, serverChars, displayChars, wpm, order }
+  let racers = new Map();
   let racerOrder = [];
 
   let animTime = 0;
+  let scrollDist = 0;
   let sparkCooldown = 0;
   let rafId = null;
   let lastFrameMs = 0;
   let active = false;
   let lastLabelKey = '';
   const labelNodes = [];
+
+  function setTheme(nextTheme) {
+    const normalized = normalizeRaceTheme(nextTheme);
+    if (theme !== normalized) {
+      theme = normalized;
+      lastLabelKey = '';
+    }
+  }
 
   function spawnSpark(x, y, vx, vy, color, maxLife = 0.35) {
     for (let i = 0; i < SPARK_COUNT; i++) {
@@ -132,14 +413,18 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
     lastLabelKey = '';
   }
 
-  function drawRainbowTrail(cat, catX, catY, bandH, waveTick) {
-    const colors = cat.trail;
+  function drawTrail(cat, catX, catY, bandH, waveTick) {
+    const colors = theme === 'beach'
+      ? [cat.trail[0], '#54d0e0', '#fff7df']
+      : theme === 'city'
+        ? [cat.trail[0], '#6ce5ff', '#ff7eb6']
+        : cat.trail;
     const totalH = colors.length * bandH;
-    const startY = Math.round(catY + (SPRITE_H - totalH) / 2);
+    const startY = Math.round(catY + (SPRITE_H - totalH) / 2) + (theme === 'space' ? 0 : 2);
     const tailX = Math.round(catX + 3);
     const segW = 6;
 
-    // Grid-aligned stepped rainbow streaming unbroken all the way back to x = 0
+    // Grid-aligned stepped ribbon streaming unbroken all the way back to x = 0
     let xEnd = tailX;
     while (xEnd > 0) {
       const col = Math.floor((xEnd - 1) / segW);
@@ -156,7 +441,7 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
 
   function syncLaneLabels(visible, topPad, laneH) {
     if (!labelsEl) return;
-    let key = `${visible.length}|${racing ? 1 : 0}`;
+    let key = `${theme}|${visible.length}|${racing ? 1 : 0}`;
     for (let i = 0; i < visible.length; i++) {
       const r = visible[i];
       key += `|${r.id}:${r.name}:${r.id === youId ? 1 : 0}:${racing ? r.effectiveWpm : 0}`;
@@ -198,7 +483,6 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
 
     const all = racerOrder.map((id) => racers.get(id)).filter(Boolean);
 
-    // Interpolate displayChars smoothly
     let leaderChars = 0;
     let leaderWpm = 0;
     for (const r of all) {
@@ -211,18 +495,20 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       if (wpm > leaderWpm) leaderWpm = wpm;
     }
 
-    // Compute live ranking (used for badge and Spotlight mode when >6 racers)
     const ranked = [...all].sort((a, b) => (b.displayChars - a.displayChars) || a.id.localeCompare(b.id));
     const youRank = ranked.findIndex((r) => r.id === youId) + 1;
     if (rankBadgeEl) {
       if (all.length > 0 && youRank > 0) {
         rankBadgeEl.textContent = `RANK #${youRank} / ${all.length}`;
       } else {
-        rankBadgeEl.textContent = 'NYAN BATTLE';
+        rankBadgeEl.textContent = theme === 'beach'
+          ? 'BEACH BATTLE'
+          : theme === 'city'
+            ? 'CITY BATTLE'
+            : 'SPACE BATTLE';
       }
     }
 
-    // Select visible lanes: all racers up to 6; Spotlight (Top 4 + You) for 7+
     let visible;
     let spotlightSplit = false;
     if (all.length <= 6) {
@@ -238,36 +524,22 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       }
     }
 
-    // Deep space background
-    ctx.fillStyle = '#141526';
-    ctx.fillRect(0, 0, W, H);
-
-    // Parallax scrolling pixel stars
     const scrollBase = racing ? 24 + leaderWpm * 1.15 : 14;
-    for (let i = 0; i < STAR_COUNT; i++) {
-      const st = stars[i];
-      st.x -= scrollBase * (st.layer === 1 ? 1.0 : 0.45) * dt;
-      if (st.x < -3) {
-        st.x = W + 2;
-        st.y = 4 + ((i * 37 + Math.floor(animTime * 11)) % (H - 8));
-      }
-      const sx = Math.round(st.x);
-      const sy = Math.round(st.y);
-      const twinkle = Math.sin(animTime * 4.5 + st.phase);
-      if (st.layer === 0) {
-        ctx.fillStyle = twinkle > 0 ? '#54588a' : '#35385c';
-        ctx.fillRect(sx, sy, 1, 1);
-      } else {
-        ctx.fillStyle = twinkle > 0.2 ? '#fff4d6' : '#9aa3d9';
-        ctx.fillRect(sx, sy, 1, 1);
-        if (twinkle > 0.35) {
-          ctx.fillRect(sx - 1, sy, 3, 1);
-          ctx.fillRect(sx, sy - 1, 1, 3);
+    scrollDist += scrollBase * dt;
+
+    if (theme === 'space') {
+      for (let i = 0; i < STAR_COUNT; i++) {
+        const st = stars[i];
+        st.x -= scrollBase * (st.layer === 1 ? 1.0 : 0.45) * dt;
+        if (st.x < -3) {
+          st.x = W + 2;
+          st.y = 4 + ((i * 37 + Math.floor(animTime * 11)) % (H - 8));
         }
       }
     }
+    drawRaceBackdrop(ctx, theme, scrollDist, animTime, theme === 'space' ? stars : null);
 
-    // Update sparkles
+    // Update sparkles / foam / neon dust
     for (let i = 0; i < SPARK_COUNT; i++) {
       const s = sparks[i];
       if (!s.alive) continue;
@@ -285,9 +557,10 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
     ctx.globalAlpha = 1;
 
     const count = Math.max(1, visible.length);
-    const topPad = 8;
-    const laneH = (H - topPad * 2) / count;
-    const bandH = count <= 4 ? 2 : 1;
+    const topPad = theme === 'city' ? 37 : theme === 'beach' ? 31 : 8;
+    const bottomPad = theme === 'space' ? 8 : 3;
+    const laneH = (H - topPad - bottomPad) / count;
+    const bandH = count <= 4 ? (theme === 'space' ? 2 : 1) : 1;
     const waveTick = Math.floor(animTime * 9);
     sparkCooldown -= dt;
     const emitSpark = racing && sparkCooldown <= 0;
@@ -300,17 +573,22 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       const laneCy = laneTop + laneH / 2;
       const isYou = r.id === youId;
 
-      // Subtle lane tint for YOU + divider lines
       if (isYou) {
-        ctx.fillStyle = 'rgba(229, 169, 92, 0.08)';
+        ctx.fillStyle = theme === 'beach'
+          ? 'rgba(217, 119, 36, 0.12)'
+          : 'rgba(229, 169, 92, 0.09)';
         ctx.fillRect(0, Math.round(laneTop), W, Math.round(laneH));
       }
       if (i > 0) {
-        ctx.fillStyle = spotlightSplit && i === 4 ? 'rgba(229, 169, 92, 0.35)' : 'rgba(255, 255, 255, 0.05)';
+        const divider = spotlightSplit && i === 4
+          ? 'rgba(229, 169, 92, 0.45)'
+          : theme === 'beach'
+            ? 'rgba(130, 92, 42, 0.14)'
+            : 'rgba(255, 255, 255, 0.06)';
+        ctx.fillStyle = divider;
         ctx.fillRect(0, Math.round(laneTop), W, 1);
       }
 
-      // Compute relative horizontal X (leaves clean margin for crisp left-edge name pills)
       let catX;
       if (leaderChars < 40) {
         catX = 66 + (r.displayChars / 40) * 190;
@@ -322,13 +600,21 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       const bob = racing && r.effectiveWpm > 0 ? (Math.sin(animTime * 11 + i) > 0 ? -1 : 0) : 0;
       const catY = laneCy - SPRITE_H / 2 + bob;
 
-      // Unbroken Nyan Cat rainbow trail streaming all the way back to the left edge
       const waveRate = racing ? Math.floor(animTime * (7 + Math.min(10, r.effectiveWpm * 0.08))) : waveTick;
-      drawRainbowTrail(cat, catX, catY, bandH, waveRate + i);
+      drawTrail(cat, catX, catY, bandH, waveRate + i);
 
-      // Emit trailing pixel star sparkles for fast cats
-      if (emitSpark && r.effectiveWpm >= 55) {
-        const sc = cat.trail[Math.floor(Math.random() * cat.trail.length)];
+      // Soft ground shadow on Beach & City maps
+      if (theme !== 'space') {
+        ctx.fillStyle = theme === 'beach' ? 'rgba(110, 74, 34, 0.25)' : 'rgba(10, 10, 22, 0.42)';
+        ctx.fillRect(Math.round(catX + 3), Math.round(laneCy + SPRITE_H / 2 - 1), 10, 2);
+      }
+
+      if (emitSpark && r.effectiveWpm >= 50) {
+        const sc = theme === 'beach'
+          ? (Math.random() > 0.5 ? '#ffffff' : '#ffe8a8')
+          : theme === 'city'
+            ? (Math.random() > 0.5 ? '#6ce5ff' : '#ff86bc')
+            : cat.trail[Math.floor(Math.random() * cat.trail.length)];
         spawnSpark(catX - 4, catY + 2 + Math.random() * 8, -45 - r.effectiveWpm * 0.4, (Math.random() - 0.5) * 14, sc);
       }
 
@@ -353,7 +639,6 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
         outfit: { hat_id: r.hat_id, necklace_id: r.necklace_id },
       });
 
-      // Tiny sweat-drop above player's cat on typo
       if (isYou && localStumbleMs > 0) {
         ctx.fillStyle = '#7bc4e8';
         ctx.fillRect(Math.round(catX + 12), Math.round(catY - 3), 2, 2);
@@ -400,6 +685,7 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
   return {
     start,
     stop,
+    setTheme,
     setState,
     applyTick,
     setLocalProgress,

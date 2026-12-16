@@ -159,7 +159,7 @@ function buildTrackBackdrop() {
   return off;
 }
 
-// Mini pixel preview cards for the Battle Track style selector (96x34 logical pixels)
+// Mini pixel preview cards for the Battle Mode & Map selector (96x34 logical pixels)
 export function renderStylePreview(canvas, style, catId = 'mochi') {
   const pw = 96;
   const ph = 34;
@@ -168,6 +168,7 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const chosenCat = getCat(catId);
+  const rival = chosenCat.id === 'matcha' ? getCat('sakura') : getCat('matcha');
 
   if (style === 'track') {
     rasterizeStadium(ctx, pw, ph, 48, 17, 22, 10, 4, 6);
@@ -175,13 +176,109 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
       ctx.fillStyle = row % 2 === 0 ? '#fffaf2' : '#3b2b20';
       ctx.fillRect(47, 23 + row * 2, 2, 2);
     }
-    const rival = chosenCat.id === 'matcha' ? getCat('sakura') : getCat('matcha');
     drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: 52, y: 18, flipX: false });
     drawCat(ctx, { pose: 'run', frame: 2, cat: rival, x: 26, y: 1, flipX: true });
     return;
   }
 
-  // Nyan Cat mini preview: starry space + stepped rainbow + flying cat
+  if (style === 'beach') {
+    ctx.fillStyle = '#7ec8e3';
+    ctx.fillRect(0, 0, pw, 9);
+    ctx.fillStyle = '#ffe58f';
+    ctx.fillRect(80, 2, 5, 5);
+    ctx.fillStyle = '#2da4bf';
+    ctx.fillRect(0, 9, pw, 6);
+    ctx.fillStyle = '#e5fbff';
+    ctx.fillRect(10, 11, 8, 1);
+    ctx.fillRect(46, 13, 10, 1);
+    ctx.fillRect(0, 15, pw, 1);
+    ctx.fillStyle = '#f3d79e';
+    ctx.fillRect(0, 16, pw, ph - 16);
+    // Mini palm tree
+    ctx.fillStyle = '#825431';
+    ctx.fillRect(14, 8, 2, 8);
+    ctx.fillStyle = '#3f9c54';
+    ctx.fillRect(10, 6, 10, 2);
+    ctx.fillRect(12, 5, 6, 2);
+    // Surf trail + cat
+    const catX = 62;
+    const catY = 17;
+    const cols = [chosenCat.trail[0], '#54d0e0', '#fff7df'];
+    for (let b = 0; b < cols.length; b++) {
+      ctx.fillStyle = cols[b];
+      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+    }
+    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    return;
+  }
+
+  if (style === 'city') {
+    ctx.fillStyle = '#191636';
+    ctx.fillRect(0, 0, pw, 16);
+    ctx.fillStyle = '#fff0bf';
+    ctx.fillRect(82, 3, 4, 4);
+    ctx.fillStyle = '#191636';
+    ctx.fillRect(84, 2, 3, 4);
+    for (const [bx, bh, bw, col] of [
+      [2, 12, 12, '#ffd170'], [16, 15, 13, '#6ce5ff'], [31, 10, 11, '#ff86bc'],
+      [44, 14, 14, '#ffd170'], [60, 11, 12, '#6ce5ff'], [74, 13, 12, '#ff86bc'],
+    ]) {
+      ctx.fillStyle = '#110f24';
+      ctx.fillRect(bx, 16 - bh, bw, bh);
+      ctx.fillStyle = col;
+      for (let wy = 16 - bh + 2; wy < 14; wy += 3) {
+        for (let wx = bx + 2; wx < bx + bw - 2; wx += 3) {
+          ctx.fillRect(wx, wy, 1, 1);
+        }
+      }
+    }
+    ctx.fillStyle = '#595e82';
+    ctx.fillRect(0, 16, pw, 2);
+    ctx.fillStyle = '#25273d';
+    ctx.fillRect(0, 18, pw, ph - 18);
+    ctx.fillStyle = '#4f557d';
+    for (let x = 4; x < pw; x += 12) ctx.fillRect(x, 26, 6, 1);
+    const catX = 62;
+    const catY = 17;
+    const cols = [chosenCat.trail[0], '#6ce5ff', '#ff7eb6'];
+    for (let b = 0; b < cols.length; b++) {
+      ctx.fillStyle = cols[b];
+      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+    }
+    drawCat(ctx, { pose: 'sprint', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    return;
+  }
+
+  if (style === 'duel') {
+    // Sunset pixel dojo arena preview with 2 facing cats + mini HP bars + golden clash spark
+    ctx.fillStyle = '#261a38';
+    ctx.fillRect(0, 0, pw, 12);
+    ctx.fillStyle = '#47254a';
+    ctx.fillRect(0, 12, pw, 10);
+    ctx.fillStyle = '#5c3b2e';
+    ctx.fillRect(0, 22, pw, ph - 22);
+    ctx.fillStyle = '#7c513e';
+    ctx.fillRect(0, 22, pw, 2);
+    // Mini 10-HP bars at top left & top right
+    ctx.fillStyle = '#171124';
+    ctx.fillRect(6, 4, 30, 4);
+    ctx.fillRect(pw - 36, 4, 30, 4);
+    ctx.fillStyle = '#5ec76a';
+    ctx.fillRect(7, 5, 24, 2);
+    ctx.fillStyle = '#e85d6c';
+    ctx.fillRect(pw - 35, 5, 22, 2);
+    // Golden center clash spark
+    ctx.fillStyle = '#ffcf5c';
+    ctx.fillRect(47, 13, 2, 8);
+    ctx.fillRect(44, 16, 8, 2);
+    ctx.fillStyle = '#fff9d9';
+    ctx.fillRect(47, 16, 2, 2);
+    drawCat(ctx, { pose: 'sprint', frame: 0, cat: chosenCat, x: 18, y: 12, flipX: false });
+    drawCat(ctx, { pose: 'sprint', frame: 1, cat: rival, x: 62, y: 12, flipX: true });
+    return;
+  }
+
+  // Space mini preview: starry cosmos + stepped rainbow + flying cat
   ctx.fillStyle = '#141526';
   ctx.fillRect(0, 0, pw, ph);
   ctx.fillStyle = '#fff4d6';

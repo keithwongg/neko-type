@@ -1,10 +1,24 @@
 import { CAT_ROSTER, getCat, renderCatPreview } from './cat-sprites.js';
-import { createRaceTrack } from './race-track.js';
+import { createDuelArena } from './duel-arena.js';
+import { createRaceTrack, normalizeRaceTheme } from './race-track.js';
 import { createTrainingTrack, renderStylePreview } from './training-track.js';
 
 const STORAGE_NAME = 'neko_type_name';
 const STORAGE_CAT = 'neko_type_cat';
 const STORAGE_STYLE = 'neko_type_battle_style';
+const STORAGE_MULTI_STYLE = 'neko_type_multi_style';
+
+const MULTI_STYLES = new Set(['space', 'track', 'beach', 'city']);
+
+function sanitizeMultiStyle(raw) {
+  if (raw === 'nyan') return 'space';
+  return MULTI_STYLES.has(raw) ? raw : 'space';
+}
+
+function sanitizeBattleStyle(raw) {
+  if (raw === 'duel') return 'duel';
+  return sanitizeMultiStyle(raw);
+}
 
 export function loadSavedCatId() {
   try {
@@ -17,24 +31,27 @@ export function loadSavedCatId() {
 function loadProfile() {
   let name = '';
   let catId = 'mochi';
-  let style = 'nyan';
+  let style = 'space';
+  let multiStyle = 'space';
   try {
     name = localStorage.getItem(STORAGE_NAME) || '';
     catId = localStorage.getItem(STORAGE_CAT) || 'mochi';
-    style = localStorage.getItem(STORAGE_STYLE) === 'track' ? 'track' : 'nyan';
+    style = sanitizeBattleStyle(localStorage.getItem(STORAGE_STYLE) || 'space');
+    multiStyle = sanitizeMultiStyle(localStorage.getItem(STORAGE_MULTI_STYLE) || (style === 'duel' ? 'space' : style));
   } catch { /* ignore private browsing storage blocks */ }
   if (!name) {
     name = `Neko-${Math.floor(10 + Math.random() * 90)}`;
     try { localStorage.setItem(STORAGE_NAME, name); } catch { /* ignore */ }
   }
-  return { name, catId: getCat(catId).id, style };
+  return { name, catId: getCat(catId).id, style, multiStyle };
 }
 
-function saveProfile(name, catId, style) {
+function saveProfile(name, catId, style, multiStyle) {
   try {
     localStorage.setItem(STORAGE_NAME, name);
     localStorage.setItem(STORAGE_CAT, catId);
     localStorage.setItem(STORAGE_STYLE, style);
+    localStorage.setItem(STORAGE_MULTI_STYLE, multiStyle);
   } catch { /* ignore */ }
 }
 
@@ -45,7 +62,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   // Entry lobby
   const entryEl = document.getElementById('battle-entry');
   const nameInput = document.getElementById('battle-name-input');
+  const durGroupEl = document.getElementById('battle-dur-group');
   const catGridEl = document.getElementById('cat-picker-grid');
+  const modeButtons = Array.from(document.querySelectorAll('[data-battle-mode]'));
+  const multiStyleSectionEl = document.getElementById('multi-style-section');
+  const duelModeCardEl = document.getElementById('duel-mode-card');
   const styleButtons = Array.from(document.querySelectorAll('[data-battle-style]'));
   const quickBtn = document.getElementById('btn-quick-battle');
   const createPrivBtn = document.getElementById('btn-create-private');
@@ -57,6 +78,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   const roomBadgeEl = document.getElementById('battle-room-badge');
   const roomStatusEl = document.getElementById('battle-room-status');
   const shareCardEl = document.getElementById('battle-share-card');
+  const shareInviteLabelEl = document.getElementById('share-invite-label');
   const qrImgEl = document.getElementById('room-qr-img');
   const shareUrlEl = document.getElementById('share-url-text');
   const copyLinkBtn = document.getElementById('btn-copy-link');
@@ -69,10 +91,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   const startRaceBtn = document.getElementById('btn-start-race');
   const leaveRoomBtn = document.getElementById('btn-leave-room');
 
-  // Racing stage (supports both Nyan Cat rainbow canvas & multi-cat Oval Track canvas)
+  // Racing / Duel stage
   const raceWrapEl = document.getElementById('battle-race-wrap');
   const nyanStageEl = document.getElementById('nyan-race-stage');
   const ovalStageEl = document.getElementById('oval-race-stage');
+  const duelStageEl = document.getElementById('duel-race-stage');
   const countdownEl = document.getElementById('race-countdown');
 
   const nyanTrack = createRaceTrack(
@@ -87,8 +110,22 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   );
   ovalBattleTrack.stop();
 
+  const duelArena = createDuelArena(document.getElementById('duel-canvas'), {
+    leftNameEl: document.getElementById('duel-left-name'),
+    leftHpEl: document.getElementById('duel-left-hp'),
+    leftHpBarEl: document.getElementById('duel-left-hp-bar'),
+    leftProgEl: document.getElementById('duel-left-prog'),
+    rightNameEl: document.getElementById('duel-right-name'),
+    rightHpEl: document.getElementById('duel-right-hp'),
+    rightHpBarEl: document.getElementById('duel-right-hp-bar'),
+    rightProgEl: document.getElementById('duel-right-prog'),
+    roundBadgeEl: document.getElementById('duel-round-badge'),
+    bannerEl: document.getElementById('duel-banner'),
+  });
+
   // Results
   const resultsEl = document.getElementById('battle-results');
+  const resultsSubEl = document.getElementById('battle-results-sub');
   const standingsEl = document.getElementById('battle-standings');
   const rematchBtn = document.getElementById('btn-rematch');
   const rematchWaitEl = document.getElementById('rematch-wait-note');
@@ -98,7 +135,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   const profile = loadProfile();
   let preferredDuration = 30;
   let active = false;
-  let activeRaceStyle = profile.style; // 'nyan' | 'track'
+  let activeRaceStyle = profile.style; // 'space' | 'track' | 'beach' | 'city' | 'duel'
   let ws = null;
   let pendingSend = null;
   let youId = null;
@@ -169,7 +206,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     } else if (!ownedCatIds.includes(profile.catId)) {
       profile.catId = 'mochi';
     }
-    saveProfile(profile.name, profile.catId, profile.style);
+    saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
     buildCatCards(catGridEl, false);
     buildCatCards(waitCatStripEl, true);
     syncCatSelectionUI();
@@ -185,8 +222,18 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   }
 
   function syncStyleSelectionUI() {
+    const isDuel = profile.style === 'duel';
+    for (const btn of modeButtons) {
+      const on = btn.dataset.battleMode === (isDuel ? 'duel' : 'multi');
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+    if (durGroupEl) durGroupEl.hidden = isDuel;
+    if (multiStyleSectionEl) multiStyleSectionEl.hidden = isDuel;
+    if (duelModeCardEl) duelModeCardEl.hidden = !isDuel;
+
     for (const btn of styleButtons) {
-      const selected = btn.dataset.battleStyle === profile.style;
+      const selected = btn.dataset.battleStyle === profile.multiStyle;
       btn.classList.toggle('active', selected);
       btn.setAttribute('aria-pressed', String(selected));
     }
@@ -201,7 +248,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function selectCat(catId) {
     profile.catId = getCat(catId).id;
-    saveProfile(profile.name, profile.catId, profile.style);
+    saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
     syncCatSelectionUI();
     refreshStylePreviews();
     if (onCatChange) onCatChange(profile.catId);
@@ -213,7 +260,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   let nameSaveTimer = null;
   nameInput.addEventListener('input', () => {
     profile.name = nameInput.value.trim().slice(0, 16) || 'Neko';
-    saveProfile(profile.name, profile.catId, profile.style);
+    saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
     clearTimeout(nameSaveTimer);
     nameSaveTimer = setTimeout(() => {
       fetch('/api/profile/update', {
@@ -247,20 +294,36 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   function stopRaceRenderers() {
     nyanTrack.stop();
     ovalBattleTrack.stop();
+    duelArena.stop();
   }
 
   function activateRaceRenderer(style) {
-    activeRaceStyle = style === 'track' ? 'track' : 'nyan';
+    activeRaceStyle = sanitizeBattleStyle(style);
     const isTrack = activeRaceStyle === 'track';
-    nyanStageEl.hidden = isTrack;
+    const isDuel = activeRaceStyle === 'duel';
+    const isSprint = !isTrack && !isDuel;
+
+    nyanStageEl.hidden = !isSprint;
     ovalStageEl.hidden = !isTrack;
-    raceWrapEl.classList.toggle('race-wrap-nyan', !isTrack);
-    raceWrapEl.classList.toggle('race-wrap-oval', isTrack);
-    if (isTrack) {
+    duelStageEl.hidden = !isDuel;
+
+    raceWrapEl.classList.remove('race-wrap-space', 'race-wrap-beach', 'race-wrap-city', 'race-wrap-oval', 'race-wrap-duel');
+    if (isDuel) {
+      raceWrapEl.classList.add('race-wrap-duel');
       nyanTrack.stop();
+      ovalBattleTrack.stop();
+      duelArena.start();
+    } else if (isTrack) {
+      raceWrapEl.classList.add('race-wrap-oval');
+      nyanTrack.stop();
+      duelArena.stop();
       ovalBattleTrack.start();
     } else {
+      const theme = normalizeRaceTheme(activeRaceStyle);
+      raceWrapEl.classList.add(`race-wrap-${theme}`);
+      nyanTrack.setTheme(theme);
       ovalBattleTrack.stop();
+      duelArena.stop();
       nyanTrack.start();
     }
   }
@@ -348,7 +411,13 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   }
 
   function styleLabel(style) {
-    return style === 'track' ? 'TRACK' : 'NYAN CAT';
+    switch (sanitizeBattleStyle(style)) {
+      case 'track': return 'RUNNING TRACK';
+      case 'beach': return 'BEACH';
+      case 'city': return 'CITY';
+      case 'duel': return '1V1 DUEL · 10 HP';
+      default: return 'SPACE';
+    }
   }
 
   function renderWaitingRoom(state) {
@@ -356,29 +425,43 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     onDurationLock(true, state.duration_secs);
     showSubView('waiting');
 
-    const durLabel = state.duration_secs === 60 ? '1m' : '30s';
+    const isDuel = state.race_style === 'duel';
+    const durLabel = isDuel ? '10s ROUNDS' : (state.duration_secs === 60 ? '1m' : '30s');
     const stLabel = styleLabel(state.race_style);
 
     if (state.is_public) {
-      roomBadgeEl.textContent = `PUBLIC · ${stLabel} · ${durLabel}`;
+      roomBadgeEl.textContent = isDuel
+        ? `PUBLIC · ${stLabel}`
+        : `PUBLIC · ${stLabel} · ${durLabel}`;
       shareCardEl.hidden = true;
       hostControlsEl.hidden = true;
       hostStyleRowEl.hidden = true;
       setUrlPath('/');
 
       waitEndsAtMs = performance.now() + state.wait_remaining_ms;
+      const cap = isDuel ? 2 : 4;
       const updatePublicStatus = () => {
         const secs = Math.max(0, Math.ceil((waitEndsAtMs - performance.now()) / 1000));
         const count = roomState ? roomState.racers.length : 1;
-        roomStatusEl.textContent = `Waiting for cats (${count}/4) · bots join in ${secs}s`;
+        roomStatusEl.textContent = isDuel
+          ? `Waiting for challenger (${count}/${cap}) · bot joins in ${secs}s`
+          : `Waiting for cats (${count}/${cap}) · bots join in ${secs}s`;
       };
       updatePublicStatus();
       clearWaitTimer();
       waitTimerId = setInterval(updatePublicStatus, 250);
     } else {
       clearWaitTimer();
-      roomBadgeEl.textContent = `PRIVATE · ${state.code} · ${stLabel} · ${durLabel}`;
+      roomBadgeEl.textContent = isDuel
+        ? `PRIVATE · ${state.code} · ${stLabel}`
+        : `PRIVATE · ${state.code} · ${stLabel} · ${durLabel}`;
       setUrlPath(`/room/${state.code}`);
+
+      if (shareInviteLabelEl) {
+        shareInviteLabelEl.textContent = isDuel
+          ? 'invite 1 challenger (1v1 · max 2 fighters)'
+          : 'invite friends (unlimited players)';
+      }
 
       const inviteUrl = `${window.location.origin}/room/${state.code}`;
       shareUrlEl.textContent = inviteUrl;
@@ -390,7 +473,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
       const isHost = state.host_id === youId;
       hostControlsEl.hidden = !isHost;
-      hostStyleRowEl.hidden = !isHost;
+      hostStyleRowEl.hidden = !isHost || isDuel;
       for (const btn of hostStyleButtons) {
         const selected = btn.dataset.hostStyle === state.race_style;
         btn.classList.toggle('active', selected);
@@ -398,12 +481,16 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       }
 
       const botCount = state.racers.filter((r) => r.is_bot).length;
-      addBotBtn.disabled = botCount >= 3;
-      addBotBtn.textContent = `+ add bot (${botCount}/3)`;
+      const maxBots = isDuel ? 1 : 3;
+      addBotBtn.disabled = botCount >= maxBots || (isDuel && state.racers.length >= 2);
+      addBotBtn.textContent = `+ add bot (${botCount}/${maxBots})`;
       startRaceBtn.disabled = state.racers.length < 2;
+      startRaceBtn.textContent = isDuel ? 'start 1v1 duel' : 'start battle';
       roomStatusEl.textContent = isHost
-        ? `${state.racers.length} racer${state.racers.length === 1 ? '' : 's'} ready — share link/QR or add a bot to start`
-        : `${state.racers.length} racers in room — waiting for host to start`;
+        ? isDuel
+          ? `${state.racers.length}/2 fighters ready — share link/QR or add a bot to duel`
+          : `${state.racers.length} racer${state.racers.length === 1 ? '' : 's'} ready — share link/QR or add a bot to start`
+        : `${state.racers.length} ${isDuel ? 'fighters' : 'racers'} in room — waiting for host to start`;
     }
 
     rosterEl.replaceChildren();
@@ -436,12 +523,33 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
   }
 
+  function wordsCharCount(words) {
+    if (!words || words.length === 0) return 60;
+    return words.reduce((acc, w) => acc + w.length + 1, 0);
+  }
+
   function syncActiveRaceTrackState(state, isRacing) {
-    if (state.race_style === 'track') {
+    if (state.race_style === 'duel') {
+      duelArena.setState({
+        racers: state.racers,
+        youId,
+        racing: isRacing,
+        round: state.round || 1,
+        maxChars: wordsCharCount(state.words),
+      });
+    } else if (state.race_style === 'track') {
       ovalBattleTrack.setBattleState({ racers: state.racers, youId, racing: isRacing });
     } else {
       nyanTrack.setState({ racers: state.racers, youId, racing: isRacing });
     }
+  }
+
+  function wordsKeyFor(state) {
+    const r = state.round || 0;
+    if (state.words && state.words.length > 0) {
+      return `${state.code}:r${r}:${state.words[0]}:${state.words[1] || ''}:${state.words.length}`;
+    }
+    return `${state.code}:r${r}`;
   }
 
   function renderCountdown(state) {
@@ -453,12 +561,16 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     showSubView('race', state.race_style);
 
     if (state.words && state.words.length > 0) {
-      const key = `${state.code}:${state.words[0]}:${state.words[1]}:${state.words.length}`;
+      const key = wordsKeyFor(state);
       if (key !== lastLoadedWordsKey) {
         lastLoadedWordsKey = key;
         nyanTrack.reset();
         ovalBattleTrack.reset();
-        typingHost.prepareBattleWords(state.words, state.duration_secs);
+        if (state.race_style === 'duel') {
+          if ((state.round || 1) === 1) duelArena.reset();
+          else duelArena.clearBanner();
+        }
+        typingHost.prepareBattleWords(state.words, state.duration_secs, state.quote_source || '');
       }
     }
 
@@ -473,40 +585,47 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     onDurationLock(true, state.duration_secs);
     showSubView('race', state.race_style);
 
-    const key = state.words && state.words.length > 0
-      ? `${state.code}:${state.words[0]}:${state.words[1]}:${state.words.length}`
-      : state.code;
-
+    const key = wordsKeyFor(state);
     if (state.words && state.words.length > 0 && key !== lastLoadedWordsKey) {
       lastLoadedWordsKey = key;
       nyanTrack.reset();
       ovalBattleTrack.reset();
-      typingHost.prepareBattleWords(state.words, state.duration_secs);
+      if (state.race_style === 'duel') {
+        if ((state.round || 1) === 1) duelArena.reset();
+        else duelArena.clearBanner();
+      }
+      typingHost.prepareBattleWords(state.words, state.duration_secs, state.quote_source || '');
     }
 
     syncActiveRaceTrackState(state, true);
     if (key === lastStartedRaceKey) return;
     lastStartedRaceKey = key;
+    submittedThisRace = false;
 
-    countdownEl.textContent = 'GO!';
+    countdownEl.textContent = state.race_style === 'duel' ? `ROUND ${state.round || 1}!` : 'GO!';
     countdownEl.classList.add('go');
     countdownEl.hidden = false;
     setTimeout(() => {
       if (roomState && roomState.phase === 'racing') countdownEl.hidden = true;
-    }, 550);
+    }, 520);
 
     typingHost.startBattleTyping({
       onProgress({ trackChars, liveWpm }) {
         lastProgress = { trackChars, liveWpm };
-        if (activeRaceStyle === 'track') {
+        if (activeRaceStyle === 'duel') {
+          duelArena.setLocalProgress({ trackChars, liveWpm });
+        } else if (activeRaceStyle === 'track') {
           ovalBattleTrack.setLocalProgress({ trackChars, liveWpm });
         } else {
           nyanTrack.setLocalProgress({ trackChars, liveWpm });
         }
       },
+      onHit() {
+        if (activeRaceStyle === 'duel') duelArena.hit();
+      },
       onError() {
         if (activeRaceStyle === 'track') ovalBattleTrack.triggerError();
-        else nyanTrack.triggerLocalError();
+        else if (activeRaceStyle !== 'duel') nyanTrack.triggerLocalError();
       },
       onFinish() {
         submitFinalWords(false);
@@ -525,12 +644,29 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }, 150);
   }
 
+  function renderDuelIntermission(state) {
+    clearWaitTimer();
+    clearProgressTimer();
+    onDurationLock(true, state.duration_secs);
+    showSubView('race', 'duel');
+    countdownEl.hidden = true;
+    typingHost.lockBattleTyping();
+    syncActiveRaceTrackState(state, false);
+  }
+
   function renderResults(standings) {
     clearWaitTimer();
     clearProgressTimer();
     lastLoadedWordsKey = '';
     lastStartedRaceKey = '';
     showSubView('results');
+
+    const isDuel = roomState && roomState.race_style === 'duel';
+    if (resultsSubEl) {
+      resultsSubEl.textContent = isDuel
+        ? '1v1 Cat Duel · Ranked by remaining HP & rounds won · Winner bonus +30 pts · saved automatically'
+        : 'Ranked by canonical Net WPM · Neko Points & daily streaks saved automatically';
+    }
 
     standingsEl.replaceChildren();
     for (const s of standings) {
@@ -539,7 +675,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
       const rankEl = document.createElement('span');
       rankEl.className = 'standing-rank';
-      rankEl.textContent = s.rank === 1 ? '🥇 #1' : s.rank === 2 ? '🥈 #2' : s.rank === 3 ? '🥉 #3' : `#${s.rank}`;
+      if (isDuel) {
+        rankEl.textContent = s.rank === 1 ? '🏆 WIN' : (s.hp === 0 ? '💀 KO' : '#2');
+      } else {
+        rankEl.textContent = s.rank === 1 ? '🥇 #1' : s.rank === 2 ? '🥈 #2' : s.rank === 3 ? '🥉 #3' : `#${s.rank}`;
+      }
 
       const whoEl = document.createElement('div');
       whoEl.className = 'standing-who';
@@ -559,15 +699,17 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       wpmEl.className = 'standing-wpm';
       wpmEl.textContent = `${s.net_wpm} wpm`;
 
-      const lapsEl = document.createElement('span');
-      lapsEl.className = 'standing-acc';
-      lapsEl.textContent = `${s.laps.toFixed(1)}L · ${s.accuracy.toFixed(0)}%`;
+      const detailEl = document.createElement('span');
+      detailEl.className = 'standing-acc';
+      detailEl.textContent = isDuel
+        ? `${s.hp}/10 HP · ${s.rounds_won}R · ${s.accuracy.toFixed(0)}%`
+        : `${s.laps.toFixed(1)}L · ${s.accuracy.toFixed(0)}%`;
 
       const ptsEl = document.createElement('span');
       ptsEl.className = 'standing-pts';
       ptsEl.textContent = `+${s.points_preview} pts`;
 
-      row.append(rankEl, whoEl, wpmEl, lapsEl, ptsEl);
+      row.append(rankEl, whoEl, wpmEl, detailEl, ptsEl);
       standingsEl.appendChild(row);
     }
 
@@ -576,6 +718,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     rematchBtn.hidden = isPublic || !isHost;
     rematchWaitEl.hidden = isPublic || isHost;
     playAgainBtn.hidden = !isPublic;
+    playAgainBtn.textContent = isDuel ? 'play again (1v1 public) ↻' : 'play again (public) ↻';
   }
 
   function handleServerMsg(msg) {
@@ -589,17 +732,22 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         if (msg.phase === 'waiting') renderWaitingRoom(msg);
         else if (msg.phase === 'countdown') renderCountdown(msg);
         else if (msg.phase === 'racing') renderRacing(msg);
+        else if (msg.phase === 'duel_intermission') renderDuelIntermission(msg);
         else if (msg.phase === 'finished') {
           onDurationLock(true, msg.duration_secs);
           if (!msg.is_public) setUrlPath(`/room/${msg.code}`);
         }
         break;
       case 'race_tick':
-        if (activeRaceStyle === 'track') ovalBattleTrack.applyBattleTick(msg.racers);
+        if (activeRaceStyle === 'duel') duelArena.applyTick(msg.racers);
+        else if (activeRaceStyle === 'track') ovalBattleTrack.applyBattleTick(msg.racers);
         else nyanTrack.applyTick(msg.racers);
         break;
       case 'race_ending':
         submitFinalWords(true);
+        break;
+      case 'duel_round_result':
+        duelArena.triggerRoundResult(msg);
         break;
       case 'race_results':
         if (roomState) roomState.phase = 'finished';
@@ -618,6 +766,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     lastLoadedWordsKey = '';
     lastStartedRaceKey = '';
     submittedThisRace = false;
+    duelArena.reset();
     if (roomState) {
       sendMsg({ type: 'leave' });
       roomState = null;
@@ -632,7 +781,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     preferredDuration = durationSecs;
     rootEl.hidden = false;
     showBattleError('');
-    syncQuickButtonText();
+    syncStyleSelectionUI();
 
     if (roomCode) {
       showSubView('entry');
@@ -654,6 +803,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     clearProgressTimer();
     lastLoadedWordsKey = '';
     lastStartedRaceKey = '';
+    duelArena.reset();
     if (roomState) {
       sendMsg({ type: 'leave' });
       roomState = null;
@@ -671,9 +821,15 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   }
 
   function syncQuickButtonText() {
+    if (profile.style === 'duel') {
+      quickBtn.textContent = 'quick 1v1 duel (10 HP)';
+      createPrivBtn.textContent = 'create 1v1 private room (link + QR)';
+      return;
+    }
     const label = preferredDuration === 60 ? '1m' : '30s';
-    const st = profile.style === 'track' ? 'track' : 'nyan';
+    const st = profile.multiStyle;
     quickBtn.textContent = `quick battle (${st} · ${label})`;
+    createPrivBtn.textContent = 'create private room (link + QR)';
   }
 
   function setDuration(dur) {
@@ -681,17 +837,28 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     syncQuickButtonText();
   }
 
+  for (const btn of modeButtons) {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.battleMode;
+      profile.style = mode === 'duel' ? 'duel' : profile.multiStyle;
+      saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
+      syncStyleSelectionUI();
+      refreshStylePreviews();
+    });
+  }
+
   for (const btn of styleButtons) {
     btn.addEventListener('click', () => {
-      profile.style = btn.dataset.battleStyle === 'track' ? 'track' : 'nyan';
-      saveProfile(profile.name, profile.catId, profile.style);
+      profile.multiStyle = sanitizeMultiStyle(btn.dataset.battleStyle);
+      profile.style = profile.multiStyle;
+      saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
       syncStyleSelectionUI();
     });
   }
 
   for (const btn of hostStyleButtons) {
     btn.addEventListener('click', () => {
-      const style = btn.dataset.hostStyle === 'track' ? 'track' : 'nyan';
+      const style = sanitizeMultiStyle(btn.dataset.hostStyle);
       sendMsg({ type: 'set_style', race_style: style });
     });
   }
@@ -699,7 +866,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   quickBtn.addEventListener('click', () => {
     ensureSocket({
       type: 'join_public',
-      duration_secs: preferredDuration,
+      duration_secs: profile.style === 'duel' ? 10 : preferredDuration,
       name: profile.name,
       cat_id: profile.catId,
       race_style: profile.style,
@@ -709,7 +876,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   createPrivBtn.addEventListener('click', () => {
     ensureSocket({
       type: 'create_private',
-      duration_secs: preferredDuration,
+      duration_secs: profile.style === 'duel' ? 10 : preferredDuration,
       name: profile.name,
       cat_id: profile.catId,
       race_style: profile.style,
@@ -757,7 +924,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     roomState = null;
     ensureSocket({
       type: 'join_public',
-      duration_secs: dur,
+      duration_secs: style === 'duel' ? 10 : dur,
       name: profile.name,
       cat_id: profile.catId,
       race_style: style,

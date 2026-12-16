@@ -123,8 +123,8 @@ export function createEngine(words, durationSecs) {
     if (isCorrect) keystrokes.correct += 1;
     else keystrokes.incorrect += 1;
 
-    // Untimed story passage mode (durationSecs === 0): finish immediately on exact last char of last word
-    if (durationSecs === 0 && activeIndex === words.length - 1 && typed[activeIndex] === target) {
+    // Finish immediately on the exact last char of the last word (story, quotes, and 10s duel rounds)
+    if (activeIndex === words.length - 1 && typed[activeIndex] === target) {
       activeIndex = words.length;
       elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
       status = 'finished';

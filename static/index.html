@@ -53,7 +53,7 @@
           </div>
           <div class="landing-card">
             <strong>2. Cat Battles + QR</strong>
-            <p>Race Nyan Cat rainbow sprints or oval Running Track battles. Public rooms fill with bots after 15s; private rooms have unlimited friends via link or QR code.</p>
+            <p>Race Space, Running Track, Beach, or City multiplayer sprints, or face off in 10 HP 1v1 Cat Duels with 2× CRIT accuracy hits. Public rooms fill with bots after 15s; private rooms share via link or QR.</p>
           </div>
           <div class="landing-card">
             <strong>3. Gacha, Streaks &amp; House</strong>
@@ -156,7 +156,7 @@
             <label class="field-label" for="battle-name-input">nickname</label>
             <input id="battle-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
           </div>
-          <div class="battle-inline-field">
+          <div id="battle-dur-group" class="battle-inline-field">
             <span class="field-label">duration</span>
             <nav class="mode-toggle" aria-label="Battle duration">
               <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
@@ -170,12 +170,20 @@
           <div id="cat-picker-grid" class="cat-picker-grid"></div>
         </div>
 
-        <div class="style-picker-section">
-          <span class="field-label">battle track</span>
-          <div class="style-card-grid" role="group" aria-label="Battle track style">
-            <button type="button" class="style-card active" data-battle-style="nyan" aria-pressed="true">
-              <canvas class="style-preview-canvas" data-style-preview="nyan" aria-hidden="true"></canvas>
-              <span class="style-card-title">nyan cat</span>
+        <div class="battle-mode-section">
+          <span class="field-label">battle mode</span>
+          <div class="mode-toggle battle-mode-bar" role="group" aria-label="Battle mode">
+            <button type="button" class="mode-pill active" data-battle-mode="multi" aria-pressed="true">Multiple - battle track</button>
+            <button type="button" class="mode-pill" data-battle-mode="duel" aria-pressed="false">1v1 - cat duel (10 HP)</button>
+          </div>
+        </div>
+
+        <div id="multi-style-section" class="style-picker-section">
+          <span class="field-label">Multiple - battle track</span>
+          <div class="style-card-grid" role="group" aria-label="Multiple battle track map">
+            <button type="button" class="style-card active" data-battle-style="space" aria-pressed="true">
+              <canvas class="style-preview-canvas" data-style-preview="space" aria-hidden="true"></canvas>
+              <span class="style-card-title">space</span>
               <span class="style-card-sub">rainbow space sprint</span>
             </button>
             <button type="button" class="style-card" data-battle-style="track" aria-pressed="false">
@@ -183,11 +191,29 @@
               <span class="style-card-title">running track</span>
               <span class="style-card-sub">oval laps &amp; overtaking</span>
             </button>
+            <button type="button" class="style-card" data-battle-style="beach" aria-pressed="false">
+              <canvas class="style-preview-canvas" data-style-preview="beach" aria-hidden="true"></canvas>
+              <span class="style-card-title">beach</span>
+              <span class="style-card-sub">sunny waves &amp; boardwalk</span>
+            </button>
+            <button type="button" class="style-card" data-battle-style="city" aria-pressed="false">
+              <canvas class="style-preview-canvas" data-style-preview="city" aria-hidden="true"></canvas>
+              <span class="style-card-title">city</span>
+              <span class="style-card-sub">neon twilight skyline</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="duel-mode-card" class="duel-mode-card" hidden>
+          <canvas class="style-preview-canvas duel-preview-canvas" data-style-preview="duel" aria-hidden="true"></canvas>
+          <div class="duel-mode-info">
+            <span class="style-card-title">1v1 cat duel · 10 HP</span>
+            <p class="duel-mode-rules">Face off in ~10s short-quote rounds. Win a round to deal <strong>1 dmg</strong> — nail <strong>100% accuracy</strong> for a <strong>2× CRIT (2 dmg)</strong>! First cat to 0 HP is KO'd.</p>
           </div>
         </div>
 
         <div class="battle-actions-row">
-          <button id="btn-quick-battle" type="button" class="btn-primary">quick battle (nyan · 30s)</button>
+          <button id="btn-quick-battle" type="button" class="btn-primary">quick battle (space · 30s)</button>
           <button id="btn-create-private" type="button" class="btn-secondary">create private room (link + QR)</button>
         </div>
 
@@ -200,7 +226,7 @@
       <div id="battle-waiting" class="battle-panel" hidden>
         <div class="waiting-header">
           <div>
-            <span id="battle-room-badge" class="room-badge">PUBLIC · NYAN CAT · 30s</span>
+            <span id="battle-room-badge" class="room-badge">PUBLIC · SPACE · 30s</span>
             <p id="battle-room-status" class="room-status">Waiting for cats…</p>
           </div>
           <button id="btn-leave-room" type="button" class="btn-ghost">exit room</button>
@@ -211,7 +237,7 @@
             <img id="room-qr-img" class="qr-img" alt="QR code to join this room" />
           </div>
           <div class="share-meta">
-            <span class="field-label">invite friends (unlimited players)</span>
+            <span id="share-invite-label" class="field-label">invite friends (unlimited players)</span>
             <code id="share-url-text" class="share-url"></code>
             <div class="share-btns">
               <button id="btn-copy-link" type="button" class="btn-secondary">copy link</button>
@@ -225,15 +251,23 @@
         </div>
 
         <div id="host-style-row" class="style-picker-section" hidden>
-          <span class="field-label">battle track (host)</span>
+          <span class="field-label">Multiple - battle track (host)</span>
           <div class="style-card-grid style-card-grid-compact" role="group" aria-label="Private room battle track">
-            <button type="button" class="style-card style-card-compact active" data-host-style="nyan" aria-pressed="true">
-              <canvas class="style-preview-canvas" data-style-preview="nyan" aria-hidden="true"></canvas>
-              <span class="style-card-title">nyan cat</span>
+            <button type="button" class="style-card style-card-compact active" data-host-style="space" aria-pressed="true">
+              <canvas class="style-preview-canvas" data-style-preview="space" aria-hidden="true"></canvas>
+              <span class="style-card-title">space</span>
             </button>
             <button type="button" class="style-card style-card-compact" data-host-style="track" aria-pressed="false">
               <canvas class="style-preview-canvas" data-style-preview="track" aria-hidden="true"></canvas>
               <span class="style-card-title">running track</span>
+            </button>
+            <button type="button" class="style-card style-card-compact" data-host-style="beach" aria-pressed="false">
+              <canvas class="style-preview-canvas" data-style-preview="beach" aria-hidden="true"></canvas>
+              <span class="style-card-title">beach</span>
+            </button>
+            <button type="button" class="style-card style-card-compact" data-host-style="city" aria-pressed="false">
+              <canvas class="style-preview-canvas" data-style-preview="city" aria-hidden="true"></canvas>
+              <span class="style-card-title">city</span>
             </button>
           </div>
         </div>
@@ -246,17 +280,41 @@
         </div>
       </div>
 
-      <div id="battle-race-wrap" class="track-wrap race-wrap race-wrap-nyan" hidden>
+      <div id="battle-race-wrap" class="track-wrap race-wrap race-wrap-space" hidden>
         <div id="nyan-race-stage" class="race-stage">
           <canvas id="race-canvas" class="race-canvas"></canvas>
           <div id="race-labels" class="race-labels" aria-hidden="true"></div>
-          <div id="race-rank-badge" class="track-badge">NYAN BATTLE</div>
+          <div id="race-rank-badge" class="track-badge">SPACE BATTLE</div>
         </div>
 
         <div id="oval-race-stage" class="race-stage" hidden>
           <canvas id="battle-track-canvas" class="track-canvas"></canvas>
           <div id="battle-track-badge" class="track-badge">TRACK BATTLE</div>
           <div id="battle-track-laps" class="track-laps-strip" aria-live="polite"></div>
+        </div>
+
+        <div id="duel-race-stage" class="race-stage duel-stage" hidden>
+          <canvas id="duel-canvas" class="race-canvas"></canvas>
+          <div class="duel-hud" aria-live="polite">
+            <div class="duel-fighter duel-fighter-left">
+              <div class="duel-fighter-head">
+                <span id="duel-left-name" class="duel-name">▸ you</span>
+                <span id="duel-left-hp" class="duel-hp-text">10/10 HP</span>
+              </div>
+              <div id="duel-left-hp-bar" class="duel-hp-bar" aria-label="Your HP"></div>
+              <div class="duel-prog-track"><div id="duel-left-prog" class="duel-prog-fill"></div></div>
+            </div>
+            <div id="duel-round-badge" class="duel-round-badge">ROUND 1</div>
+            <div class="duel-fighter duel-fighter-right">
+              <div class="duel-fighter-head">
+                <span id="duel-right-hp" class="duel-hp-text">10/10 HP</span>
+                <span id="duel-right-name" class="duel-name">opponent</span>
+              </div>
+              <div id="duel-right-hp-bar" class="duel-hp-bar duel-hp-bar-right" aria-label="Opponent HP"></div>
+              <div class="duel-prog-track"><div id="duel-right-prog" class="duel-prog-fill duel-prog-fill-right"></div></div>
+            </div>
+          </div>
+          <div id="duel-banner" class="duel-banner" hidden></div>
         </div>
 
         <div id="race-countdown" class="race-countdown" hidden>3</div>
@@ -266,7 +324,7 @@
         <div class="waiting-header">
           <div>
             <span class="room-badge">BATTLE RESULTS</span>
-            <p class="room-status">Ranked by canonical Net WPM · Neko Points &amp; daily streaks saved automatically</p>
+            <p id="battle-results-sub" class="room-status">Ranked by canonical Net WPM · Neko Points &amp; daily streaks saved automatically</p>
           </div>
         </div>
 

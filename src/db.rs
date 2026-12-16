@@ -2236,6 +2236,7 @@ impl Db {
                         let mode: Option<String> = r.get(8)?;
                         let tag = match (dur, mode.as_deref()) {
                             (0, Some("quote")) => "quote",
+                            (0, Some("duel")) => "duel",
                             (0, _) => "story",
                             (60, _) => "1m",
                             _ => "30s",

@@ -904,13 +904,19 @@ async function loadSoloRun(dur = durationSecs) {
 }
 
 const typingHost = {
-  prepareBattleWords(words, dur) {
+  prepareBattleWords(words, dur, quoteSource = '') {
     stopTickLoop();
     battleTypingLocked = true;
     battleCallbacks = null;
     engine = createEngine(words, dur);
     controlsRowEl.hidden = true;
     bongoCat.reset();
+    if (quoteSource) {
+      quoteSourceLine.textContent = `— ${quoteSource}`;
+      quoteSourceLine.hidden = false;
+    } else {
+      quoteSourceLine.hidden = true;
+    }
     view.showTypingView();
     view.renderWords(words);
     view.updateHud(engine.getSnapshot(performance.now()));
@@ -928,6 +934,12 @@ const typingHost = {
     inputEl.focus();
     view.setFocused(true);
     startTickLoop();
+  },
+  lockBattleTyping() {
+    battleTypingLocked = true;
+    stopTickLoop();
+    bongoCat.reset();
+    inputEl.blur();
   },
   collectSubmission() {
     if (!engine) return null;
@@ -956,6 +968,7 @@ const typingHost = {
     battleTypingLocked = true;
     battleCallbacks = null;
     bongoCat.reset();
+    quoteSourceLine.hidden = true;
     if (navMode === 'battle') {
       engine = null;
       document.getElementById('typing-section').hidden = true;
@@ -1139,6 +1152,7 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
       remainingSecs: snap.remainingSecs,
     });
     if (hadError) battleCallbacks.onError();
+    else battleCallbacks.onHit?.();
     if (finishedNow) {
       battleTypingLocked = true;
       bongoCat.reset();
