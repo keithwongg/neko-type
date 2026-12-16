@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS players (
     sync_hash       TEXT UNIQUE,
     nickname        TEXT NOT NULL,
     active_cat_id   TEXT NOT NULL DEFAULT 'mochi',
-    points          INTEGER NOT NULL DEFAULT 100,
+    points          INTEGER NOT NULL DEFAULT 150,
     house_tier      INTEGER NOT NULL DEFAULT 0,
     wall_theme      TEXT NOT NULL DEFAULT 'cream',
     floor_theme     TEXT NOT NULL DEFAULT 'oak',
@@ -337,7 +337,7 @@ impl Db {
 
         tx.execute(
             "INSERT INTO players (id, nickname, active_cat_id, points, house_tier, wall_theme, floor_theme, created_at)
-             VALUES (?1, ?2, 'mochi', 100, 0, 'cream', 'oak', ?3)",
+             VALUES (?1, ?2, 'mochi', 150, 0, 'cream', 'oak', ?3)",
             params![player_id, nick, now],
         )
         .map_err(|_| "failed to create player")?;
@@ -1237,7 +1237,7 @@ mod tests {
         assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
 
         let prof = db.get_profile(&pid, 20_803).unwrap();
-        assert_eq!(prof.points, 100);
+        assert_eq!(prof.points, 150);
         assert_eq!(prof.cats.len(), 1);
         assert_eq!(prof.cats[0].cat_id, "mochi");
         assert!(prof.cats[0].in_house);
@@ -1321,13 +1321,13 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let (pid, _) = db.create_guest().unwrap();
 
-        // Starter 100 pts affords 1x pull, not 5x pull
+        // Starter 150 pts affords 1x pull, not 5x pull
         assert!(db.pull_gacha(&pid, 5).is_err());
         let p1 = db.pull_gacha(&pid, 1).unwrap();
         assert_eq!(p1.pulls.len(), 1);
 
-        // Fund player with enough points even when 0 gacha duplicates refund
-        db.credit_run_reward(&pid, 1500, log("solo", 30, 90, 99.0), 20_800).unwrap();
+        // Fund player with enough points even when 0 gacha duplicates refund (675 + 120 + 60 + 100 + 400 = 1355)
+        db.credit_run_reward(&pid, 1600, log("solo", 30, 90, 99.0), 20_800).unwrap();
         let p5 = db.pull_gacha(&pid, 5).unwrap();
         assert_eq!(p5.pulls.len(), 5);
         assert!(p5.pulls.iter().any(|c| c.rarity != Rarity::Common));

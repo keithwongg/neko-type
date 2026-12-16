@@ -43,7 +43,7 @@
           <div>
             <span class="room-badge">WELCOME TO NEKO TYPE</span>
             <h1 class="landing-title">Type fast, race cats, build a cozy cat house.</h1>
-            <p class="room-status">Zero sign-up required — jump straight in with 100 welcome Neko Points and your starter tabby Mochi.</p>
+            <p class="room-status">Zero sign-up required — jump straight in with 150 welcome Neko Points and your starter tabby Mochi.</p>
           </div>
         </div>
 
@@ -227,16 +227,17 @@
       <p id="gacha-error" class="error-banner" hidden></p>
 
       <div id="gacha-machine" class="battle-panel gacha-machine">
+        <button id="btn-gacha-sfx" type="button" class="btn-ghost gacha-sfx-btn" aria-pressed="true" title="Toggle gacha sound effects">🔊 sfx</button>
         <div class="gacha-machine-head">
           <span class="room-badge">NEKO CAPSULE GACHA</span>
-          <p class="room-status">Common 55% · Rare 30% · Epic 12% · Legendary 3% · duplicates refund points</p>
+          <p id="gacha-odds-text" class="room-status">Common 65% · Rare 25% · Epic 8.5% · Legendary 1.5% · duplicates refund points</p>
         </div>
         <div class="gacha-stage">
           <canvas id="gacha-machine-canvas" class="gacha-machine-canvas" aria-hidden="true"></canvas>
         </div>
         <div class="battle-actions-row gacha-actions-row">
-          <button id="btn-pull-1" type="button" class="btn-primary">roll 1× (100 pts)</button>
-          <button id="btn-pull-5" type="button" class="btn-secondary">roll 5× (450 pts · rare+ guaranteed)</button>
+          <button id="btn-pull-1" type="button" class="btn-primary">roll 1× (150 pts)</button>
+          <button id="btn-pull-5" type="button" class="btn-secondary">roll 5× (675 pts · rare+ guaranteed)</button>
         </div>
         <div id="gacha-reveal" class="gacha-reveal" hidden></div>
       </div>
@@ -244,7 +245,7 @@
       <div class="battle-panel">
         <div class="waiting-header">
           <span class="room-badge">CAT DISCOVERY DEX</span>
-          <span id="dex-count" class="field-label">1 / 16 discovered</span>
+          <span id="dex-count" class="field-label">1 / 28 discovered</span>
         </div>
         <div id="cat-dex-grid" class="cat-dex-grid"></div>
       </div>

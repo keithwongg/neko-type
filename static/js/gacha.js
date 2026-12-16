@@ -3,6 +3,83 @@ import { getCat, renderCatPreview, renderCatSilhouette } from './cat-sprites.js'
 const MACHINE_W = 48;
 const MACHINE_H = 58;
 const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3 };
+const STORAGE_GACHA_MUTED = 'neko_gacha_muted';
+
+// Zero-dependency Web Audio synth for crank clicks and per-rarity reveal chimes
+function createGachaSfx() {
+  let ctx = null;
+  let muted = false;
+  try {
+    muted = localStorage.getItem(STORAGE_GACHA_MUTED) === '1';
+  } catch { /* ignore */ }
+
+  function ensureCtx() {
+    if (muted) return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!ctx) ctx = new AudioCtx();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx;
+  }
+
+  function tone(audioCtx, freq, startOffset, duration, type = 'triangle', gainPeak = 0.12) {
+    const t0 = audioCtx.currentTime + startOffset;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+
+  return {
+    isMuted: () => muted,
+    toggleMute() {
+      muted = !muted;
+      try {
+        localStorage.setItem(STORAGE_GACHA_MUTED, muted ? '1' : '0');
+      } catch { /* ignore */ }
+      return muted;
+    },
+    playTick() {
+      const c = ensureCtx();
+      if (!c) return;
+      tone(c, 320 + Math.random() * 90, 0, 0.045, 'square', 0.04);
+    },
+    playReveal(rarity) {
+      const c = ensureCtx();
+      if (!c) return;
+      if (rarity === 'common') {
+        tone(c, 523.25, 0.0, 0.14, 'triangle', 0.1);
+        tone(c, 659.25, 0.08, 0.18, 'sine', 0.09);
+      } else if (rarity === 'rare') {
+        tone(c, 659.25, 0.0, 0.18, 'triangle', 0.11);
+        tone(c, 830.61, 0.09, 0.2, 'triangle', 0.11);
+        tone(c, 987.77, 0.18, 0.34, 'sine', 0.12);
+      } else if (rarity === 'epic') {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((f, i) => {
+          tone(c, f, i * 0.085, 0.28, 'triangle', 0.12);
+          tone(c, f * 1.5, i * 0.085 + 0.02, 0.22, 'sine', 0.05);
+        });
+      } else if (rarity === 'legendary') {
+        // Grand celebratory fanfare + warm major chord swell
+        const fanfare = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
+        fanfare.forEach((f, i) => {
+          tone(c, f, i * 0.08, i === fanfare.length - 1 ? 0.65 : 0.26, 'triangle', 0.14);
+        });
+        tone(c, 261.63, 0.36, 0.72, 'sine', 0.11);
+        tone(c, 329.63, 0.38, 0.7, 'sine', 0.09);
+        tone(c, 392.0, 0.4, 0.68, 'sine', 0.09);
+      }
+    },
+  };
+}
 
 // Crisp round 8x8 pixel gacha capsule anchored at center (cx, cy)
 function drawCapsule(ctx, cx, cy, topColor, hiColor) {
@@ -251,8 +328,50 @@ function drawGachaMachine(ctx, { crankPhase = 0, rolling = false, dropRarity = n
   }
 }
 
-// Self-cleaning vanilla canvas pixel confetti burst for Legendary pulls
-function launchLegendaryConfetti(originEl) {
+// Unified self-cleaning canvas burst for Rare / Epic / Legendary pulls
+function launchRarityBurst(originEl, rarity) {
+  const configs = {
+    rare: {
+      count: 32,
+      colors: ['#5b9bd5', '#8ecae6', '#caf0f8', '#ffffff'],
+      speedMin: 160,
+      speedRange: 260,
+      gravity: 540,
+      lifeMin: 0.75,
+      lifeRange: 0.5,
+      sparkle: true,
+    },
+    epic: {
+      count: 68,
+      colors: ['#9b5de5', '#c77dff', '#f15bb5', '#ffd166', '#ffffff'],
+      speedMin: 210,
+      speedRange: 380,
+      gravity: 700,
+      lifeMin: 1.15,
+      lifeRange: 0.75,
+      sparkle: true,
+    },
+    legendary: {
+      count: 140,
+      colors: ['#f5b82e', '#ffd166', '#d97736', '#ef476f', '#9b5de5', '#5b9bd5', '#52b788', '#fffaf2'],
+      speedMin: 260,
+      speedRange: 540,
+      gravity: 880,
+      lifeMin: 1.7,
+      lifeRange: 1.0,
+      sparkle: false,
+    },
+  };
+  const cfg = configs[rarity];
+  if (!cfg) return;
+
+  if (rarity === 'epic' || rarity === 'legendary') {
+    const flash = document.createElement('div');
+    flash.className = `gacha-flash-overlay rarity-${rarity}`;
+    document.body.appendChild(flash);
+    setTimeout(() => flash.remove(), 600);
+  }
+
   const rect = originEl.getBoundingClientRect();
   const ox = rect.left + rect.width / 2;
   const oy = rect.top + rect.height * 0.45;
@@ -264,22 +383,20 @@ function launchLegendaryConfetti(originEl) {
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d');
 
-  const colors = ['#f5b82e', '#ffd166', '#d97736', '#ef476f', '#9b5de5', '#5b9bd5', '#52b788', '#fffaf2'];
-  const particles = Array.from({ length: 120 }, () => {
-    const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.45;
-    const speed = 260 + Math.random() * 520;
+  const particles = Array.from({ length: cfg.count }, () => {
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.5;
+    const speed = cfg.speedMin + Math.random() * cfg.speedRange;
     return {
-      x: ox + (Math.random() - 0.5) * 32,
-      y: oy + (Math.random() - 0.5) * 24,
+      x: ox + (Math.random() - 0.5) * 36,
+      y: oy + (Math.random() - 0.5) * 26,
       vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 90,
-      w: 5 + Math.floor(Math.random() * 6),
-      h: 4 + Math.floor(Math.random() * 5),
-      color: colors[Math.floor(Math.random() * colors.length)],
+      vy: Math.sin(angle) * speed - 80,
+      w: cfg.sparkle ? 4 + Math.floor(Math.random() * 4) : 5 + Math.floor(Math.random() * 6),
+      h: cfg.sparkle ? 4 + Math.floor(Math.random() * 4) : 4 + Math.floor(Math.random() * 5),
+      color: cfg.colors[Math.floor(Math.random() * cfg.colors.length)],
       spin: Math.random() * Math.PI * 2,
       spinV: (Math.random() - 0.5) * 14,
-      life: 1.7 + Math.random() * 1.0,
-      maxLife: 2.7,
+      life: cfg.lifeMin + Math.random() * cfg.lifeRange,
     };
   });
 
@@ -294,19 +411,25 @@ function launchLegendaryConfetti(originEl) {
       p.life -= dt;
       if (p.life <= 0) continue;
       alive++;
-      p.vy += 880 * dt;
+      p.vy += cfg.gravity * dt;
       p.vx *= Math.pow(0.985, dt * 60);
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.spin += p.spinV * dt;
 
       ctx.save();
-      ctx.globalAlpha = Math.min(1, p.life / 0.55);
+      ctx.globalAlpha = Math.min(1, p.life / 0.45);
       ctx.translate(p.x, p.y);
       ctx.rotate(p.spin);
-      ctx.scale(Math.cos(p.spin * 1.7), 1);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      if (cfg.sparkle) {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -1, p.w, 2);
+        ctx.fillRect(-1, -p.h / 2, 2, p.h);
+      } else {
+        ctx.scale(Math.cos(p.spin * 1.7), 1);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      }
       ctx.restore();
     }
 
@@ -325,6 +448,8 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
 
   // Gacha machine
   const machineEl = document.getElementById('gacha-machine');
+  const oddsTextEl = document.getElementById('gacha-odds-text');
+  const sfxBtn = document.getElementById('btn-gacha-sfx');
   const machineCanvas = document.getElementById('gacha-machine-canvas');
   const machineCtx = machineCanvas.getContext('2d');
   machineCanvas.width = MACHINE_W;
@@ -339,6 +464,7 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   const dexCountEl = document.getElementById('dex-count');
   const dexGridEl = document.getElementById('cat-dex-grid');
 
+  const sfx = createGachaSfx();
   let catalog = null;
   let profile = null;
   let rolling = false;
@@ -346,6 +472,18 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   let rollTick = 0;
   let rollTimerId = null;
   let lastDropRarity = null;
+
+  function renderSfxBtn() {
+    const muted = sfx.isMuted();
+    sfxBtn.textContent = muted ? '🔇 muted' : '🔊 sfx';
+    sfxBtn.setAttribute('aria-pressed', String(!muted));
+  }
+  renderSfxBtn();
+
+  sfxBtn.addEventListener('click', () => {
+    sfx.toggleMute();
+    renderSfxBtn();
+  });
 
   function drawMachine() {
     drawGachaMachine(machineCtx, {
@@ -364,6 +502,11 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   function render() {
     if (!catalog || !profile) return;
     drawMachine();
+
+    const r = catalog.gacha.rates;
+    if (oddsTextEl && r) {
+      oddsTextEl.textContent = `Common ${r.common}% · Rare ${r.rare}% · Epic ${r.epic}% · Legendary ${r.legendary}% · duplicates refund points`;
+    }
 
     // Pull buttons
     const c1 = catalog.gacha.cost_single;
@@ -434,13 +577,16 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
     lastDropRarity = null;
     showError('');
     revealEl.hidden = true;
+    machineEl.classList.remove('fx-rare', 'fx-epic', 'fx-legendary');
     machineEl.classList.add('shaking');
     render();
+    sfx.playTick();
 
     rollTimerId = setInterval(() => {
       crankPhase = (crankPhase + 1) % 4;
       rollTick++;
       drawMachine();
+      sfx.playTick();
     }, 90);
 
     try {
@@ -470,8 +616,11 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
 
       await onProfileRefresh();
       renderReveal(data);
-      if (bestRarity === 'legendary') {
-        launchLegendaryConfetti(machineCanvas);
+      sfx.playReveal(bestRarity);
+      if (bestRarity !== 'common') {
+        void machineEl.offsetWidth;
+        machineEl.classList.add(`fx-${bestRarity}`);
+        launchRarityBurst(machineCanvas, bestRarity);
       }
     } catch (err) {
       showError(err.message || 'Gacha pull failed.');

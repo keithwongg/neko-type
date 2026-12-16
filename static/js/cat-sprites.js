@@ -189,6 +189,172 @@ const POSES = {
   ],
 };
 
+// Dedicated chubby 6-legged bugcat silhouette for Legendary "Capu"
+const CAPU_POSES = {
+  idle: [
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oofbofbofboo..',
+      '....oo.oo.oo....',
+      '................',
+      '................',
+    ],
+    [
+      '................',
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oofbofbofboo..',
+      '....oo.oo.oo....',
+      '................',
+      '................',
+    ],
+  ],
+  run: [
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..ofooofboofoo..',
+      '..oo...oo..oo...',
+      '................',
+      '................',
+    ],
+    [
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oofbofbofboo..',
+      '....oo.oo.oo....',
+      '................',
+      '................',
+      '................',
+    ],
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oo.ofboofbo...',
+      '.....oo...oo....',
+      '................',
+      '................',
+    ],
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oofbofbofboo..',
+      '....oo.oo.oo....',
+      '................',
+      '................',
+    ],
+  ],
+  sprint: [
+    [
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..ofooofboofoo..',
+      '..oo...oo..oo...',
+      '................',
+      '................',
+      '................',
+    ],
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '...ofo.ofo.ofo..',
+      '...oo..oo..oo...',
+      '................',
+      '................',
+    ],
+    [
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oo.ofboofbo...',
+      '.....oo...oo....',
+      '................',
+      '................',
+      '................',
+    ],
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffffffo.',
+      '.ofsfsffffkffko.',
+      '.offfffffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oofbofbofboo..',
+      '....oo.oo.oo....',
+      '................',
+      '................',
+    ],
+  ],
+  stumble: [
+    [
+      '................',
+      '........oo..oo..',
+      '..oooooooffoffo.',
+      '.ofsfsffffkffko.',
+      '.ofsfsfffffeefo.',
+      '.offfffffffeefo.',
+      '.offfbbbbbbfffo.',
+      '..oofbofbofboo..',
+      '....oo.oo.oo....',
+      '................',
+      '................',
+      '................',
+    ],
+  ],
+};
+
 const spriteCache = new Map();
 const bongoCache = new Map();
 
@@ -268,11 +434,64 @@ function drawRunnerAccessory(octx, acc) {
       octx.fillStyle = '#ffffff';
       octx.fillRect(10, 0, 2, 1);
       break;
+    case 'antenna':
+      octx.fillStyle = '#33210b';
+      octx.fillRect(10, 0, 1, 2);
+      octx.fillRect(12, 0, 1, 2);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(10, 0, 1, 1);
+      octx.fillRect(12, 0, 1, 1);
+      break;
+    case 'bow':
+      octx.fillStyle = '#ff6b9d';
+      octx.fillRect(9, 1, 4, 1);
+      octx.fillStyle = '#ffccd5';
+      octx.fillRect(10, 1, 2, 1);
+      break;
+    case 'petal':
+      octx.fillStyle = '#ff8fab';
+      octx.fillRect(10, 0, 2, 2);
+      octx.fillStyle = '#fff3b0';
+      octx.fillRect(11, 1, 1, 1);
+      break;
+    case 'straw':
+      octx.fillStyle = '#291b12';
+      octx.fillRect(11, 0, 1, 2);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(12, 0, 1, 1);
+      break;
+    case 'mask':
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(10, 1, 3, 2);
+      octx.fillStyle = '#e0483e';
+      octx.fillRect(10, 1, 1, 1);
+      octx.fillRect(12, 1, 1, 1);
+      break;
+    case 'headband':
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(9, 2, 5, 1);
+      octx.fillStyle = '#e0483e';
+      octx.fillRect(11, 2, 1, 1);
+      break;
+    case 'sparkle':
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(3, 0, 1, 3);
+      octx.fillRect(2, 1, 3, 1);
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(3, 1, 1, 1);
+      break;
+    case 'flame':
+      octx.fillStyle = '#ff6d00';
+      octx.fillRect(10, 1, 3, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11, 0, 1, 2);
+      break;
   }
 }
 
 function getOffscreenSprite(pose, frameIndex, cat) {
-  const frames = POSES[pose] ?? POSES.idle;
+  const poseSet = cat.id === 'capu' ? CAPU_POSES : POSES;
+  const frames = poseSet[pose] ?? poseSet.idle;
   const idx = ((frameIndex % frames.length) + frames.length) % frames.length;
   const key = `${cat.id}:${pose}:${idx}`;
   let off = spriteCache.get(key);
@@ -499,6 +718,58 @@ function drawBongoAccessory(ctx, acc) {
     case 'bell':
       ctx.fillStyle = '#ffd166';
       ctx.fillRect(17, 12, 2, 2);
+      break;
+    case 'antenna':
+      ctx.fillStyle = '#33210b';
+      ctx.fillRect(19, 1, 1, 3);
+      ctx.fillRect(23, 1, 1, 3);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(18, 0, 2, 2);
+      ctx.fillRect(23, 0, 2, 2);
+      break;
+    case 'bow':
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(21, 3, 5, 2);
+      ctx.fillStyle = '#ffccd5';
+      ctx.fillRect(23, 3, 1, 2);
+      break;
+    case 'petal':
+      ctx.fillStyle = '#ff8fab';
+      ctx.fillRect(21, 2, 3, 3);
+      ctx.fillStyle = '#fff3b0';
+      ctx.fillRect(22, 3, 1, 1);
+      break;
+    case 'straw':
+      ctx.fillStyle = '#291b12';
+      ctx.fillRect(21, 0, 2, 4);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(22, 0, 2, 1);
+      break;
+    case 'mask':
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(19, 2, 5, 3);
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(19, 2, 1, 2);
+      ctx.fillRect(23, 2, 1, 2);
+      break;
+    case 'headband':
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(13, 5, 13, 2);
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(18, 5, 3, 2);
+      break;
+    case 'sparkle':
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(25, 1, 1, 3);
+      ctx.fillRect(24, 2, 3, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(25, 2, 1, 1);
+      break;
+    case 'flame':
+      ctx.fillStyle = '#ff6d00';
+      ctx.fillRect(19, 1, 5, 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(21, 0, 2, 2);
       break;
   }
 }

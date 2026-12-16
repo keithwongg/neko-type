@@ -1,8 +1,8 @@
 use rand::Rng;
 use serde::Serialize;
 
-pub const GACHA_COST_SINGLE: u32 = 100;
-pub const GACHA_COST_FIVE: u32 = 450;
+pub const GACHA_COST_SINGLE: u32 = 150;
+pub const GACHA_COST_FIVE: u32 = 675;
 pub const MAX_HOUSE_BONUS_PCT: u32 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -26,10 +26,10 @@ impl Rarity {
 
     pub const fn dupe_refund(self) -> u32 {
         match self {
-            Rarity::Common => 25,
-            Rarity::Rare => 45,
-            Rarity::Epic => 75,
-            Rarity::Legendary => 120,
+            Rarity::Common => 35,
+            Rarity::Rare => 65,
+            Rarity::Epic => 110,
+            Rarity::Legendary => 200,
         }
     }
 }
@@ -140,7 +140,43 @@ pub const CATS: &[CatDef] = &[
         palette: CatPalette { o: "#2e1d12", f: "#d97b38", s: "#9e4d18", b: "#fae5c8", e: "#eb9a9a", k: "#241b18", w: "#ffffff" },
         trail: ["#ffbe0b", "#fb5607", "#ff9f1c", "#ffbf69", "#ffd166", "#fff1d0"],
     },
-    // Rare (5 cats, 30% pull rate, +2% house bonus)
+    CatDef {
+        id: "tofu",
+        name: "Tofu",
+        rarity: Rarity::Common,
+        house_bonus_pct: 1,
+        accessory: None,
+        palette: CatPalette { o: "#382e24", f: "#f7f3e8", s: "#dfd5c0", b: "#fffdf8", e: "#f2b5b5", k: "#2b2119", w: "#ffffff" },
+        trail: ["#fffdf8", "#f7f3e8", "#ede4d3", "#e6d7be", "#f5efe2", "#ffffff"],
+    },
+    CatDef {
+        id: "ash",
+        name: "Ash",
+        rarity: Rarity::Common,
+        house_bonus_pct: 1,
+        accessory: None,
+        palette: CatPalette { o: "#1f242c", f: "#9aa4b2", s: "#677280", b: "#edf2f7", e: "#e6a4b4", k: "#222730", w: "#ffffff" },
+        trail: ["#edf2f7", "#cbd5e1", "#94a3b8", "#64748b", "#cbd5e1", "#f8fafc"],
+    },
+    CatDef {
+        id: "cinnamon",
+        name: "Cinnamon",
+        rarity: Rarity::Common,
+        house_bonus_pct: 1,
+        accessory: None,
+        palette: CatPalette { o: "#29140d", f: "#b85d38", s: "#7d351b", b: "#f6e5d2", e: "#e5989b", k: "#29140d", w: "#ffffff" },
+        trail: ["#e07a5f", "#c96643", "#b85d38", "#f2cc8f", "#e6b89c", "#f6e5d2"],
+    },
+    CatDef {
+        id: "tux",
+        name: "Tux",
+        rarity: Rarity::Common,
+        house_bonus_pct: 1,
+        accessory: None,
+        palette: CatPalette { o: "#111317", f: "#2c2f36", s: "#16181d", b: "#ffffff", e: "#f0a6b8", k: "#ffd166", w: "#ffffff" },
+        trail: ["#2c2f36", "#495057", "#adb5bd", "#ffffff", "#dee2e6", "#6c757d"],
+    },
+    // Rare (8 cats, 25% pull rate, +2% house bonus)
     CatDef {
         id: "matcha",
         name: "Matcha",
@@ -186,7 +222,34 @@ pub const CATS: &[CatDef] = &[
         palette: CatPalette { o: "#2c2018", f: "#c8a27c", s: "#99704b", b: "#fbf2e6", e: "#e69c9c", k: "#2c2018", w: "#ffffff" },
         trail: ["#f5ebe0", "#e3d5ca", "#d5bdaf", "#d6ccc2", "#edede9", "#e5a95c"],
     },
-    // Epic (3 cats, 12% pull rate, +4% house bonus)
+    CatDef {
+        id: "honey",
+        name: "Honey",
+        rarity: Rarity::Rare,
+        house_bonus_pct: 2,
+        accessory: Some("antenna"),
+        palette: CatPalette { o: "#33210b", f: "#f2b84b", s: "#c9831e", b: "#fff7dc", e: "#f2a0a0", k: "#2b1d0c", w: "#ffffff" },
+        trail: ["#ffbe0b", "#ffd166", "#ffe8a3", "#f4a261", "#ffd166", "#fff3b0"],
+    },
+    CatDef {
+        id: "mint",
+        name: "Mint",
+        rarity: Rarity::Rare,
+        house_bonus_pct: 2,
+        accessory: Some("bow"),
+        palette: CatPalette { o: "#1b2e28", f: "#98e2c6", s: "#5fb899", b: "#f3fff9", e: "#f7a8b8", k: "#1b2e28", w: "#ffffff" },
+        trail: ["#98e2c6", "#72efdd", "#a8e6cf", "#d8f3dc", "#ffccd5", "#e0fbfc"],
+    },
+    CatDef {
+        id: "peach",
+        name: "Peach",
+        rarity: Rarity::Rare,
+        house_bonus_pct: 2,
+        accessory: Some("petal"),
+        palette: CatPalette { o: "#3b1f1b", f: "#f7a88f", s: "#d97762", b: "#fff3ee", e: "#ff8fab", k: "#331c18", w: "#ffffff" },
+        trail: ["#ffadad", "#ffd6a5", "#f7a88f", "#ffcad4", "#ffe5d9", "#ffb5a7"],
+    },
+    // Epic (6 cats, 8.5% pull rate, +4% house bonus)
     CatDef {
         id: "midnight",
         name: "Midnight",
@@ -214,7 +277,34 @@ pub const CATS: &[CatDef] = &[
         palette: CatPalette { o: "#0d1f26", f: "#48cae4", s: "#0096c7", b: "#e0fbfc", e: "#ff4d94", k: "#ff4d94", w: "#ffffff" },
         trail: ["#00f5d4", "#00bbf9", "#9b5de5", "#f15bb5", "#fee440", "#00f5d4"],
     },
-    // Legendary (2 cats, 3% pull rate, +6% house bonus)
+    CatDef {
+        id: "boba",
+        name: "Boba",
+        rarity: Rarity::Epic,
+        house_bonus_pct: 4,
+        accessory: Some("straw"),
+        palette: CatPalette { o: "#291b12", f: "#c99c6b", s: "#4a3222", b: "#f8ecdc", e: "#e5989b", k: "#241710", w: "#ffffff" },
+        trail: ["#d4a373", "#faedcd", "#c99c6b", "#4a3222", "#e6ccb2", "#fff5e4"],
+    },
+    CatDef {
+        id: "kitsune",
+        name: "Kitsune",
+        rarity: Rarity::Epic,
+        house_bonus_pct: 4,
+        accessory: Some("mask"),
+        palette: CatPalette { o: "#2b1616", f: "#fffaf5", s: "#e0483e", b: "#ffffff", e: "#ff758f", k: "#d93829", w: "#ffffff" },
+        trail: ["#ff4d4d", "#ff9f1c", "#fffaf5", "#ff6b6b", "#ffd166", "#ffffff"],
+    },
+    CatDef {
+        id: "sushi",
+        name: "Sushi",
+        rarity: Rarity::Epic,
+        house_bonus_pct: 4,
+        accessory: Some("headband"),
+        palette: CatPalette { o: "#1d2621", f: "#ff7f5c", s: "#26322b", b: "#ffffff", e: "#ffb4a2", k: "#1d2621", w: "#ffffff" },
+        trail: ["#ff7f5c", "#ffffff", "#26322b", "#ff9f7f", "#80ed99", "#ffffff"],
+    },
+    // Legendary (4 cats, 1.5% pull rate, +6% house bonus)
     CatDef {
         id: "royal",
         name: "King Neko",
@@ -232,6 +322,24 @@ pub const CATS: &[CatDef] = &[
         accessory: Some("halo"),
         palette: CatPalette { o: "#241c3b", f: "#e4dcff", s: "#b8a6f2", b: "#ffffff", e: "#ffb3d9", k: "#6c63ff", w: "#ffffff" },
         trail: ["#ffadad", "#ffd6a5", "#fdffb6", "#caffbf", "#9bf6ff", "#bdb2ff"],
+    },
+    CatDef {
+        id: "capu",
+        name: "Capu",
+        rarity: Rarity::Legendary,
+        house_bonus_pct: 6,
+        accessory: Some("sparkle"),
+        palette: CatPalette { o: "#2c3038", f: "#56ccf2", s: "#2f9ec8", b: "#ffffff", e: "#ff6b81", k: "#2c3038", w: "#ffffff" },
+        trail: ["#56ccf2", "#8ce4ff", "#ffffff", "#ff8fab", "#ffd166", "#56ccf2"],
+    },
+    CatDef {
+        id: "phoenix",
+        name: "Phoenix",
+        rarity: Rarity::Legendary,
+        house_bonus_pct: 6,
+        accessory: Some("flame"),
+        palette: CatPalette { o: "#2e100d", f: "#e84838", s: "#b32419", b: "#ffd166", e: "#ff9f1c", k: "#fff3b0", w: "#ffffff" },
+        trail: ["#e84838", "#ff6d00", "#ff9e00", "#ffd166", "#fff3b0", "#ff4d6d"],
     },
 ];
 
@@ -298,21 +406,23 @@ fn pick_cat_of_rarity<R: Rng + ?Sized>(rarity: Rarity, rng: &mut R) -> &'static 
 
 fn roll_rarity<R: Rng + ?Sized>(min_rare: bool, rng: &mut R) -> Rarity {
     if min_rare {
-        let r = rng.gen_range(0..45);
-        if r < 30 {
+        // Proportional Rare+ weights: 250 Rare / 85 Epic / 15 Legendary = 350
+        let r = rng.gen_range(0..350);
+        if r < 250 {
             Rarity::Rare
-        } else if r < 42 {
+        } else if r < 335 {
             Rarity::Epic
         } else {
             Rarity::Legendary
         }
     } else {
-        let r = rng.gen_range(0..100);
-        if r < 55 {
+        // 65.0% Common / 25.0% Rare / 8.5% Epic / 1.5% Legendary
+        let r = rng.gen_range(0..1000);
+        if r < 650 {
             Rarity::Common
-        } else if r < 85 {
+        } else if r < 900 {
             Rarity::Rare
-        } else if r < 97 {
+        } else if r < 985 {
             Rarity::Epic
         } else {
             Rarity::Legendary
@@ -343,10 +453,10 @@ pub struct GachaMeta {
 
 #[derive(Serialize)]
 pub struct GachaRates {
-    pub common: u8,
-    pub rare: u8,
-    pub epic: u8,
-    pub legendary: u8,
+    pub common: f32,
+    pub rare: f32,
+    pub epic: f32,
+    pub legendary: f32,
 }
 
 #[derive(Serialize)]
@@ -370,10 +480,10 @@ pub fn full_catalog() -> CatalogPayload {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,
             rates: GachaRates {
-                common: 55,
-                rare: 30,
-                epic: 12,
-                legendary: 3,
+                common: 65.0,
+                rare: 25.0,
+                epic: 8.5,
+                legendary: 1.5,
             },
         },
     }
@@ -384,16 +494,31 @@ mod tests {
     use super::*;
     use rand::rngs::StdRng;
     use rand::SeedableRng;
+    use std::collections::HashSet;
 
     #[test]
     fn five_pull_always_guarantees_at_least_one_rare_plus() {
         let mut rng = StdRng::seed_from_u64(12345);
-        for _ in 0..200 {
+        let mut saw_legendary = false;
+        for _ in 0..500 {
             let batch = roll_gacha_batch(5, &mut rng);
             assert_eq!(batch.len(), 5);
             assert!(batch.iter().any(|c| c.rarity != Rarity::Common));
+            if batch.iter().any(|c| c.rarity == Rarity::Legendary) {
+                saw_legendary = true;
+            }
         }
-        assert_eq!(CATS.len(), 16);
+        assert!(saw_legendary, "expected at least one legendary in 2500 pulls");
+
+        // Verify 28 unique cats: 10C / 8R / 6E / 4L
+        assert_eq!(CATS.len(), 28);
+        let ids: HashSet<&str> = CATS.iter().map(|c| c.id).collect();
+        assert_eq!(ids.len(), 28);
+        assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Common).count(), 10);
+        assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Rare).count(), 8);
+        assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Epic).count(), 6);
+        assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Legendary).count(), 4);
+        assert!(find_cat("capu").is_some());
         assert_eq!(HOUSE_TIERS.len(), 4);
         assert_eq!(DECOR_ITEMS.len(), 12);
     }
