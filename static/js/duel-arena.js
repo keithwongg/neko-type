@@ -756,7 +756,7 @@ export function createDuelArena(canvas, hud = {}) {
       left: leftFighter,
       right: rightFighter,
       racing,
-      leftBounce,
+      leftBounce: localBounce,
       leftProgress: lProg,
       rightProgress: rProg,
       action,
