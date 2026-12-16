@@ -15,7 +15,7 @@
           <span class="brand-name">neko type</span>
         </div>
         <div class="topbar-meta">
-          <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & stats">🔥 0d</button>
+          <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile">🔥 0d</button>
           <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance">★ 100</button>
           <button id="btn-open-guide" type="button" class="meta-pill guide-pill" title="How Neko Type works">?</button>
         </div>
@@ -26,7 +26,7 @@
           <button type="button" class="mode-pill" data-nav="battle" aria-pressed="false">battle</button>
           <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
           <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
-          <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">stats</button>
+          <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">profile</button>
         </nav>
         <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
           <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
@@ -66,7 +66,7 @@
           <span class="room-badge">HOW SAVING WORKS (NO LOGIN NEEDED)</span>
           <p class="landing-callout-text">
             Your progress saves automatically to this browser via a private cookie — no email or password needed.
-            To move or back up your cats, house, and typing stats to another device, open <strong>Stats</strong> (or <strong>Gacha</strong>) and generate a secret <strong>Sync Code</strong> (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).
+            To move or back up your cats, house, and typing stats to another device, open <strong>Profile</strong> and generate a secret <strong>Sync Code</strong> (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).
             Keep your code private so only your devices can link to your account.
           </p>
         </div>
@@ -226,42 +226,15 @@
     <section id="gacha-root" class="gacha-root" hidden>
       <p id="gacha-error" class="error-banner" hidden></p>
 
-      <div class="battle-panel streak-banner">
-        <div class="waiting-header">
-          <div>
-            <span id="gacha-streak-count" class="room-badge">🔥 0d streak · best 0d</span>
-            <p id="gacha-streak-sub" class="room-status">Complete 1 typing test today for bonus Neko Points!</p>
-          </div>
-          <button id="btn-open-sync" type="button" class="btn-secondary">sync device</button>
-        </div>
-
-        <div id="sync-panel" class="sync-panel" hidden>
-          <div id="gacha-synced-row" class="sync-row" hidden>
-            <span id="gacha-synced-badge" class="synced-badge">✓ synced</span>
-            <button id="btn-gacha-logout" type="button" class="btn-secondary">log out</button>
-          </div>
-          <div class="sync-row">
-            <button id="btn-gen-sync" type="button" class="btn-secondary">generate sync code</button>
-            <code id="sync-code-display" class="share-url sync-code" hidden></code>
-            <button id="btn-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
-          </div>
-          <div id="gacha-link-row" class="sync-row">
-            <input id="sync-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
-            <button id="btn-link-sync" type="button" class="btn-primary">link device</button>
-          </div>
-          <p id="sync-msg" class="room-status"></p>
-        </div>
-      </div>
-
       <div id="gacha-machine" class="battle-panel gacha-machine">
         <div class="gacha-machine-head">
-          <div>
-            <span class="room-badge">NEKO CAPSULE GACHA</span>
-            <p class="room-status">Common 55% · Rare 30% · Epic 12% · Legendary 3% · duplicates refund points</p>
-          </div>
-          <div class="gacha-capsule-icon" aria-hidden="true">◉</div>
+          <span class="room-badge">NEKO CAPSULE GACHA</span>
+          <p class="room-status">Common 55% · Rare 30% · Epic 12% · Legendary 3% · duplicates refund points</p>
         </div>
-        <div class="battle-actions-row">
+        <div class="gacha-stage">
+          <canvas id="gacha-machine-canvas" class="gacha-machine-canvas" aria-hidden="true"></canvas>
+        </div>
+        <div class="battle-actions-row gacha-actions-row">
           <button id="btn-pull-1" type="button" class="btn-primary">roll 1× (100 pts)</button>
           <button id="btn-pull-5" type="button" class="btn-secondary">roll 5× (450 pts · rare+ guaranteed)</button>
         </div>
@@ -347,6 +320,11 @@
             </div>
             <p id="profile-name-msg" class="room-status"></p>
           </div>
+        </div>
+
+        <div class="profile-streak-strip">
+          <span id="profile-streak-count" class="room-badge">🔥 0d streak · best 0d</span>
+          <p id="profile-streak-sub" class="room-status">Complete 1 typing test today for bonus Neko Points!</p>
         </div>
 
         <div class="sync-panel">

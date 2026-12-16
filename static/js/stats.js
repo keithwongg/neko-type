@@ -19,12 +19,14 @@ export function createStatsController({ onProfileRefresh }) {
   const rootEl = document.getElementById('stats-root');
   const errorEl = document.getElementById('stats-error');
 
-  // Profile & Display Name card
+  // Profile, Display Name & Daily Streak
   const avatarCanvas = document.getElementById('profile-cat-canvas');
   const nameInput = document.getElementById('profile-name-input');
   const saveNameBtn = document.getElementById('btn-save-profile-name');
   const nameMsgEl = document.getElementById('profile-name-msg');
   const profileSubEl = document.getElementById('profile-summary-sub');
+  const streakCountEl = document.getElementById('profile-streak-count');
+  const streakSubEl = document.getElementById('profile-streak-sub');
 
   // Sync Code section inside Stats/Profile
   const syncedBadgeEl = document.getElementById('stats-synced-badge');
@@ -60,6 +62,10 @@ export function createStatsController({ onProfileRefresh }) {
     errorEl.hidden = !msg;
   }
 
+  function nextDailyBonus(streakDays) {
+    return Math.min(150, 30 + streakDays * 15);
+  }
+
   function renderProfileHeader() {
     if (!profile) return;
     const cat = getCat(profile.active_cat_id);
@@ -67,7 +73,14 @@ export function createStatsController({ onProfileRefresh }) {
     if (document.activeElement !== nameInput) {
       nameInput.value = profile.nickname || 'Neko';
     }
-    profileSubEl.textContent = `${cat.name} equipped · 🔥 ${profile.streak_days}d streak (best ${profile.best_streak}d) · ${profile.cats.length} cats`;
+    profileSubEl.textContent = `${cat.name} equipped · ${profile.cats.length} cats · ★ ${profile.points} pts`;
+
+    streakCountEl.textContent = `🔥 ${profile.streak_days}d streak · best ${profile.best_streak}d`;
+    if (profile.daily_claimed_today) {
+      streakSubEl.textContent = `✓ Today's daily check-in claimed · come back tomorrow for +${nextDailyBonus(profile.streak_days)} bonus pts!`;
+    } else {
+      streakSubEl.textContent = `Complete 1 typing test today (Solo or Battle) for +${nextDailyBonus(profile.streak_days)} bonus Neko Points!`;
+    }
 
     const synced = Boolean(profile.is_synced);
     syncedBadgeEl.hidden = !synced;

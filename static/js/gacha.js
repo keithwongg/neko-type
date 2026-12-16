@@ -1,27 +1,336 @@
 import { getCat, renderCatPreview, renderCatSilhouette } from './cat-sprites.js';
 
+const MACHINE_W = 48;
+const MACHINE_H = 58;
+const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3 };
+
+// Crisp round 8x8 pixel gacha capsule anchored at center (cx, cy)
+function drawCapsule(ctx, cx, cy, topColor, hiColor) {
+  const x = cx - 4;
+  const y = cy - 4;
+  ctx.fillStyle = '#4a3728';
+  ctx.fillRect(x + 2, y, 4, 8);
+  ctx.fillRect(x + 1, y + 1, 6, 6);
+  ctx.fillRect(x, y + 2, 8, 4);
+
+  ctx.fillStyle = topColor;
+  ctx.fillRect(x + 2, y + 1, 4, 3);
+  ctx.fillRect(x + 1, y + 2, 6, 2);
+
+  ctx.fillStyle = hiColor;
+  ctx.fillRect(x + 2, y + 1, 2, 1);
+  ctx.fillRect(x + 1, y + 2, 1, 1);
+
+  ctx.fillStyle = '#fffaf2';
+  ctx.fillRect(x + 1, y + 4, 6, 2);
+  ctx.fillStyle = '#e6d7c3';
+  ctx.fillRect(x + 2, y + 6, 4, 1);
+
+  ctx.fillStyle = '#4a3728';
+  ctx.fillRect(x + 1, y + 4, 6, 1);
+  ctx.fillStyle = '#fffaf2';
+  ctx.fillRect(x + 3, y + 4, 2, 1);
+}
+
+function drawGachaMachine(ctx, { crankPhase = 0, rolling = false, dropRarity = null, tick = 0 } = {}) {
+  ctx.clearRect(0, 0, MACHINE_W, MACHINE_H);
+
+  const OUT = '#4a3728';
+  const BODY = '#d97736';
+  const BODY_HI = '#f09d5e';
+  const BODY_SH = '#b35622';
+  const CREAM = '#fff5e4';
+  const CREAM_SH = '#e6d3b8';
+
+  // Soft floor shadow
+  ctx.fillStyle = 'rgba(74, 55, 40, 0.16)';
+  ctx.fillRect(9, 55, 30, 2);
+  ctx.fillRect(11, 54, 26, 3);
+
+  // Cat ears on top cap
+  ctx.fillStyle = OUT;
+  ctx.fillRect(12, 1, 2, 1);
+  ctx.fillRect(11, 2, 4, 1);
+  ctx.fillRect(11, 3, 5, 1);
+  ctx.fillRect(10, 4, 7, 2);
+  ctx.fillStyle = BODY;
+  ctx.fillRect(12, 2, 2, 4);
+  ctx.fillRect(11, 4, 5, 2);
+  ctx.fillStyle = '#f4a3b0';
+  ctx.fillRect(12, 3, 2, 2);
+
+  ctx.fillStyle = OUT;
+  ctx.fillRect(34, 1, 2, 1);
+  ctx.fillRect(33, 2, 4, 1);
+  ctx.fillRect(32, 3, 5, 1);
+  ctx.fillRect(31, 4, 7, 2);
+  ctx.fillStyle = BODY;
+  ctx.fillRect(34, 2, 2, 4);
+  ctx.fillRect(32, 4, 5, 2);
+  ctx.fillStyle = '#f4a3b0';
+  ctx.fillRect(34, 3, 2, 2);
+
+  // Top lid cap + finial
+  ctx.fillStyle = OUT;
+  ctx.fillRect(12, 5, 24, 1);
+  ctx.fillRect(9, 6, 30, 1);
+  ctx.fillRect(8, 7, 32, 4);
+  ctx.fillStyle = BODY;
+  ctx.fillRect(12, 6, 24, 1);
+  ctx.fillRect(9, 7, 30, 3);
+  ctx.fillStyle = BODY_HI;
+  ctx.fillRect(12, 6, 16, 1);
+  ctx.fillRect(10, 7, 14, 1);
+  ctx.fillStyle = BODY_SH;
+  ctx.fillRect(35, 7, 4, 3);
+  ctx.fillStyle = OUT;
+  ctx.fillRect(22, 3, 4, 2);
+  ctx.fillStyle = '#f5b82e';
+  ctx.fillRect(23, 4, 2, 1);
+
+  // Clear glass dome
+  ctx.fillStyle = OUT;
+  ctx.fillRect(8, 10, 32, 22);
+  ctx.fillRect(7, 12, 34, 19);
+  ctx.fillStyle = '#eaf6fb';
+  ctx.fillRect(9, 11, 30, 20);
+  ctx.fillRect(8, 13, 32, 17);
+  ctx.fillStyle = '#d3ebf5';
+  ctx.fillRect(36, 13, 3, 17);
+  ctx.fillRect(9, 29, 30, 2);
+
+  // Round gacha capsules inside dome
+  const capsules = [
+    { x: 14, y: 27, c: '#5b9bd5', h: '#a5cef2' },
+    { x: 21, y: 27, c: '#e06c75', h: '#f7adb2' },
+    { x: 28, y: 27, c: '#f5b82e', h: '#ffe694' },
+    { x: 34, y: 27, c: '#9b5de5', h: '#d4b2fc' },
+    { x: 14, y: 21, c: '#5eb884', h: '#a1e5bd' },
+    { x: 20, y: 22, c: '#f5b82e', h: '#ffe694' },
+    { x: 27, y: 21, c: '#f29ea6', h: '#ffd4d8' },
+    { x: 33, y: 22, c: '#5b9bd5', h: '#a5cef2' },
+    { x: 18, y: 16, c: '#9b5de5', h: '#d4b2fc' },
+    { x: 25, y: 16, c: '#f09d5e', h: '#ffd2ab' },
+    { x: 31, y: 16, c: '#e06c75', h: '#f7adb2' },
+  ];
+  for (let i = 0; i < capsules.length; i++) {
+    const cap = capsules[i];
+    const jx = rolling ? ((tick + i) % 3) - 1 : 0;
+    const jy = rolling ? ((tick * 2 + i * 3) % 3) - 1 : 0;
+    const cx = Math.max(13, Math.min(34, cap.x + jx));
+    const cy = Math.max(15, Math.min(27, cap.y + jy));
+    drawCapsule(ctx, cx, cy, cap.c, cap.h);
+  }
+
+  // Translucent glass highlights across dome
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.fillRect(10, 12, 2, 7);
+  ctx.fillRect(11, 12, 2, 2);
+  ctx.fillRect(10, 20, 1, 3);
+  ctx.fillRect(36, 13, 1, 5);
+
+  // Collar rim
+  ctx.fillStyle = OUT;
+  ctx.fillRect(7, 31, 34, 4);
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(8, 32, 32, 2);
+  ctx.fillStyle = CREAM_SH;
+  ctx.fillRect(8, 33, 32, 1);
+
+  // Cabinet body
+  ctx.fillStyle = OUT;
+  ctx.fillRect(8, 35, 32, 19);
+  ctx.fillStyle = BODY;
+  ctx.fillRect(9, 35, 30, 18);
+  ctx.fillStyle = BODY_HI;
+  ctx.fillRect(9, 35, 3, 18);
+  ctx.fillStyle = BODY_SH;
+  ctx.fillRect(36, 35, 3, 18);
+  ctx.fillRect(9, 51, 30, 2);
+
+  // Recessed cream front panel
+  ctx.fillStyle = OUT;
+  ctx.fillRect(12, 36, 24, 15);
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(13, 37, 22, 13);
+  ctx.fillStyle = CREAM_SH;
+  ctx.fillRect(13, 37, 22, 1);
+
+  // Turning crank dial
+  const kx = 20;
+  const ky = 42;
+  ctx.fillStyle = OUT;
+  ctx.fillRect(kx - 3, ky - 4, 7, 9);
+  ctx.fillRect(kx - 4, ky - 3, 9, 7);
+  ctx.fillStyle = '#e8dfd2';
+  ctx.fillRect(kx - 3, ky - 3, 7, 7);
+  ctx.fillStyle = '#fffdf8';
+  ctx.fillRect(kx - 2, ky - 3, 3, 2);
+
+  const phase = crankPhase % 4;
+  ctx.fillStyle = OUT;
+  if (phase === 0) {
+    ctx.fillRect(kx - 3, ky - 1, 7, 3);
+    ctx.fillStyle = '#f5b82e';
+    ctx.fillRect(kx - 2, ky, 5, 1);
+  } else if (phase === 1) {
+    for (let d = -2; d <= 2; d++) {
+      ctx.fillRect(kx + d - 1, ky + d, 3, 1);
+      ctx.fillRect(kx + d, ky + d - 1, 1, 3);
+    }
+    ctx.fillStyle = '#f5b82e';
+    for (let d = -2; d <= 2; d++) ctx.fillRect(kx + d, ky + d, 1, 1);
+  } else if (phase === 2) {
+    ctx.fillRect(kx - 1, ky - 3, 3, 7);
+    ctx.fillStyle = '#f5b82e';
+    ctx.fillRect(kx, ky - 2, 1, 5);
+  } else {
+    for (let d = -2; d <= 2; d++) {
+      ctx.fillRect(kx + d - 1, ky - d, 3, 1);
+      ctx.fillRect(kx + d, ky - d - 1, 1, 3);
+    }
+    ctx.fillStyle = '#f5b82e';
+    for (let d = -2; d <= 2; d++) ctx.fillRect(kx + d, ky - d, 1, 1);
+  }
+
+  // Coin slot
+  ctx.fillStyle = OUT;
+  ctx.fillRect(28, 38, 5, 6);
+  ctx.fillStyle = '#d6c8b6';
+  ctx.fillRect(29, 39, 3, 4);
+  ctx.fillStyle = OUT;
+  ctx.fillRect(30, 40, 1, 2);
+  ctx.fillStyle = '#f5b82e';
+  ctx.fillRect(29, 37, 3, 1);
+
+  // Capsule dispenser chute
+  ctx.fillStyle = OUT;
+  ctx.fillRect(25, 45, 9, 6);
+  ctx.fillStyle = '#2f2219';
+  ctx.fillRect(26, 46, 7, 4);
+  ctx.fillStyle = '#6b5342';
+  ctx.fillRect(26, 46, 7, 1);
+
+  // Cute pixel paw mark
+  ctx.fillStyle = '#d97736';
+  ctx.fillRect(15, 47, 3, 2);
+  ctx.fillRect(14, 46, 1, 1);
+  ctx.fillRect(16, 45, 1, 1);
+  ctx.fillRect(18, 46, 1, 1);
+
+  // Base feet
+  ctx.fillStyle = OUT;
+  ctx.fillRect(7, 53, 34, 2);
+  ctx.fillStyle = BODY_SH;
+  ctx.fillRect(8, 53, 32, 1);
+  ctx.fillStyle = OUT;
+  ctx.fillRect(10, 55, 6, 1);
+  ctx.fillRect(32, 55, 6, 1);
+
+  // Dispensed capsule + legendary pixel sparkles
+  if (dropRarity) {
+    const palette = {
+      common: ['#d97736', '#f7b988'],
+      rare: ['#5b9bd5', '#a5cef2'],
+      epic: ['#9b5de5', '#d4b2fc'],
+      legendary: ['#f5b82e', '#fff0a8'],
+    };
+    const [c, h] = palette[dropRarity] || palette.common;
+    drawCapsule(ctx, 30, 50, c, h);
+    if (dropRarity === 'legendary') {
+      ctx.fillStyle = '#f5b82e';
+      for (const [sx, sy] of [[4, 14], [43, 18], [5, 36], [42, 42]]) {
+        ctx.fillRect(sx, sy - 1, 1, 3);
+        ctx.fillRect(sx - 1, sy, 3, 1);
+      }
+      ctx.fillStyle = '#fffaf2';
+      for (const [sx, sy] of [[4, 14], [43, 18], [5, 36], [42, 42]]) {
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+    }
+  }
+}
+
+// Self-cleaning vanilla canvas pixel confetti burst for Legendary pulls
+function launchLegendaryConfetti(originEl) {
+  const rect = originEl.getBoundingClientRect();
+  const ox = rect.left + rect.width / 2;
+  const oy = rect.top + rect.height * 0.45;
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'confetti-canvas';
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+
+  const colors = ['#f5b82e', '#ffd166', '#d97736', '#ef476f', '#9b5de5', '#5b9bd5', '#52b788', '#fffaf2'];
+  const particles = Array.from({ length: 120 }, () => {
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.45;
+    const speed = 260 + Math.random() * 520;
+    return {
+      x: ox + (Math.random() - 0.5) * 32,
+      y: oy + (Math.random() - 0.5) * 24,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 90,
+      w: 5 + Math.floor(Math.random() * 6),
+      h: 4 + Math.floor(Math.random() * 5),
+      color: colors[Math.floor(Math.random() * colors.length)],
+      spin: Math.random() * Math.PI * 2,
+      spinV: (Math.random() - 0.5) * 14,
+      life: 1.7 + Math.random() * 1.0,
+      maxLife: 2.7,
+    };
+  });
+
+  let lastMs = performance.now();
+  function step(nowMs) {
+    const dt = Math.min(0.05, (nowMs - lastMs) / 1000);
+    lastMs = nowMs;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    let alive = 0;
+    for (const p of particles) {
+      p.life -= dt;
+      if (p.life <= 0) continue;
+      alive++;
+      p.vy += 880 * dt;
+      p.vx *= Math.pow(0.985, dt * 60);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.spin += p.spinV * dt;
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, p.life / 0.55);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.spin);
+      ctx.scale(Math.cos(p.spin * 1.7), 1);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    }
+
+    if (alive > 0) {
+      requestAnimationFrame(step);
+    } else {
+      canvas.remove();
+    }
+  }
+  requestAnimationFrame(step);
+}
+
 export function createGachaController({ onProfileRefresh, onEquipCat }) {
   const rootEl = document.getElementById('gacha-root');
   const errorEl = document.getElementById('gacha-error');
 
-  // Daily streak + sync strip
-  const streakCountEl = document.getElementById('gacha-streak-count');
-  const streakSubEl = document.getElementById('gacha-streak-sub');
-  const openSyncBtn = document.getElementById('btn-open-sync');
-  const syncPanelEl = document.getElementById('sync-panel');
-  const syncedRowEl = document.getElementById('gacha-synced-row');
-  const syncedBadgeEl = document.getElementById('gacha-synced-badge');
-  const logoutBtn = document.getElementById('btn-gacha-logout');
-  const genSyncBtn = document.getElementById('btn-gen-sync');
-  const syncCodeDisplayEl = document.getElementById('sync-code-display');
-  const copySyncBtn = document.getElementById('btn-copy-sync');
-  const linkRowEl = document.getElementById('gacha-link-row');
-  const linkInputEl = document.getElementById('sync-link-input');
-  const linkBtn = document.getElementById('btn-link-sync');
-  const syncMsgEl = document.getElementById('sync-msg');
-
   // Gacha machine
   const machineEl = document.getElementById('gacha-machine');
+  const machineCanvas = document.getElementById('gacha-machine-canvas');
+  const machineCtx = machineCanvas.getContext('2d');
+  machineCanvas.width = MACHINE_W;
+  machineCanvas.height = MACHINE_H;
+  machineCtx.imageSmoothingEnabled = false;
+
   const pull1Btn = document.getElementById('btn-pull-1');
   const pull5Btn = document.getElementById('btn-pull-5');
   const revealEl = document.getElementById('gacha-reveal');
@@ -33,34 +342,28 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   let catalog = null;
   let profile = null;
   let rolling = false;
+  let crankPhase = 0;
+  let rollTick = 0;
+  let rollTimerId = null;
+  let lastDropRarity = null;
+
+  function drawMachine() {
+    drawGachaMachine(machineCtx, {
+      crankPhase,
+      rolling,
+      dropRarity: rolling ? null : lastDropRarity,
+      tick: rollTick,
+    });
+  }
 
   function showError(msg) {
     errorEl.textContent = msg;
     errorEl.hidden = !msg;
   }
 
-  function nextDailyBonus(streakDays) {
-    return Math.min(150, 30 + streakDays * 15);
-  }
-
   function render() {
     if (!catalog || !profile) return;
-
-    // Daily streak bar & sync status
-    const synced = Boolean(profile.is_synced);
-    openSyncBtn.textContent = synced ? '✓ synced' : 'sync device';
-    syncedRowEl.hidden = !synced;
-    syncedBadgeEl.textContent = '✓ synced';
-    linkRowEl.hidden = synced;
-    genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';
-
-    streakCountEl.textContent = `🔥 ${profile.streak_days}d streak · best ${profile.best_streak}d`;
-    if (profile.daily_claimed_today) {
-      streakSubEl.textContent = `✓ Today's daily check-in claimed · come back tomorrow for +${nextDailyBonus(profile.streak_days)} bonus pts!`;
-    } else {
-      const nextBonus = nextDailyBonus(profile.streak_days);
-      streakSubEl.textContent = `Complete 1 typing test today (Solo or Battle) for +${nextBonus} bonus Neko Points!`;
-    }
+    drawMachine();
 
     // Pull buttons
     const c1 = catalog.gacha.cost_single;
@@ -128,10 +431,17 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   async function doPull(count) {
     if (rolling) return;
     rolling = true;
+    lastDropRarity = null;
     showError('');
     revealEl.hidden = true;
     machineEl.classList.add('shaking');
     render();
+
+    rollTimerId = setInterval(() => {
+      crankPhase = (crankPhase + 1) % 4;
+      rollTick++;
+      drawMachine();
+    }, 90);
 
     try {
       const [res] = await Promise.all([
@@ -140,16 +450,34 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ count }),
         }),
-        new Promise((r) => setTimeout(r, 480)),
+        new Promise((r) => setTimeout(r, 540)),
       ]);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'pull failed');
 
+      let bestRarity = 'common';
+      for (const item of data.pulls) {
+        if ((RARITY_ORDER[item.rarity] ?? 0) > (RARITY_ORDER[bestRarity] ?? 0)) {
+          bestRarity = item.rarity;
+        }
+      }
+      lastDropRarity = bestRarity;
+
+      clearInterval(rollTimerId);
+      rollTimerId = null;
+      machineEl.classList.remove('shaking');
+      rolling = false;
+
       await onProfileRefresh();
       renderReveal(data);
+      if (bestRarity === 'legendary') {
+        launchLegendaryConfetti(machineCanvas);
+      }
     } catch (err) {
       showError(err.message || 'Gacha pull failed.');
     } finally {
+      clearInterval(rollTimerId);
+      rollTimerId = null;
       machineEl.classList.remove('shaking');
       rolling = false;
       render();
@@ -194,68 +522,7 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   pull1Btn.addEventListener('click', () => doPull(1));
   pull5Btn.addEventListener('click', () => doPull(5));
 
-  openSyncBtn.addEventListener('click', () => {
-    syncPanelEl.hidden = !syncPanelEl.hidden;
-    syncMsgEl.textContent = '';
-  });
-
-  genSyncBtn.addEventListener('click', async () => {
-    syncMsgEl.textContent = '';
-    try {
-      const res = await fetch('/api/profile/sync-code', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'failed');
-      syncCodeDisplayEl.textContent = data.sync_code;
-      syncCodeDisplayEl.hidden = false;
-      copySyncBtn.hidden = false;
-      syncMsgEl.textContent = 'Save or copy this code — entering it on another device links it to your cats & house.';
-      await onProfileRefresh();
-    } catch (err) {
-      syncMsgEl.textContent = err.message;
-    }
-  });
-
-  logoutBtn.addEventListener('click', async () => {
-    syncMsgEl.textContent = '';
-    try {
-      const res = await fetch('/api/profile/logout', { method: 'POST' });
-      if (!res.ok) throw new Error('logout failed');
-      syncCodeDisplayEl.hidden = true;
-      copySyncBtn.hidden = true;
-      await onProfileRefresh();
-      syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
-    } catch (err) {
-      syncMsgEl.textContent = err.message;
-    }
-  });
-
-  copySyncBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(syncCodeDisplayEl.textContent);
-      copySyncBtn.textContent = 'copied!';
-      setTimeout(() => { copySyncBtn.textContent = 'copy'; }, 1400);
-    } catch { /* ignore */ }
-  });
-
-  linkBtn.addEventListener('click', async () => {
-    const code = linkInputEl.value.trim().toUpperCase();
-    if (!code) return;
-    syncMsgEl.textContent = '';
-    try {
-      const res = await fetch('/api/profile/link', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sync_code: code }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'invalid sync code');
-      linkInputEl.value = '';
-      syncMsgEl.textContent = `Linked! Welcome back, ${data.nickname}.`;
-      await onProfileRefresh();
-    } catch (err) {
-      syncMsgEl.textContent = err.message;
-    }
-  });
+  drawMachine();
 
   function setData(catData, profData) {
     catalog = catData;
