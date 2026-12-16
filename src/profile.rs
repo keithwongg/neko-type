@@ -3,15 +3,16 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Query, State};
-use axum::http::header::{COOKIE, RETRY_AFTER, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, RETRY_AFTER, SET_COOKIE};
 use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog;
-use crate::db::{self, Db, Placement};
+use crate::db::{self, BackupSecret, Db, Placement, ProfilePayload, RestoreMode, SignedBackupEnvelope};
 
 const SESSION_COOKIE: &str = "neko_session";
 const LINK_WINDOW: Duration = Duration::from_secs(300);
@@ -438,6 +439,108 @@ pub async fn get_cat_stats(
     Ok(with_optional_cookie(stats, cookie))
 }
 
+fn safe_backup_filename(nickname: &str) -> String {
+    let slug: String = nickname
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(16)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let name = if slug.is_empty() { "neko" } else { &slug };
+    let date = db::format_utc_date(db::utc_days_now());
+    format!("neko-backup-{name}-{date}.neko.json")
+}
+
+pub async fn get_profile_backup(
+    State(db): State<Arc<Db>>,
+    State(secret): State<BackupSecret>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let (pid, cookie) = ensure_player(&db, &headers)?;
+    let (envelope, nickname) = db
+        .export_signed_backup(&pid, &secret)
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    let body = serde_json::to_vec(&envelope)
+        .map_err(|_| api_err(StatusCode::INTERNAL_SERVER_ERROR, "backup serialization failed"))?;
+    let filename = safe_backup_filename(&nickname);
+    let mut res = (StatusCode::OK, body).into_response();
+    res.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    res.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        res.headers_mut().insert(CONTENT_DISPOSITION, disp);
+    }
+    if let Some(c) = cookie {
+        res.headers_mut().insert(SET_COOKIE, c);
+    }
+    Ok(res)
+}
+
+#[derive(Serialize)]
+struct RestoreBackupResponse {
+    mode: RestoreMode,
+    profile: ProfilePayload,
+}
+
+pub async fn post_restore_backup(
+    State(db): State<Arc<Db>>,
+    State(secret): State<BackupSecret>,
+    State(limiter): State<Arc<LinkRateLimiter>>,
+    extensions: Extensions,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Response> {
+    let now = Instant::now();
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let ip = client_ip(&headers, peer);
+    if let Some(retry_secs) = limiter.retry_after_secs(&ip, now) {
+        let mut res = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ApiError {
+                error: "too many invalid restore attempts — try again in a few minutes",
+            }),
+        )
+            .into_response();
+        if let Ok(val) = HeaderValue::from_str(&retry_secs.to_string()) {
+            res.headers_mut().insert(RETRY_AFTER, val);
+        }
+        return Err(res);
+    }
+
+    if body.len() > db::MAX_BACKUP_PAYLOAD_BYTES + 4096 {
+        return Err(api_err(StatusCode::PAYLOAD_TOO_LARGE, "backup file is too large").into_response());
+    }
+
+    let envelope: SignedBackupEnvelope = match serde_json::from_slice(&body) {
+        Ok(env) => env,
+        Err(_) => {
+            limiter.record_failure(&ip, now);
+            return Err(api_err(StatusCode::BAD_REQUEST, "invalid backup file format").into_response());
+        }
+    };
+
+    let old_token = extract_session_token(&headers);
+    let (pid, new_token, mode) = match db.restore_signed_backup(&envelope, &secret, old_token.as_deref()) {
+        Ok(triple) => triple,
+        Err(msg) => {
+            limiter.record_failure(&ip, now);
+            return Err(api_err(StatusCode::BAD_REQUEST, msg).into_response());
+        }
+    };
+
+    let profile = db
+        .get_profile(&pid, db::utc_days_now())
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response())?;
+    let cookie = build_session_cookie(&new_token, &headers);
+    Ok(with_optional_cookie(
+        RestoreBackupResponse { mode, profile },
+        Some(cookie),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +725,107 @@ mod tests {
         // Old browser cookie should be replaced, leaving 1 session instead of 2
         assert!(db.resolve_session(&tok1).is_none());
         assert_eq!(db.session_count(&pid), 1);
+    }
+
+    #[tokio::test]
+    async fn api_signed_backup_export_relink_and_disaster_restore_flow() {
+        let secret = BackupSecret::from_bytes(b"api-test-backup-secret".to_vec());
+        let db1 = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, tok1) = db1.create_guest().unwrap();
+        db1.update_profile(&pid, Some("MochiHero"), None).unwrap();
+
+        let app1 = crate::build_app_with_secret(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db1))),
+            Arc::clone(&db1),
+            "static",
+            secret.clone(),
+        );
+
+        // Export signed backup file
+        let exp_res = app1
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/profile/backup")
+                    .header(COOKIE, format!("neko_session={tok1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(exp_res.status(), StatusCode::OK);
+        assert!(exp_res
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("neko-backup-mochihero-"));
+        let backup_bytes = to_bytes(exp_res.into_body(), usize::MAX).await.unwrap();
+
+        // Tampered backup rejected with 400
+        let tampered_str = std::str::from_utf8(&backup_bytes)
+            .unwrap()
+            .replacen("MochiHero", "Cheater99", 1);
+        let bad_res = app1
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/backup/restore")
+                    .header("content-type", "application/json")
+                    .body(Body::from(tampered_str))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+        // Restoring against live DB relinks without rollback (Option C)
+        db1.update_profile(&pid, Some("LiveName"), None).unwrap();
+        let relink_res = app1
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/backup/restore")
+                    .header("content-type", "application/json")
+                    .body(Body::from(backup_bytes.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(relink_res.status(), StatusCode::OK);
+        assert!(relink_res.headers().contains_key(SET_COOKIE));
+        let relink_body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(relink_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(relink_body["mode"], "relinked");
+        assert_eq!(relink_body["profile"]["nickname"], "LiveName");
+
+        // Restoring against a brand-new DB restores the snapshot!
+        let db2 = Arc::new(Db::open_in_memory().unwrap());
+        let app2 = crate::build_app_with_secret(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db2))),
+            Arc::clone(&db2),
+            "static",
+            secret,
+        );
+        let restore_res = app2
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/backup/restore")
+                    .header("content-type", "application/json")
+                    .body(Body::from(backup_bytes))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(restore_res.status(), StatusCode::OK);
+        let restore_body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(restore_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(restore_body["mode"], "restored");
+        assert_eq!(restore_body["profile"]["nickname"], "MochiHero");
     }
 }

@@ -81,10 +81,12 @@
         </div>
 
         <div class="landing-restore-block">
-          <button id="btn-landing-restore-toggle" type="button" class="btn-ghost">already have a sync code? restore on this device</button>
+          <button id="btn-landing-restore-toggle" type="button" class="btn-ghost">already have a sync code or backup file? restore on this device</button>
           <div id="landing-restore-row" class="sync-row" hidden>
             <input id="landing-sync-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
             <button id="btn-landing-sync" type="button" class="btn-secondary">restore</button>
+            <button id="btn-landing-backup-restore" type="button" class="btn-secondary">restore .neko.json</button>
+            <input id="landing-backup-input" type="file" accept=".json,application/json" hidden />
           </div>
           <p id="landing-sync-msg" class="room-status"></p>
         </div>
@@ -436,7 +438,7 @@
 
         <div class="sync-panel">
           <div class="sync-header-row">
-            <span class="field-label">device sync</span>
+            <span class="field-label">device sync &amp; backup</span>
             <span id="stats-synced-badge" class="synced-badge" hidden>✓ synced</span>
           </div>
           <div id="stats-code-row" class="sync-row" hidden>
@@ -450,6 +452,11 @@
           <div id="stats-link-row" class="sync-row">
             <input id="stats-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
             <button id="stats-link-btn" type="button" class="btn-secondary">link another device</button>
+          </div>
+          <div class="sync-row">
+            <a id="stats-download-backup" class="btn-secondary backup-link" href="/api/profile/backup" download>download backup (.neko.json)</a>
+            <button id="stats-restore-backup-btn" type="button" class="btn-secondary">restore backup</button>
+            <input id="stats-restore-backup-input" type="file" accept=".json,application/json" hidden />
           </div>
           <p id="stats-sync-msg" class="room-status"></p>
         </div>

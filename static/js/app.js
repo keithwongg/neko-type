@@ -47,6 +47,8 @@ const landingRestoreToggle = document.getElementById('btn-landing-restore-toggle
 const landingRestoreRow = document.getElementById('landing-restore-row');
 const landingSyncInput = document.getElementById('landing-sync-input');
 const landingSyncBtn = document.getElementById('btn-landing-sync');
+const landingBackupBtn = document.getElementById('btn-landing-backup-restore');
+const landingBackupInput = document.getElementById('landing-backup-input');
 const landingSyncMsg = document.getElementById('landing-sync-msg');
 
 const view = createTypingView({
@@ -993,6 +995,39 @@ landingSyncBtn.addEventListener('click', async () => {
     applyProfileEverywhere(data);
     landingSyncInput.value = '';
     landingSyncMsg.textContent = `Welcome back, ${data.nickname}! Your cats, house & stats are restored.`;
+    markWelcomeSeen();
+  } catch (err) {
+    landingSyncMsg.textContent = err.message;
+  }
+});
+
+landingBackupBtn.addEventListener('click', () => {
+  landingBackupInput.value = '';
+  landingBackupInput.click();
+});
+
+landingBackupInput.addEventListener('change', async () => {
+  const file = landingBackupInput.files?.[0];
+  landingBackupInput.value = '';
+  if (!file) return;
+  landingSyncMsg.textContent = '';
+  if (file.size > 540 * 1024) {
+    landingSyncMsg.textContent = 'Backup file is too large.';
+    return;
+  }
+  try {
+    const text = await file.text();
+    const res = await fetch('/api/profile/backup/restore', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: text,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'invalid backup file');
+    applyProfileEverywhere(data.profile);
+    landingSyncMsg.textContent = data.mode === 'relinked'
+      ? `Welcome back, ${data.profile.nickname}! Linked to your live account.`
+      : `Welcome back, ${data.profile.nickname}! Signed backup restored.`;
     markWelcomeSeen();
   } catch (err) {
     landingSyncMsg.textContent = err.message;

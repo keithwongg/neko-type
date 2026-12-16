@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::env;
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rand::{Rng, RngCore};
@@ -12,6 +13,128 @@ use sha2::{Digest, Sha256};
 use crate::catalog::{self, Rarity, GACHA_COST_FIVE, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT};
 
 const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const DEV_BACKUP_SECRET: &[u8] = b"neko-type-dev-backup-secret-change-in-prod";
+pub const MAX_BACKUP_PAYLOAD_BYTES: usize = 512 * 1024;
+const MAX_BACKUP_RUNS: usize = 500;
+
+fn read_dotenv_value(path: &Path, key: &str) -> Option<String> {
+    let contents = fs::read_to_string(path).ok()?;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line).trim();
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        if k.trim() != key {
+            continue;
+        }
+        let mut val = v.trim();
+        if val.len() >= 2
+            && ((val.starts_with('"') && val.ends_with('"'))
+                || (val.starts_with('\'') && val.ends_with('\'')))
+        {
+            val = &val[1..val.len() - 1];
+        }
+        if !val.is_empty() {
+            return Some(val.to_string());
+        }
+    }
+    None
+}
+
+// RFC 2104 HMAC-SHA256 using sha2 already in Cargo.toml (zero new dependencies).
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = Sha256::digest(key);
+        k_block[..32].copy_from_slice(&hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(msg);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let out = outer.finalize();
+    let mut mac = [0u8; 32];
+    mac.copy_from_slice(&out);
+    mac
+}
+
+fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 {
+        return None;
+    }
+    let bytes = hex.as_bytes();
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let hi = hex_nibble(bytes[i * 2])?;
+        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+pub struct BackupSecret(Arc<Vec<u8>>);
+
+impl BackupSecret {
+    pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
+        Self(Arc::new(bytes.into()))
+    }
+
+    pub fn from_env() -> Self {
+        if let Ok(val) = env::var("NEKO_BACKUP_SECRET") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Self::from_bytes(trimmed.as_bytes().to_vec());
+            }
+        }
+        if let Some(val) = read_dotenv_value(Path::new(".env"), "NEKO_BACKUP_SECRET") {
+            return Self::from_bytes(val.into_bytes());
+        }
+        eprintln!("Warning: NEKO_BACKUP_SECRET is not set; using dev fallback key for signed backups.");
+        Self::from_bytes(DEV_BACKUP_SECRET.to_vec())
+    }
+
+    pub fn sign_hex(&self, msg: &[u8]) -> String {
+        hex_lower(&hmac_sha256(&self.0, msg))
+    }
+
+    pub fn verify_hex(&self, msg: &[u8], sig_hex: &str) -> bool {
+        let Some(given) = decode_hex_32(sig_hex.trim()) else {
+            return false;
+        };
+        let expected = hmac_sha256(&self.0, msg);
+        let diff = expected
+            .iter()
+            .zip(given.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+        diff == 0
+    }
+}
 
 pub fn unix_secs_now() -> i64 {
     SystemTime::now()
@@ -217,6 +340,82 @@ pub struct StatsPayload {
     pub runs: Vec<RunHistoryRow>,
     pub daily_activity: HashMap<String, u32>,
     pub today_utc: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignedBackupEnvelope {
+    pub v: u8,
+    pub payload: String,
+    pub sig: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BackupCatRow {
+    pub cat_id: String,
+    pub count: u32,
+    pub in_house: bool,
+    pub discovered_at: i64,
+    #[serde(default)]
+    pub hat_id: Option<String>,
+    #[serde(default)]
+    pub necklace_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BackupStoryRow {
+    pub chapter_id: u8,
+    pub best_stars: u8,
+    pub best_wpm: u32,
+    pub completed_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BackupRunRow {
+    pub source: String,
+    pub duration_secs: u16,
+    pub net_wpm: u32,
+    pub raw_wpm: u32,
+    pub accuracy: f64,
+    pub laps: f64,
+    pub cat_id: String,
+    pub points_awarded: u32,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlayerBackupData {
+    pub player_id: String,
+    pub exported_at: i64,
+    pub nickname: String,
+    pub active_cat_id: String,
+    pub points: u32,
+    pub house_tier: u8,
+    pub wall_theme: String,
+    pub floor_theme: String,
+    pub streak_days: u32,
+    pub best_streak: u32,
+    pub last_daily_date: Option<String>,
+    pub total_runs: u32,
+    pub best_wpm: u32,
+    pub created_at: i64,
+    pub cats: Vec<BackupCatRow>,
+    #[serde(default)]
+    pub owned_accessories: Vec<String>,
+    #[serde(default)]
+    pub story_progress: Vec<BackupStoryRow>,
+    #[serde(default)]
+    pub decor_items: HashMap<String, u32>,
+    #[serde(default)]
+    pub placements: Vec<Placement>,
+    #[serde(default)]
+    pub runs: Vec<BackupRunRow>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RestoreMode {
+    Relinked,
+    Restored,
 }
 
 // ponytail: single Mutex<Connection> over WAL SQLite; swap to connection pool only if write contention appears
@@ -1565,6 +1764,408 @@ impl Db {
             total_points,
         })
     }
+
+    pub fn export_signed_backup(
+        &self,
+        player_id: &str,
+        secret: &BackupSecret,
+    ) -> Result<(SignedBackupEnvelope, String), &'static str> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut data: PlayerBackupData = conn
+            .query_row(
+                "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
+                        streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at
+                 FROM players WHERE id = ?1",
+                params![player_id],
+                |r| {
+                    Ok(PlayerBackupData {
+                        player_id: player_id.to_string(),
+                        exported_at: unix_secs_now(),
+                        nickname: r.get(0)?,
+                        active_cat_id: r.get(1)?,
+                        points: r.get(2)?,
+                        house_tier: r.get(3)?,
+                        wall_theme: r.get(4)?,
+                        floor_theme: r.get(5)?,
+                        streak_days: r.get(6)?,
+                        best_streak: r.get(7)?,
+                        last_daily_date: r.get(8)?,
+                        total_runs: r.get(9)?,
+                        best_wpm: r.get(10)?,
+                        created_at: r.get(11)?,
+                        cats: Vec::new(),
+                        owned_accessories: Vec::new(),
+                        story_progress: Vec::new(),
+                        decor_items: HashMap::new(),
+                        placements: Vec::new(),
+                        runs: Vec::new(),
+                    })
+                },
+            )
+            .map_err(|_| "player not found")?;
+
+        {
+            let mut stmt = conn
+                .prepare("SELECT cat_id, count, in_house, discovered_at, hat_id, necklace_id FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
+                .map_err(|_| "db query failed")?;
+            data.cats = stmt
+                .query_map(params![player_id], |r| {
+                    Ok(BackupCatRow {
+                        cat_id: r.get(0)?,
+                        count: r.get(1)?,
+                        in_house: r.get::<_, i64>(2)? != 0,
+                        discovered_at: r.get(3)?,
+                        hat_id: r.get(4)?,
+                        necklace_id: r.get(5)?,
+                    })
+                })
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
+        }
+        {
+            let mut stmt = conn
+                .prepare("SELECT accessory_id FROM player_accessories WHERE player_id = ?1 ORDER BY purchased_at ASC")
+                .map_err(|_| "db query failed")?;
+            data.owned_accessories = stmt
+                .query_map(params![player_id], |r| r.get(0))
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
+        }
+        {
+            let mut stmt = conn
+                .prepare("SELECT chapter_id, best_stars, best_wpm, completed_at FROM player_story WHERE player_id = ?1 ORDER BY chapter_id ASC")
+                .map_err(|_| "db query failed")?;
+            data.story_progress = stmt
+                .query_map(params![player_id], |r| {
+                    Ok(BackupStoryRow {
+                        chapter_id: r.get(0)?,
+                        best_stars: r.get(1)?,
+                        best_wpm: r.get(2)?,
+                        completed_at: r.get(3)?,
+                    })
+                })
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
+        }
+        {
+            let mut stmt = conn
+                .prepare("SELECT item_id, owned_count FROM player_decor WHERE player_id = ?1")
+                .map_err(|_| "db query failed")?;
+            let rows = stmt
+                .query_map(params![player_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+                })
+                .map_err(|_| "db query failed")?;
+            for row in rows.flatten() {
+                data.decor_items.insert(row.0, row.1);
+            }
+        }
+        {
+            let mut stmt = conn
+                .prepare("SELECT item_id, zone, gx, gy FROM house_placements WHERE player_id = ?1 ORDER BY id ASC")
+                .map_err(|_| "db query failed")?;
+            data.placements = stmt
+                .query_map(params![player_id], |r| {
+                    Ok(Placement {
+                        item_id: r.get(0)?,
+                        zone: r.get(1)?,
+                        gx: r.get(2)?,
+                        gy: r.get(3)?,
+                    })
+                })
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
+        }
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
+                     FROM run_history
+                     WHERE player_id = ?1
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT ?2",
+                )
+                .map_err(|_| "db query failed")?;
+            let mut runs: Vec<BackupRunRow> = stmt
+                .query_map(params![player_id, MAX_BACKUP_RUNS as i64], |r| {
+                    Ok(BackupRunRow {
+                        source: r.get(0)?,
+                        duration_secs: r.get(1)?,
+                        net_wpm: r.get(2)?,
+                        raw_wpm: r.get(3)?,
+                        accuracy: r.get(4)?,
+                        laps: r.get(5)?,
+                        cat_id: r.get(6)?,
+                        points_awarded: r.get(7)?,
+                        created_at: r.get(8)?,
+                    })
+                })
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
+            runs.reverse();
+            data.runs = runs;
+        }
+
+        let nickname = data.nickname.clone();
+        let payload = serde_json::to_string(&data).map_err(|_| "backup serialization failed")?;
+        let sig = secret.sign_hex(payload.as_bytes());
+        Ok((SignedBackupEnvelope { v: 1, payload, sig }, nickname))
+    }
+
+    // Option C restore:
+    // - Always verifies HMAC-SHA256 + strict catalog allow-lists.
+    // - If `player_id` still exists in SQLite -> relinks session to live server account (blocks save-scumming).
+    // - If `player_id` does not exist (DB reset/migration) -> atomically restores the signed snapshot.
+    pub fn restore_signed_backup(
+        &self,
+        envelope: &SignedBackupEnvelope,
+        secret: &BackupSecret,
+        replace_token: Option<&str>,
+    ) -> Result<(String, String, RestoreMode), &'static str> {
+        if envelope.v != 1 {
+            return Err("unsupported backup version");
+        }
+        if envelope.payload.len() > MAX_BACKUP_PAYLOAD_BYTES {
+            return Err("backup file is too large");
+        }
+        if !secret.verify_hex(envelope.payload.as_bytes(), &envelope.sig) {
+            return Err("invalid or tampered backup file");
+        }
+
+        let data: PlayerBackupData =
+            serde_json::from_str(&envelope.payload).map_err(|_| "corrupted backup payload")?;
+        validate_backup_data(&data)?;
+
+        let new_token = gen_hex_token(32);
+        let token_hash = sha256_hex(&new_token);
+        let now = unix_secs_now();
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let exists: bool = tx
+            .query_row(
+                "SELECT 1 FROM players WHERE id = ?1",
+                params![data.player_id],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?
+            .unwrap_or(false);
+
+        let mode = if exists {
+            RestoreMode::Relinked
+        } else {
+            let clean_nick = sanitize_nickname(&data.nickname);
+            tx.execute(
+                "INSERT INTO players (
+                    id, nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
+                    streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    data.player_id,
+                    clean_nick,
+                    data.active_cat_id,
+                    data.points,
+                    data.house_tier,
+                    data.wall_theme,
+                    data.floor_theme,
+                    data.streak_days,
+                    data.best_streak,
+                    data.last_daily_date,
+                    data.total_runs,
+                    data.best_wpm,
+                    data.created_at,
+                ],
+            )
+            .map_err(|_| "failed to restore player")?;
+
+            let mut inserted_active = false;
+            for cat in &data.cats {
+                if cat.cat_id == data.active_cat_id {
+                    inserted_active = true;
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at, hat_id, necklace_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        data.player_id,
+                        cat.cat_id,
+                        cat.count.max(1),
+                        if cat.in_house { 1 } else { 0 },
+                        cat.discovered_at,
+                        cat.hat_id,
+                        cat.necklace_id,
+                    ],
+                )
+                .map_err(|_| "failed to restore cats")?;
+            }
+            if !inserted_active {
+                tx.execute(
+                    "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
+                     VALUES (?1, ?2, 1, 1, ?3)",
+                    params![data.player_id, data.active_cat_id, data.created_at],
+                )
+                .map_err(|_| "failed to restore active cat")?;
+            }
+
+            for acc_id in &data.owned_accessories {
+                tx.execute(
+                    "INSERT OR IGNORE INTO player_accessories (player_id, accessory_id, purchased_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![data.player_id, acc_id, data.exported_at],
+                )
+                .map_err(|_| "failed to restore accessories")?;
+            }
+
+            for story in &data.story_progress {
+                tx.execute(
+                    "INSERT OR IGNORE INTO player_story (player_id, chapter_id, best_stars, best_wpm, completed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        data.player_id,
+                        story.chapter_id,
+                        story.best_stars,
+                        story.best_wpm,
+                        story.completed_at,
+                    ],
+                )
+                .map_err(|_| "failed to restore story progress")?;
+            }
+
+            for (item_id, count) in &data.decor_items {
+                tx.execute(
+                    "INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count)
+                     VALUES (?1, ?2, ?3)",
+                    params![data.player_id, item_id, (*count).max(1)],
+                )
+                .map_err(|_| "failed to restore decor")?;
+            }
+
+            for p in &data.placements {
+                tx.execute(
+                    "INSERT OR IGNORE INTO house_placements (player_id, item_id, zone, gx, gy)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![data.player_id, p.item_id, p.zone, p.gx, p.gy],
+                )
+                .map_err(|_| "failed to restore house layout")?;
+            }
+
+            for run in &data.runs {
+                tx.execute(
+                    "INSERT INTO run_history (
+                        player_id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        data.player_id,
+                        run.source,
+                        run.duration_secs,
+                        run.net_wpm,
+                        run.raw_wpm,
+                        run.accuracy,
+                        run.laps,
+                        run.cat_id,
+                        run.points_awarded,
+                        run.created_at,
+                    ],
+                )
+                .map_err(|_| "failed to restore run history")?;
+            }
+
+            RestoreMode::Restored
+        };
+
+        if let Some(old_tok) = replace_token {
+            let old_hash = sha256_hex(old_tok);
+            let _ = tx.execute("DELETE FROM sessions WHERE token_hash = ?1", params![old_hash]);
+        }
+
+        tx.execute(
+            "INSERT INTO sessions (token_hash, player_id, created_at) VALUES (?1, ?2, ?3)",
+            params![token_hash, data.player_id, now],
+        )
+        .map_err(|_| "failed to create restored session")?;
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok((data.player_id, new_token, mode))
+    }
+}
+
+fn validate_backup_data(data: &PlayerBackupData) -> Result<(), &'static str> {
+    if data.player_id.is_empty()
+        || data.player_id.len() > 64
+        || !data
+            .player_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("invalid player id in backup");
+    }
+    if catalog::find_house_tier(data.house_tier).is_none()
+        || catalog::find_wall_theme(&data.wall_theme).is_none()
+        || catalog::find_floor_theme(&data.floor_theme).is_none()
+        || catalog::find_cat(&data.active_cat_id).is_none()
+    {
+        return Err("invalid profile fields in backup");
+    }
+    if data.cats.len() > catalog::CATS.len() || data.runs.len() > MAX_BACKUP_RUNS {
+        return Err("backup exceeds allowed limits");
+    }
+    for cat in &data.cats {
+        if catalog::find_cat(&cat.cat_id).is_none() {
+            return Err("unknown cat in backup");
+        }
+        if let Some(hat) = cat.hat_id.as_deref() {
+            if !matches!(catalog::find_accessory(hat), Some(a) if a.slot == "hat") {
+                return Err("unknown hat in backup");
+            }
+        }
+        if let Some(neck) = cat.necklace_id.as_deref() {
+            if !matches!(catalog::find_accessory(neck), Some(a) if a.slot == "necklace") {
+                return Err("unknown necklace in backup");
+            }
+        }
+    }
+    for acc_id in &data.owned_accessories {
+        if catalog::find_accessory(acc_id).is_none() {
+            return Err("unknown accessory in backup");
+        }
+    }
+    for story in &data.story_progress {
+        if catalog::find_story_chapter(story.chapter_id).is_none() || story.best_stars > 3 {
+            return Err("invalid story progress in backup");
+        }
+    }
+    for key in data.decor_items.keys() {
+        let valid = if let Some(w) = key.strip_prefix("wall:") {
+            catalog::find_wall_theme(w).is_some()
+        } else if let Some(f) = key.strip_prefix("floor:") {
+            catalog::find_floor_theme(f).is_some()
+        } else {
+            catalog::find_decor(key).is_some()
+        };
+        if !valid {
+            return Err("unknown decor item in backup");
+        }
+    }
+    for p in &data.placements {
+        if (p.zone != "floor" && p.zone != "wall") || catalog::find_decor(&p.item_id).is_none() {
+            return Err("invalid placement in backup");
+        }
+    }
+    for r in &data.runs {
+        if (r.source != "solo" && r.source != "battle") || catalog::find_cat(&r.cat_id).is_none() {
+            return Err("invalid run entry in backup");
+        }
+    }
+    Ok(())
 }
 
 fn compute_house_bonus_pct(cats: &[OwnedCat], house_tier: u8) -> u32 {
@@ -1811,5 +2412,98 @@ mod tests {
         assert_eq!(prof.story_progress[0].best_stars, 3);
         assert_eq!(prof.story_progress[0].best_wpm, 52);
         assert!(prof.owned_accessories.contains(&"traveler_cap".to_string()));
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc4231_and_option_c_backup_blocks_tampering_and_savescum() {
+        // RFC 4231 Test Case 1 verification
+        let rfc_secret = BackupSecret::from_bytes(vec![0x0bu8; 20]);
+        assert_eq!(
+            rfc_secret.sign_hex(b"Hi There"),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert!(rfc_secret.verify_hex(
+            b"Hi There",
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        ));
+        assert!(!rfc_secret.verify_hex(
+            b"Hi There!",
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        ));
+
+        let secret = BackupSecret::from_bytes(b"test-super-secret-key".to_vec());
+        let db1 = Db::open_in_memory().unwrap();
+        let (pid, tok1) = db1.create_guest().unwrap();
+        db1.update_profile(&pid, Some("CapooFan"), None).unwrap();
+        db1.credit_run_reward(
+            &pid,
+            400,
+            RunLogInput {
+                source: "solo",
+                duration_secs: 30,
+                net_wpm: 88,
+                raw_wpm: 90,
+                accuracy: 98.0,
+                laps: 2.0,
+                cat_id: None,
+            },
+            20_800,
+        )
+        .unwrap();
+        db1.buy_accessory(&pid, "beanie").unwrap();
+        db1.set_cat_outfit(&pid, "mochi", Some("beanie"), None).unwrap();
+        db1.record_story_clear(&pid, 1, 3, 88, 80, None).unwrap();
+
+        let (backup, nick) = db1.export_signed_backup(&pid, &secret).unwrap();
+        assert_eq!(nick, "CapooFan");
+
+        // Tampering even 1 digit in payload fails signature check
+        let mut tampered = backup.clone();
+        tampered.payload = tampered.payload.replacen("CapooFan", "Hacker99", 1);
+        assert_eq!(
+            db1.restore_signed_backup(&tampered, &secret, None).unwrap_err(),
+            "invalid or tampered backup file"
+        );
+
+        // Wrong server secret fails signature check
+        let wrong_secret = BackupSecret::from_bytes(b"different-secret".to_vec());
+        assert_eq!(
+            db1.restore_signed_backup(&backup, &wrong_secret, None).unwrap_err(),
+            "invalid or tampered backup file"
+        );
+
+        // Anti-save-scum: player spends points after exporting, then tries re-importing old backup
+        let pts_before_pull = db1.get_profile(&pid, 20_800).unwrap().points;
+        db1.pull_gacha(&pid, 1).unwrap();
+        let pts_after_pull = db1.get_profile(&pid, 20_800).unwrap().points;
+        assert!(pts_after_pull < pts_before_pull);
+
+        let (relinked_pid, tok2, mode) = db1
+            .restore_signed_backup(&backup, &secret, Some(&tok1))
+            .unwrap();
+        assert_eq!(mode, RestoreMode::Relinked);
+        assert_eq!(relinked_pid, pid);
+        assert!(db1.resolve_session(&tok1).is_none());
+        assert_eq!(db1.resolve_session(&tok2).as_deref(), Some(pid.as_str()));
+        // Live post-pull points remain intact — NO rollback!
+        assert_eq!(db1.get_profile(&pid, 20_800).unwrap().points, pts_after_pull);
+
+        // Disaster recovery: restoring into a brand-new empty DB recreates everything intact!
+        let db2 = Db::open_in_memory().unwrap();
+        let (restored_pid, tok3, mode2) = db2.restore_signed_backup(&backup, &secret, None).unwrap();
+        assert_eq!(mode2, RestoreMode::Restored);
+        assert_eq!(restored_pid, pid);
+        assert_eq!(db2.resolve_session(&tok3).as_deref(), Some(pid.as_str()));
+
+        let prof2 = db2.get_profile(&pid, 20_800).unwrap();
+        assert_eq!(prof2.nickname, "CapooFan");
+        assert_eq!(prof2.points, pts_before_pull);
+        assert!(prof2.owned_accessories.contains(&"beanie".to_string()));
+        assert_eq!(prof2.cats[0].hat_id.as_deref(), Some("beanie"));
+        assert_eq!(prof2.story_progress.len(), 1);
+        assert_eq!(prof2.story_progress[0].best_stars, 3);
+        let stats2 = db2.get_stats(&pid, None, None).unwrap();
+        assert_eq!(stats2.runs.len(), 1);
+        assert_eq!(stats2.runs[0].net_wpm, 88);
     }
 }

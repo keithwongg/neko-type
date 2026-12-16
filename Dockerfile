@@ -9,6 +9,10 @@ RUN cargo build --release
 FROM debian:bookworm-slim
 WORKDIR /app
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /build/target/release/neko-type /app/neko-type
 COPY static /app/static
 RUN mkdir -p /data

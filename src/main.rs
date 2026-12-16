@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process;
 use std::sync::Arc;
 
-use axum::extract::{FromRef, Request};
+use axum::extract::{DefaultBodyLimit, FromRef, Request};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
@@ -22,7 +22,7 @@ use axum::routing::{get, post, put};
 use axum::Router;
 use tower_http::services::{ServeDir, ServeFile};
 
-use db::Db;
+use db::{BackupSecret, Db};
 use profile::LinkRateLimiter;
 use rooms::RoomHub;
 use runs::RunStore;
@@ -33,6 +33,7 @@ pub struct AppState {
     pub rooms: Arc<RoomHub>,
     pub db: Arc<Db>,
     pub link_limiter: Arc<LinkRateLimiter>,
+    pub backup_secret: BackupSecret,
 }
 
 impl FromRef<AppState> for Arc<RunStore> {
@@ -59,6 +60,12 @@ impl FromRef<AppState> for Arc<LinkRateLimiter> {
     }
 }
 
+impl FromRef<AppState> for BackupSecret {
+    fn from_ref(state: &AppState) -> Self {
+        state.backup_secret.clone()
+    }
+}
+
 async fn revalidate_static_assets(req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let is_static = !path.starts_with("/api/") && !path.starts_with("/ws/");
@@ -76,12 +83,23 @@ pub fn build_app(
     db: Arc<Db>,
     static_dir: &str,
 ) -> Router {
+    build_app_with_secret(runs, rooms, db, static_dir, BackupSecret::from_env())
+}
+
+pub fn build_app_with_secret(
+    runs: Arc<RunStore>,
+    rooms: Arc<RoomHub>,
+    db: Arc<Db>,
+    static_dir: &str,
+    backup_secret: BackupSecret,
+) -> Router {
     let index_path = format!("{static_dir}/index.html");
     let state = AppState {
         runs,
         rooms,
         db,
         link_limiter: Arc::new(LinkRateLimiter::new()),
+        backup_secret,
     };
     Router::new()
         .route("/api/health", get(runs::health))
@@ -91,6 +109,12 @@ pub fn build_app(
         .route("/api/profile/sync-code", post(profile::post_sync_code))
         .route("/api/profile/link", post(profile::post_link))
         .route("/api/profile/logout", post(profile::post_logout))
+        .route("/api/profile/backup", get(profile::get_profile_backup))
+        .route(
+            "/api/profile/backup/restore",
+            post(profile::post_restore_backup)
+                .layer(DefaultBodyLimit::max(db::MAX_BACKUP_PAYLOAD_BYTES + 8192)),
+        )
         .route("/api/stats", get(profile::get_stats))
         .route("/api/gacha/pull", post(profile::post_gacha_pull))
         .route("/api/cats/buy-accessory", post(profile::post_buy_accessory))
@@ -140,8 +164,15 @@ async fn main() {
     };
 
     println!("Neko Type running at http://{addr} (db: {db_path})");
+    let backup_secret = BackupSecret::from_env();
     let rooms = Arc::new(RoomHub::new(Arc::clone(&db)));
-    let app = build_app(Arc::new(RunStore::new()), rooms, db, static_dir);
+    let app = build_app_with_secret(
+        Arc::new(RunStore::new()),
+        rooms,
+        db,
+        static_dir,
+        backup_secret,
+    );
     if let Err(err) = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

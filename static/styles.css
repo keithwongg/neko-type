@@ -1295,6 +1295,12 @@ body.is-typing .controls-row {
   display: none;
 }
 
+.backup-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
 .sync-header-row {
   display: flex;
   align-items: center;

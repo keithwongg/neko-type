@@ -59,6 +59,8 @@ export function createStatsController({ onProfileRefresh }) {
   const linkRowEl = document.getElementById('stats-link-row');
   const linkInput = document.getElementById('stats-link-input');
   const linkBtn = document.getElementById('stats-link-btn');
+  const restoreBackupBtn = document.getElementById('stats-restore-backup-btn');
+  const restoreBackupInput = document.getElementById('stats-restore-backup-input');
   const syncMsgEl = document.getElementById('stats-sync-msg');
 
   // Filters, KPIs, Chart & Log
@@ -448,6 +450,40 @@ export function createStatsController({ onProfileRefresh }) {
       if (!res.ok) throw new Error(data.error || 'invalid sync code');
       linkInput.value = '';
       syncMsgEl.textContent = `Linked! Welcome back, ${data.nickname}.`;
+      await onProfileRefresh();
+      await fetchStats();
+    } catch (err) {
+      syncMsgEl.textContent = err.message;
+    }
+  });
+
+  restoreBackupBtn.addEventListener('click', () => {
+    restoreBackupInput.value = '';
+    restoreBackupInput.click();
+  });
+
+  restoreBackupInput.addEventListener('change', async () => {
+    const file = restoreBackupInput.files?.[0];
+    restoreBackupInput.value = '';
+    if (!file) return;
+    syncMsgEl.textContent = '';
+    if (file.size > 540 * 1024) {
+      syncMsgEl.textContent = 'Backup file is too large.';
+      return;
+    }
+    try {
+      const text = await file.text();
+      const res = await fetch('/api/profile/backup/restore', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: text,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'could not restore backup');
+      const nick = data.profile?.nickname || 'Neko';
+      syncMsgEl.textContent = data.mode === 'relinked'
+        ? `Linked back to ${nick}'s live account!`
+        : `Restored ${nick}'s signed backup!`;
       await onProfileRefresh();
       await fetchStats();
     } catch (err) {
