@@ -473,10 +473,15 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   let rollTimerId = null;
   let lastDropRarity = null;
 
+  const VOL_ON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.2a9.5 9.5 0 0 1 0 13.6"/></svg>';
+  const VOL_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+
   function renderSfxBtn() {
     const muted = sfx.isMuted();
-    sfxBtn.textContent = muted ? '🔇 muted' : '🔊 sfx';
+    sfxBtn.innerHTML = muted ? VOL_OFF_SVG : VOL_ON_SVG;
     sfxBtn.setAttribute('aria-pressed', String(!muted));
+    sfxBtn.setAttribute('aria-label', muted ? 'Unmute sound effects' : 'Mute sound effects');
+    sfxBtn.title = muted ? 'Sound effects muted (click to unmute)' : 'Sound effects on (click to mute)';
   }
   renderSfxBtn();
 

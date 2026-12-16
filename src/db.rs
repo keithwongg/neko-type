@@ -116,6 +116,7 @@ pub struct ProfilePayload {
     pub total_runs: u32,
     pub best_wpm: u32,
     pub is_synced: bool,
+    pub sync_code: Option<String>,
     pub cats: Vec<OwnedCat>,
     pub owned_decor: HashMap<String, u32>,
     pub owned_walls: Vec<String>,
@@ -187,6 +188,8 @@ pub struct StatsSummary {
 pub struct StatsPayload {
     pub summary: StatsSummary,
     pub runs: Vec<RunHistoryRow>,
+    pub daily_activity: HashMap<String, u32>,
+    pub today_utc: String,
 }
 
 // ponytail: single Mutex<Connection> over WAL SQLite; swap to connection pool only if write contention appears
@@ -198,6 +201,7 @@ const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS players (
     id              TEXT PRIMARY KEY,
     sync_hash       TEXT UNIQUE,
+    sync_code       TEXT,
     nickname        TEXT NOT NULL,
     active_cat_id   TEXT NOT NULL DEFAULT 'mochi',
     points          INTEGER NOT NULL DEFAULT 150,
@@ -288,6 +292,8 @@ impl Db {
         .map_err(|e| format!("sqlite pragmas: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("sqlite schema: {e}"))?;
+        // Idempotent migration for pre-existing DBs created before sync_code column existed
+        let _ = conn.execute("ALTER TABLE players ADD COLUMN sync_code TEXT", []);
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -409,13 +415,14 @@ impl Db {
             total_runs: u32,
             best_wpm: u32,
             has_sync: bool,
+            sync_code: Option<String>,
         }
 
         let row = conn
             .query_row(
                 "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
                         streak_days, best_streak, last_daily_date, total_runs, best_wpm,
-                        sync_hash IS NOT NULL
+                        sync_hash IS NOT NULL, sync_code
                  FROM players WHERE id = ?1",
                 params![player_id],
                 |r| {
@@ -432,6 +439,7 @@ impl Db {
                         total_runs: r.get(9)?,
                         best_wpm: r.get(10)?,
                         has_sync: r.get::<_, i64>(11)? != 0,
+                        sync_code: r.get(12)?,
                     })
                 },
             )
@@ -512,6 +520,7 @@ impl Db {
             total_runs: row.total_runs,
             best_wpm: row.best_wpm,
             is_synced: row.has_sync,
+            sync_code: row.sync_code,
             cats,
             owned_decor,
             owned_walls,
@@ -568,8 +577,8 @@ impl Db {
         let hash = sha256_hex(&code);
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
-            "UPDATE players SET sync_hash = ?1 WHERE id = ?2",
-            params![hash, player_id],
+            "UPDATE players SET sync_hash = ?1, sync_code = ?2 WHERE id = ?3",
+            params![hash, code, player_id],
         )
         .map_err(|_| "failed to save sync code")?;
         Ok(code)
@@ -603,6 +612,11 @@ impl Db {
             .optional()
             .map_err(|_| "db query failed")?
             .ok_or("invalid sync code")?;
+
+        let _ = tx.execute(
+            "UPDATE players SET sync_code = ?1 WHERE id = ?2 AND sync_code IS NULL",
+            params![norm, player_id],
+        );
 
         if let Some(old_tok) = replace_token {
             let old_hash = sha256_hex(old_tok);
@@ -852,6 +866,26 @@ impl Db {
             ((f64::from(sum) / recent_count as f64) * 10.0).round() / 10.0
         };
 
+        let today_days = utc_days_now();
+        let since_secs = (today_days - 371).max(0) * 86_400;
+        let mut day_stmt = conn
+            .prepare(
+                "SELECT (created_at / 86400) AS day_num, COUNT(*)
+                 FROM run_history
+                 WHERE player_id = ?1 AND created_at >= ?2
+                 GROUP BY day_num",
+            )
+            .map_err(|_| "heatmap query failed")?;
+        let mut daily_activity = HashMap::new();
+        let day_rows = day_stmt
+            .query_map(params![player_id, since_secs], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?))
+            })
+            .map_err(|_| "heatmap query failed")?;
+        for row in day_rows.flatten() {
+            daily_activity.insert(format_utc_date(row.0), row.1);
+        }
+
         Ok(StatsPayload {
             summary: StatsSummary {
                 total_runs,
@@ -861,6 +895,8 @@ impl Db {
                 recent_10_avg_wpm,
             },
             runs,
+            daily_activity,
+            today_utc: format_utc_date(today_days),
         })
     }
 
@@ -1248,6 +1284,10 @@ mod tests {
         let code = db.generate_sync_code(&pid).unwrap();
         assert!(code.starts_with("NEKO-"));
         assert_eq!(code.len(), 24); // NEKO-XXXX-XXXX-XXXX-XXXX
+        assert_eq!(
+            db.get_profile(&pid, 20_803).unwrap().sync_code.as_deref(),
+            Some(code.as_str())
+        );
         let (pid2, tok2) = db.link_sync_code(&code.to_lowercase(), None).unwrap();
         assert_eq!(pid2, pid);
         assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
@@ -1305,10 +1345,11 @@ mod tests {
         assert_eq!(r3.streak_days, 1);
         assert_eq!(r3.daily_bonus_points, 30);
 
-        // Filtered stats check
+        // Filtered stats & daily heatmap check
         let all = db.get_stats(&pid, None, None).unwrap();
         assert_eq!(all.summary.total_runs, 5);
         assert_eq!(all.summary.best_wpm, 90);
+        assert_eq!(all.daily_activity.get(&all.today_utc).copied(), Some(5));
         let battle_only = db.get_stats(&pid, None, Some("battle")).unwrap();
         assert_eq!(battle_only.summary.total_runs, 1);
         assert_eq!(battle_only.runs[0].net_wpm, 85);

@@ -227,7 +227,7 @@
       <p id="gacha-error" class="error-banner" hidden></p>
 
       <div id="gacha-machine" class="battle-panel gacha-machine">
-        <button id="btn-gacha-sfx" type="button" class="btn-ghost gacha-sfx-btn" aria-pressed="true" title="Toggle gacha sound effects">🔊 sfx</button>
+        <button id="btn-gacha-sfx" type="button" class="btn-ghost gacha-sfx-btn" aria-pressed="true" aria-label="Mute sound effects" title="Toggle sound effects"></button>
         <div class="gacha-machine-head">
           <span class="room-badge">NEKO CAPSULE GACHA</span>
           <p id="gacha-odds-text" class="room-status">Common 65% · Rare 25% · Epic 8.5% · Legendary 1.5% · duplicates refund points</p>
@@ -317,22 +317,28 @@
       <p id="stats-error" class="error-banner" hidden></p>
 
       <div class="battle-panel profile-card">
+        <span class="room-badge profile-title-badge">YOUR PROFILE</span>
         <div class="profile-head">
-          <canvas id="profile-cat-canvas" class="landing-cat-canvas" aria-hidden="true"></canvas>
+          <div class="profile-cat-frame">
+            <canvas id="profile-cat-canvas" class="profile-cat-canvas" aria-hidden="true"></canvas>
+          </div>
           <div class="profile-head-meta">
-            <span class="room-badge">YOUR PROFILE</span>
-            <p id="profile-summary-sub" class="room-status">Mochi equipped · 🔥 0d streak</p>
+            <p id="profile-summary-sub" class="room-status profile-summary-sub">Mochi equipped · 1 cat · ★ 150 pts</p>
             <div class="profile-name-form">
               <input id="profile-name-input" class="text-input" type="text" maxlength="16" placeholder="Display name" aria-label="Display name" />
               <button id="btn-save-profile-name" type="button" class="btn-primary">save name</button>
             </div>
-            <p id="profile-name-msg" class="room-status"></p>
           </div>
         </div>
+        <p id="profile-name-msg" class="room-status profile-name-msg" hidden></p>
 
         <div class="profile-streak-strip">
-          <span id="profile-streak-count" class="room-badge">🔥 0d streak · best 0d</span>
+          <div class="streak-head-row">
+            <span id="profile-streak-count" class="room-badge">🔥 0d streak · best 0d</span>
+            <span id="streak-heatmap-readout" class="heatmap-readout"></span>
+          </div>
           <p id="profile-streak-sub" class="room-status">Complete 1 typing test today for bonus Neko Points!</p>
+          <div id="streak-heatmap" class="streak-heatmap" aria-label="Daily typing activity heatmap"></div>
         </div>
 
         <div class="sync-panel">
@@ -340,11 +346,13 @@
             <span class="field-label">device sync</span>
             <span id="stats-synced-badge" class="synced-badge" hidden>✓ synced</span>
           </div>
+          <div id="stats-code-row" class="sync-row" hidden>
+            <code id="stats-sync-code" class="share-url sync-code"></code>
+            <button id="stats-copy-sync" type="button" class="btn-secondary">copy</button>
+          </div>
           <div class="sync-row">
             <button id="stats-gen-sync" type="button" class="btn-secondary">generate sync code</button>
             <button id="stats-logout-btn" type="button" class="btn-secondary" hidden>log out</button>
-            <code id="stats-sync-code" class="share-url sync-code" hidden></code>
-            <button id="stats-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
           </div>
           <div id="stats-link-row" class="sync-row">
             <input id="stats-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />

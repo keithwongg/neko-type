@@ -15,6 +15,25 @@ function formatShortDate(unixSecs) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+function formatIsoDateLabel(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function heatmapLevel(count) {
+  if (!count) return 0;
+  if (count <= 2) return 1;
+  if (count <= 5) return 2;
+  if (count <= 9) return 3;
+  return 4;
+}
+
 export function createStatsController({ onProfileRefresh }) {
   const rootEl = document.getElementById('stats-root');
   const errorEl = document.getElementById('stats-error');
@@ -27,9 +46,12 @@ export function createStatsController({ onProfileRefresh }) {
   const profileSubEl = document.getElementById('profile-summary-sub');
   const streakCountEl = document.getElementById('profile-streak-count');
   const streakSubEl = document.getElementById('profile-streak-sub');
+  const heatmapEl = document.getElementById('streak-heatmap');
+  const heatmapReadoutEl = document.getElementById('streak-heatmap-readout');
 
-  // Sync Code section inside Stats/Profile
+  // Sync Code section inside Profile
   const syncedBadgeEl = document.getElementById('stats-synced-badge');
+  const codeRowEl = document.getElementById('stats-code-row');
   const genSyncBtn = document.getElementById('stats-gen-sync');
   const logoutBtn = document.getElementById('stats-logout-btn');
   const syncCodeEl = document.getElementById('stats-sync-code');
@@ -62,6 +84,11 @@ export function createStatsController({ onProfileRefresh }) {
     errorEl.hidden = !msg;
   }
 
+  function setNameMsg(msg) {
+    nameMsgEl.textContent = msg;
+    nameMsgEl.hidden = !msg;
+  }
+
   function nextDailyBonus(streakDays) {
     return Math.min(150, 30 + streakDays * 15);
   }
@@ -73,7 +100,7 @@ export function createStatsController({ onProfileRefresh }) {
     if (document.activeElement !== nameInput) {
       nameInput.value = profile.nickname || 'Neko';
     }
-    profileSubEl.textContent = `${cat.name} equipped · ${profile.cats.length} cats · ★ ${profile.points} pts`;
+    profileSubEl.textContent = `${cat.name} equipped · ${profile.cats.length} cat${profile.cats.length === 1 ? '' : 's'} · ★ ${profile.points} pts`;
 
     streakCountEl.textContent = `🔥 ${profile.streak_days}d streak · best ${profile.best_streak}d`;
     if (profile.daily_claimed_today) {
@@ -88,6 +115,105 @@ export function createStatsController({ onProfileRefresh }) {
     logoutBtn.hidden = !synced;
     linkRowEl.hidden = synced;
     genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';
+
+    if (profile.sync_code) {
+      syncCodeEl.textContent = profile.sync_code;
+      codeRowEl.hidden = false;
+    } else {
+      syncCodeEl.textContent = '';
+      codeRowEl.hidden = true;
+      if (synced && !syncMsgEl.textContent) {
+        syncMsgEl.textContent = 'Generate a new sync code once if you want to copy your active code anytime.';
+      }
+    }
+  }
+
+  function renderHeatmap(dailyActivity, todayUtc) {
+    const counts = dailyActivity || {};
+    const endDate = todayUtc ? new Date(`${todayUtc}T00:00:00Z`) : new Date();
+    const endDayOfWeek = endDate.getUTCDay(); // 0 = Sun .. 6 = Sat
+    const weeks = 53;
+    const totalDays = (weeks - 1) * 7 + endDayOfWeek + 1;
+    const startMs = endDate.getTime() - (totalDays - 1) * 86_400_000;
+
+    const cell = 9;
+    const gap = 3;
+    const pitch = cell + gap;
+    const leftPad = 24;
+    const topPad = 14;
+    const svgW = leftPad + weeks * pitch;
+    const svgH = topPad + 7 * pitch;
+
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let lastMonth = -1;
+    const monthLabels = [];
+    const cells = [];
+
+    for (let i = 0; i < totalDays; i++) {
+      const dt = new Date(startMs + i * 86_400_000);
+      const iso = dt.toISOString().slice(0, 10);
+      const col = Math.floor(i / 7);
+      const row = i % 7;
+      const x = leftPad + col * pitch;
+      const y = topPad + row * pitch;
+
+      if (row === 0) {
+        const m = dt.getUTCMonth();
+        if (m !== lastMonth) {
+          lastMonth = m;
+          monthLabels.push(`<text x="${x}" y="9" class="hm-label">${monthNames[m]}</text>`);
+        }
+      }
+
+      const cnt = counts[iso] || 0;
+      const lvl = heatmapLevel(cnt);
+      cells.push(
+        `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" class="hm-cell hm-${lvl}" data-hm-date="${iso}" data-hm-count="${cnt}" />`,
+      );
+    }
+
+    const dayLabels = [
+      `<text x="0" y="${topPad + 1 * pitch + 7}" class="hm-label">Mon</text>`,
+      `<text x="0" y="${topPad + 3 * pitch + 7}" class="hm-label">Wed</text>`,
+      `<text x="0" y="${topPad + 5 * pitch + 7}" class="hm-label">Fri</text>`,
+    ].join('');
+
+    heatmapEl.innerHTML = `
+      <div class="heatmap-scroll">
+        <svg viewBox="0 0 ${svgW} ${svgH}" class="heatmap-svg" role="img" aria-label="Typing tests per day over the past year">
+          ${monthLabels.join('')}
+          ${dayLabels}
+          ${cells.join('')}
+        </svg>
+      </div>
+      <div class="heatmap-legend">
+        <span>Less</span>
+        <i class="hm-swatch hm-0" title="0 tests"></i>
+        <i class="hm-swatch hm-1" title="1-2 tests"></i>
+        <i class="hm-swatch hm-2" title="3-5 tests"></i>
+        <i class="hm-swatch hm-3" title="6-9 tests"></i>
+        <i class="hm-swatch hm-4" title="10+ tests"></i>
+        <span>More</span>
+      </div>`;
+
+    const scrollWrap = heatmapEl.querySelector('.heatmap-scroll');
+    if (scrollWrap) scrollWrap.scrollLeft = scrollWrap.scrollWidth;
+
+    const todayCnt = counts[todayUtc] || 0;
+    const showDay = (iso, cnt) => {
+      heatmapReadoutEl.textContent = `${formatIsoDateLabel(iso)} · ${cnt} test${cnt === 1 ? '' : 's'}`;
+    };
+    if (todayUtc) showDay(todayUtc, todayCnt);
+
+    const svg = heatmapEl.querySelector('.heatmap-svg');
+    if (svg) {
+      svg.addEventListener('pointermove', (evt) => {
+        const target = evt.target;
+        if (target?.dataset?.hmDate) {
+          showDay(target.dataset.hmDate, Number(target.dataset.hmCount || 0));
+        }
+      });
+    }
   }
 
   function renderFilterPills() {
@@ -121,7 +247,7 @@ export function createStatsController({ onProfileRefresh }) {
     const innerH = h - padT - padB;
 
     const maxWpm = Math.max(40, Math.ceil((Math.max(...chrono.map((r) => r.net_wpm)) + 10) / 10) * 10);
-    const xAt = (i) => chrono.length === 1 ? padL + innerW / 2 : padL + (i / (chrono.length - 1)) * innerW;
+    const xAt = (i) => (chrono.length === 1 ? padL + innerW / 2 : padL + (i / (chrono.length - 1)) * innerW);
     const yWpm = (v) => padT + innerH - (v / maxWpm) * innerH;
     const yAcc = (acc) => padT + innerH - (Math.max(0, Math.min(100, acc)) / 100) * innerH;
 
@@ -144,8 +270,12 @@ export function createStatsController({ onProfileRefresh }) {
     const dots = chrono.map((r, i) => {
       const cx = xAt(i).toFixed(1);
       const cy = yWpm(r.net_wpm).toFixed(1);
-      return `<circle cx="${cx}" cy="${cy}" r="4" class="chart-dot" data-run-idx="${i}" tabindex="0" />`;
+      return `<circle cx="${cx}" cy="${cy}" r="3.2" class="chart-dot" />`;
     }).join('');
+
+    const initIdx = chrono.length - 1;
+    const initX = xAt(initIdx).toFixed(1);
+    const initY = yWpm(chrono[initIdx].net_wpm).toFixed(1);
 
     chartBoxEl.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" class="progress-svg" aria-label="WPM and accuracy over time">
@@ -153,26 +283,47 @@ export function createStatsController({ onProfileRefresh }) {
         ${areaPts ? `<polygon points="${areaPts}" class="chart-area" />` : ''}
         ${chrono.length > 1 ? `<polyline points="${accPts.join(' ')}" class="chart-acc-line" />` : ''}
         ${chrono.length > 1 ? `<polyline points="${wpmPts.join(' ')}" class="chart-line" />` : ''}
+        <line x1="${initX}" y1="${padT}" x2="${initX}" y2="${padT + innerH}" class="chart-crosshair" />
         ${dots}
+        <circle cx="${initX}" cy="${initY}" r="5.5" class="chart-dot-active" />
         <text x="${padL}" y="${h - 6}" text-anchor="start" class="chart-label">${firstDate}</text>
         <text x="${w - padR}" y="${h - 6}" text-anchor="end" class="chart-label">${lastDate}</text>
       </svg>`;
 
-    const showReadout = (idx) => {
+    const svg = chartBoxEl.querySelector('.progress-svg');
+    const crosshair = chartBoxEl.querySelector('.chart-crosshair');
+    const activeDot = chartBoxEl.querySelector('.chart-dot-active');
+
+    const selectIndex = (idx) => {
       const r = chrono[idx];
       if (!r) return;
+      const cx = xAt(idx).toFixed(1);
+      const cy = yWpm(r.net_wpm).toFixed(1);
+      crosshair.setAttribute('x1', cx);
+      crosshair.setAttribute('x2', cx);
+      activeDot.setAttribute('cx', cx);
+      activeDot.setAttribute('cy', cy);
+
       const cat = getCat(r.cat_id);
       const dur = r.duration_secs === 60 ? '1m' : '30s';
       chartReadoutEl.textContent = `${formatRunDate(r.created_at)} · ${r.net_wpm} wpm (raw ${r.raw_wpm}) · ${r.accuracy.toFixed(1)}% acc · ${r.source} ${dur} · ${cat.name}`;
     };
 
-    showReadout(chrono.length - 1);
-    for (const dot of chartBoxEl.querySelectorAll('.chart-dot')) {
-      const idx = Number(dot.dataset.runIdx);
-      dot.addEventListener('mouseenter', () => showReadout(idx));
-      dot.addEventListener('focus', () => showReadout(idx));
-      dot.addEventListener('click', () => showReadout(idx));
-    }
+    const scrubFromEvent = (evt) => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const svgX = ((evt.clientX - rect.left) / rect.width) * w;
+      const frac = Math.max(0, Math.min(1, (svgX - padL) / innerW));
+      const idx = chrono.length === 1 ? 0 : Math.round(frac * (chrono.length - 1));
+      selectIndex(idx);
+    };
+
+    selectIndex(initIdx);
+    svg.addEventListener('pointermove', scrubFromEvent);
+    svg.addEventListener('pointerdown', (evt) => {
+      svg.setPointerCapture?.(evt.pointerId);
+      scrubFromEvent(evt);
+    });
   }
 
   function renderStats(data) {
@@ -184,6 +335,7 @@ export function createStatsController({ onProfileRefresh }) {
     kpiRecentEl.textContent = s.recent_10_avg_wpm.toFixed(1);
     kpiAccEl.textContent = `${s.avg_accuracy.toFixed(1)}%`;
 
+    renderHeatmap(data.daily_activity, data.today_utc);
     renderChart(data.runs);
 
     logBodyEl.replaceChildren();
@@ -221,10 +373,10 @@ export function createStatsController({ onProfileRefresh }) {
   async function saveDisplayName() {
     const clean = nameInput.value.trim().slice(0, 16);
     if (!clean) {
-      nameMsgEl.textContent = 'Enter a display name first.';
+      setNameMsg('Enter a display name first.');
       return;
     }
-    nameMsgEl.textContent = '';
+    setNameMsg('');
     try {
       const res = await fetch('/api/profile/update', {
         method: 'POST',
@@ -233,10 +385,10 @@ export function createStatsController({ onProfileRefresh }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'could not update name');
-      nameMsgEl.textContent = `Saved as ${data.nickname}!`;
+      setNameMsg(`Saved as ${data.nickname}!`);
       await onProfileRefresh();
     } catch (err) {
-      nameMsgEl.textContent = err.message;
+      setNameMsg(err.message);
     }
   }
 
@@ -252,8 +404,7 @@ export function createStatsController({ onProfileRefresh }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'failed');
       syncCodeEl.textContent = data.sync_code;
-      syncCodeEl.hidden = false;
-      copySyncBtn.hidden = false;
+      codeRowEl.hidden = false;
       syncMsgEl.textContent = 'Save this code — enter it on another device to sync your cats, house & stats.';
       await onProfileRefresh();
     } catch (err) {
@@ -266,8 +417,7 @@ export function createStatsController({ onProfileRefresh }) {
     try {
       const res = await fetch('/api/profile/logout', { method: 'POST' });
       if (!res.ok) throw new Error('logout failed');
-      syncCodeEl.hidden = true;
-      copySyncBtn.hidden = true;
+      codeRowEl.hidden = true;
       await onProfileRefresh();
       await fetchStats();
       syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
@@ -325,7 +475,7 @@ export function createStatsController({ onProfileRefresh }) {
 
   function show() {
     rootEl.hidden = false;
-    nameMsgEl.textContent = '';
+    setNameMsg('');
     syncMsgEl.textContent = '';
     renderProfileHeader();
     fetchStats();
