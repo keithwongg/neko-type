@@ -97,3 +97,23 @@ test('startNow begins battle timer immediately without waiting for first keypres
   assert.equal(eng.getSnapshot(35_000).status, 'finished');
   assert.equal(eng.getLocalResult().net_wpm, 0);
 });
+
+test('untimed story passage auto-finishes on final character and never times out', () => {
+  const words = ['warm', 'tea', 'cat'];
+  const eng = createEngine(words, 0);
+  for (const ch of 'warm') eng.handleChar(ch, 1000);
+  eng.handleSpace(1500);
+  assert.equal(eng.tick(45_000), false);
+  for (const ch of 'tea') eng.handleChar(ch, 46_000);
+  eng.handleSpace(47_000);
+  assert.equal(eng.handleChar('c', 50_000).finished, undefined);
+  assert.equal(eng.handleChar('a', 55_000).finished, undefined);
+  const last = eng.handleChar('t', 61_000);
+  assert.equal(last.finished, true);
+  assert.equal(eng.getSnapshot(61_000).status, 'finished');
+  const sub = eng.getSubmission('story-1');
+  assert.deepEqual(sub.completed_words, words);
+  assert.equal(sub.current_word, '');
+  assert.equal(sub.elapsed_ms, 60_000);
+  assert.equal(eng.getLocalResult().net_wpm, 3); // (5+4+4)/5 = 2.6 -> 3 wpm in 1 min
+});

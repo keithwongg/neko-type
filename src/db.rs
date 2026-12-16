@@ -111,6 +111,21 @@ pub struct CatStatsRow {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct StoryProgressRow {
+    pub chapter_id: u8,
+    pub best_stars: u8,
+    pub best_wpm: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct StoryClearOutcome {
+    pub first_clear: bool,
+    pub bonus_points: u32,
+    pub unlocked_accessory: Option<&'static str>,
+    pub total_points: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct ProfilePayload {
     pub player_id: String,
     pub nickname: String,
@@ -129,6 +144,7 @@ pub struct ProfilePayload {
     pub sync_code: Option<String>,
     pub cats: Vec<OwnedCat>,
     pub owned_accessories: Vec<String>,
+    pub story_progress: Vec<StoryProgressRow>,
     pub owned_decor: HashMap<String, u32>,
     pub owned_walls: Vec<String>,
     pub owned_floors: Vec<String>,
@@ -249,6 +265,15 @@ CREATE TABLE IF NOT EXISTS player_accessories (
     accessory_id TEXT NOT NULL,
     purchased_at INTEGER NOT NULL,
     PRIMARY KEY (player_id, accessory_id)
+);
+
+CREATE TABLE IF NOT EXISTS player_story (
+    player_id    TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    chapter_id   INTEGER NOT NULL,
+    best_stars   INTEGER NOT NULL DEFAULT 1,
+    best_wpm     INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER NOT NULL,
+    PRIMARY KEY (player_id, chapter_id)
 );
 
 CREATE TABLE IF NOT EXISTS player_decor (
@@ -512,6 +537,21 @@ impl Db {
             .filter_map(Result::ok)
             .collect();
 
+        let mut story_stmt = conn
+            .prepare("SELECT chapter_id, best_stars, best_wpm FROM player_story WHERE player_id = ?1 ORDER BY chapter_id ASC")
+            .map_err(|_| "db query failed")?;
+        let story_progress: Vec<StoryProgressRow> = story_stmt
+            .query_map(params![player_id], |r| {
+                Ok(StoryProgressRow {
+                    chapter_id: r.get(0)?,
+                    best_stars: r.get(1)?,
+                    best_wpm: r.get(2)?,
+                })
+            })
+            .map_err(|_| "db query failed")?
+            .filter_map(Result::ok)
+            .collect();
+
         let house_bonus_pct = compute_house_bonus_pct(&cats, row.house_tier);
 
         let mut decor_stmt = conn
@@ -569,6 +609,7 @@ impl Db {
             sync_code: row.sync_code,
             cats,
             owned_accessories,
+            story_progress,
             owned_decor,
             owned_walls,
             owned_floors,
@@ -1293,6 +1334,9 @@ impl Db {
 
     pub fn buy_accessory(&self, player_id: &str, accessory_id: &str) -> Result<u32, &'static str> {
         let def = catalog::find_accessory(accessory_id).ok_or("unknown accessory")?;
+        if def.exclusive {
+            return Err("unlock this item by completing Solo Journey");
+        }
         let now = unix_secs_now();
 
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -1424,6 +1468,102 @@ impl Db {
             out.insert(row.0, row.1);
         }
         Ok(out)
+    }
+
+    pub fn is_chapter_unlocked(&self, player_id: &str, chapter_id: u8) -> bool {
+        if chapter_id <= 1 {
+            return chapter_id == 1;
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT 1 FROM player_story WHERE player_id = ?1 AND chapter_id = ?2",
+            params![player_id, chapter_id - 1],
+            |_| Ok(true),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+    }
+
+    pub fn record_story_clear(
+        &self,
+        player_id: &str,
+        chapter_id: u8,
+        stars: u8,
+        net_wpm: u32,
+        first_clear_bonus: u32,
+        reward_accessory: Option<&'static str>,
+    ) -> Result<StoryClearOutcome, &'static str> {
+        let now = unix_secs_now();
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let existing: Option<(u8, u32)> = tx
+            .query_row(
+                "SELECT best_stars, best_wpm FROM player_story WHERE player_id = ?1 AND chapter_id = ?2",
+                params![player_id, chapter_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?;
+
+        let first_clear = existing.is_none();
+        let bonus_points = if first_clear { first_clear_bonus } else { 0 };
+        let mut unlocked_accessory = None;
+
+        if let Some((old_stars, old_wpm)) = existing {
+            tx.execute(
+                "UPDATE player_story SET best_stars = ?1, best_wpm = ?2 WHERE player_id = ?3 AND chapter_id = ?4",
+                params![old_stars.max(stars), old_wpm.max(net_wpm), player_id, chapter_id],
+            )
+            .map_err(|_| "db update failed")?;
+        } else {
+            tx.execute(
+                "INSERT INTO player_story (player_id, chapter_id, best_stars, best_wpm, completed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![player_id, chapter_id, stars, net_wpm, now],
+            )
+            .map_err(|_| "db insert failed")?;
+        }
+
+        if bonus_points > 0 {
+            tx.execute(
+                "UPDATE players SET points = points + ?1 WHERE id = ?2",
+                params![bonus_points, player_id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
+
+        if let Some(acc_id) = reward_accessory {
+            let changed = tx
+                .execute(
+                    "INSERT OR IGNORE INTO player_accessories (player_id, accessory_id, purchased_at) VALUES (?1, ?2, ?3)",
+                    params![player_id, acc_id, now],
+                )
+                .map_err(|_| "db insert failed")?;
+            if changed > 0 {
+                unlocked_accessory = Some(acc_id);
+            }
+        }
+
+        let total_points: u32 = tx
+            .query_row(
+                "SELECT points FROM players WHERE id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "player not found")?;
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(StoryClearOutcome {
+            first_clear,
+            bonus_points,
+            unlocked_accessory,
+            total_points,
+        })
     }
 }
 
@@ -1632,5 +1772,44 @@ mod tests {
         assert_eq!(mochi.avg_wpm, 90.0);
         assert_eq!(mochi.best_wpm, 100);
         assert_eq!(mochi.avg_accuracy, 97.0);
+
+        // Exclusive Journey reward cannot be purchased in shop
+        assert!(db.buy_accessory(&pid, "traveler_cap").is_err());
+    }
+
+    #[test]
+    fn story_journey_progression_first_clear_bonus_and_exclusive_unlock_work() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+        assert!(db.is_chapter_unlocked(&pid, 1));
+        assert!(!db.is_chapter_unlocked(&pid, 2));
+
+        // First clear of Ch. 1 grants +80 bonus and unlocks Ch. 2
+        let c1 = db.record_story_clear(&pid, 1, 2, 38, 80, None).unwrap();
+        assert!(c1.first_clear);
+        assert_eq!(c1.bonus_points, 80);
+        assert_eq!(c1.total_points, 230);
+        assert!(db.is_chapter_unlocked(&pid, 2));
+
+        // Replaying Ch. 1 updates best stars/wpm without double-awarding first-clear bonus
+        let c1b = db.record_story_clear(&pid, 1, 3, 52, 80, None).unwrap();
+        assert!(!c1b.first_clear);
+        assert_eq!(c1b.bonus_points, 0);
+        assert_eq!(c1b.total_points, 230);
+
+        // Clearing Ch. 8 unlocks exclusive traveler_cap into player_accessories
+        let c8 = db
+            .record_story_clear(&pid, 8, 3, 95, 300, Some("traveler_cap"))
+            .unwrap();
+        assert_eq!(c8.unlocked_accessory, Some("traveler_cap"));
+        assert_eq!(c8.total_points, 530);
+
+        // Player can now equip traveler_cap on mochi
+        db.set_cat_outfit(&pid, "mochi", Some("traveler_cap"), None).unwrap();
+        let prof = db.get_profile(&pid, 20_800).unwrap();
+        assert_eq!(prof.story_progress.len(), 2);
+        assert_eq!(prof.story_progress[0].best_stars, 3);
+        assert_eq!(prof.story_progress[0].best_wpm, 52);
+        assert!(prof.owned_accessories.contains(&"traveler_cap".to_string()));
     }
 }

@@ -48,8 +48,8 @@ export function scoreRun(targetWords, durationSecs, completedWords, currentWord,
     if (target.startsWith(currentWord)) wpmCorrectChars += currentWord.length;
   }
 
-  const finishedEarly = completedWords.length === targetWords.length;
-  const minutes = finishedEarly ? elapsedMs / 60_000 : durationSecs / 60;
+  const finishedEarly = durationSecs === 0 || completedWords.length === targetWords.length;
+  const minutes = finishedEarly ? Math.max(1000, elapsedMs) / 60_000 : durationSecs / 60;
   const netWpm = Math.round((wpmCorrectChars / 5) / minutes);
   const totalKs = keystrokes.correct + keystrokes.incorrect;
   const rawWpm = Math.round((totalKs / 5) / minutes);
@@ -122,6 +122,18 @@ export function createEngine(words, durationSecs) {
     typed[activeIndex] = cur + ch;
     if (isCorrect) keystrokes.correct += 1;
     else keystrokes.incorrect += 1;
+
+    // Untimed story passage mode (durationSecs === 0): finish immediately on exact last char of last word
+    if (durationSecs === 0 && activeIndex === words.length - 1 && typed[activeIndex] === target) {
+      activeIndex = words.length;
+      elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
+      status = 'finished';
+      syncTrackProgress();
+      const mins = elapsedMs / 60_000;
+      wpmSamples.push(Math.round((currentWpmChars() / 5) / mins));
+      return { accepted: true, error: false, finished: true };
+    }
+
     syncTrackProgress();
     return { accepted: true, error: !isCorrect };
   }
@@ -189,13 +201,15 @@ export function createEngine(words, durationSecs) {
   function tick(nowMs) {
     if (status !== 'running') return false;
     elapsedMs = Math.max(0, nowMs - startedAtMs);
-    const wholeSec = Math.min(durationSecs, Math.floor(elapsedMs / 1000));
+    const wholeSec = durationSecs === 0
+      ? Math.floor(elapsedMs / 1000)
+      : Math.min(durationSecs, Math.floor(elapsedMs / 1000));
     while (lastSampleSec < wholeSec) {
       lastSampleSec += 1;
       const sampleWpm = Math.round((currentWpmChars() / 5) / (lastSampleSec / 60));
       wpmSamples.push(sampleWpm);
     }
-    if (elapsedMs >= durationSecs * 1000) {
+    if (durationSecs > 0 && elapsedMs >= durationSecs * 1000) {
       elapsedMs = Math.round(elapsedMs);
       status = 'finished';
       return true;
@@ -207,11 +221,14 @@ export function createEngine(words, durationSecs) {
     const curElapsed = status === 'running' && startedAtMs !== null
       ? Math.max(0, nowMs - startedAtMs)
       : elapsedMs;
-    const remainingSecs = status === 'idle'
-      ? durationSecs
-      : status === 'finished'
-        ? 0
-        : Math.ceil(Math.max(0, durationSecs * 1000 - curElapsed) / 1000);
+    const elapsedSecs = Math.floor(curElapsed / 1000);
+    const remainingSecs = durationSecs === 0
+      ? elapsedSecs
+      : status === 'idle'
+        ? durationSecs
+        : status === 'finished'
+          ? 0
+          : Math.ceil(Math.max(0, durationSecs * 1000 - curElapsed) / 1000);
     const wpmChars = currentWpmChars();
     const liveWpm = curElapsed >= 500 ? Math.round((wpmChars / 5) / (curElapsed / 60_000)) : 0;
 
@@ -221,6 +238,7 @@ export function createEngine(words, durationSecs) {
       activeIndex,
       typed,
       remainingSecs,
+      elapsedSecs,
       liveWpm,
       wpmChars,
       trackChars: maxTrackChars,

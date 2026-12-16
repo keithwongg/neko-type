@@ -91,10 +91,37 @@
       </div>
     </section>
 
+    <!-- Solo mode selector (Free typing vs Story Journey) -->
+    <div id="solo-submode-bar" class="solo-submode-bar">
+      <nav class="mode-toggle" aria-label="Solo mode">
+        <button type="button" class="mode-pill active" data-solo-submode="free" aria-pressed="true">free</button>
+        <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
+      </nav>
+      <button id="btn-journey-back" type="button" class="btn-ghost" hidden>← chapters</button>
+    </div>
+
     <!-- Solo training track -->
     <section id="solo-track-wrap" class="track-wrap" aria-label="Cat training track">
       <canvas id="track-canvas" class="track-canvas"></canvas>
       <div id="track-badge" class="track-badge">MOCHI · LAPS 0</div>
+    </section>
+
+    <!-- Solo Journey: Chapter Trail Map -->
+    <section id="journey-map-panel" class="battle-panel journey-map-panel" hidden>
+      <div class="waiting-header journey-map-header">
+        <div>
+          <span class="room-badge">THE NEKO TRAIL · SOLO JOURNEY</span>
+          <p class="room-status">Type through 8 cozy pixel worlds with your outfitted cat. Clear Ch. 8 to unlock the exclusive Explorer Cap!</p>
+        </div>
+        <span id="journey-progress-badge" class="field-label">0 / 8 chapters · 0 / 24 ★</span>
+      </div>
+      <div id="journey-chapters-grid" class="journey-chapters-grid"></div>
+    </section>
+
+    <!-- Solo Journey: Themed pixel scenery stage -->
+    <section id="journey-track-wrap" class="track-wrap" aria-label="Story journey scenery" hidden>
+      <canvas id="journey-canvas" class="track-canvas"></canvas>
+      <div id="journey-badge" class="track-badge">CH. 1 · MILK-TEA CAFE MORNING · 0%</div>
     </section>
 
     <!-- Battle root -->
@@ -507,7 +534,7 @@
     <section id="typing-section" class="typing-card">
       <div class="hud-row">
         <div class="hud-left">
-          <span class="hud-pill-label">time</span>
+          <span id="timer-label" class="hud-pill-label">time</span>
           <span id="timer" class="hud-timer">30</span>
         </div>
         <div class="hud-right">
@@ -546,6 +573,14 @@
 
     <!-- Solo results -->
     <section id="results-card" class="results-card" hidden>
+      <div id="res-story-banner" class="res-story-banner" hidden>
+        <div class="res-story-top">
+          <span id="res-story-title" class="room-badge">CH. 1 · CLEARED!</span>
+          <span id="res-story-stars" class="res-story-stars" aria-label="Earned stars"></span>
+        </div>
+        <p id="res-story-sub" class="room-status"></p>
+      </div>
+
       <div class="results-hero">
         <div class="metric-big">
           <span class="metric-label">wpm</span>
@@ -582,7 +617,9 @@
       <p id="res-note" class="results-note" hidden></p>
 
       <div class="results-actions">
+        <button id="journey-chapters-btn" type="button" class="btn-secondary" hidden>all chapters</button>
         <button id="next-test-btn" type="button" class="btn-primary">next test ↻</button>
+        <button id="next-chapter-btn" type="button" class="btn-primary" hidden>next chapter →</button>
       </div>
     </section>
   </main>

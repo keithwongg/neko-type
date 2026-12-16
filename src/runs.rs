@@ -10,6 +10,7 @@ use axum::Json;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog;
 use crate::db::{self, Db};
 use crate::profile;
 use crate::words;
@@ -23,6 +24,7 @@ const LAP_CHARS: f64 = 150.0;
 struct RunRecord {
     words: Vec<String>,
     duration_secs: u16,
+    story_chapter: Option<u8>,
     created_at: Instant,
 }
 
@@ -63,10 +65,32 @@ impl RunStore {
             RunRecord {
                 words: batch.clone(),
                 duration_secs,
+                story_chapter: None,
                 created_at: now,
             },
         );
         Ok((run_id, batch))
+    }
+
+    pub fn create_story_run(&self, chapter_id: u8, passage: &str, now: Instant) -> (String, Vec<String>) {
+        let batch: Vec<String> = passage.split_whitespace().map(str::to_string).collect();
+        let mut rng = rand::thread_rng();
+        let mut id_bytes = [0u8; 16];
+        rng.fill_bytes(&mut id_bytes);
+        let run_id = hex_lower(&id_bytes);
+
+        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        evict_stale_and_overflow(&mut map, now, self.ttl, self.max_entries);
+        map.insert(
+            run_id.clone(),
+            RunRecord {
+                words: batch.clone(),
+                duration_secs: 0,
+                story_chapter: Some(chapter_id),
+                created_at: now,
+            },
+        );
+        (run_id, batch)
     }
 
     fn take_run(&self, run_id: &str, now: Instant) -> Option<RunRecord> {
@@ -118,13 +142,18 @@ pub struct HealthResponse {
 
 #[derive(Deserialize)]
 pub struct StartRunRequest {
+    #[serde(default)]
     duration_secs: u16,
+    #[serde(default)]
+    story_chapter: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct StartRunResponse {
     pub run_id: String,
     pub duration_secs: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_chapter: Option<u8>,
     pub words: Vec<String>,
 }
 
@@ -152,6 +181,17 @@ pub struct CharStats {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct StoryFinishSummary {
+    pub chapter_id: u8,
+    pub cleared: bool,
+    pub first_clear: bool,
+    pub stars: u8,
+    pub bonus_points: u32,
+    pub unlocked_accessory: Option<String>,
+    pub next_chapter_id: Option<u8>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub struct FinishRunResponse {
     pub net_wpm: u32,
     pub raw_wpm: u32,
@@ -171,6 +211,8 @@ pub struct FinishRunResponse {
     pub streak_days: u32,
     #[serde(default)]
     pub total_points: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story: Option<StoryFinishSummary>,
 }
 
 #[derive(Serialize)]
@@ -188,16 +230,51 @@ pub async fn health() -> Json<HealthResponse> {
 
 pub async fn start_run(
     State(store): State<Arc<RunStore>>,
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
     Json(req): Json<StartRunRequest>,
-) -> Result<Json<StartRunResponse>, (StatusCode, Json<ErrorResponse>)> {
+) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
+    if let Some(ch_id) = req.story_chapter {
+        let chapter = catalog::find_story_chapter(ch_id)
+            .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "unknown story chapter"))?;
+        let (pid, cookie) = profile::ensure_player(&db, &headers)
+            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
+        if !db.is_chapter_unlocked(&pid, ch_id) {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "complete the previous chapter to unlock this one",
+            ));
+        }
+        let (run_id, words) = store.create_story_run(ch_id, chapter.passage, Instant::now());
+        let mut res = (
+            StatusCode::OK,
+            Json(StartRunResponse {
+                run_id,
+                duration_secs: 0,
+                story_chapter: Some(ch_id),
+                words,
+            }),
+        )
+            .into_response();
+        if let Some(c) = cookie {
+            res.headers_mut().insert(SET_COOKIE, c);
+        }
+        return Ok(res);
+    }
+
     let (run_id, words) = store
         .create_run(req.duration_secs, Instant::now())
         .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
-    Ok(Json(StartRunResponse {
-        run_id,
-        duration_secs: req.duration_secs,
-        words,
-    }))
+    Ok((
+        StatusCode::OK,
+        Json(StartRunResponse {
+            run_id,
+            duration_secs: req.duration_secs,
+            story_chapter: None,
+            words,
+        }),
+    )
+        .into_response())
 }
 
 pub async fn finish_run(
@@ -236,6 +313,55 @@ pub async fn finish_run(
         scored.total_points = outcome.total_points;
     }
 
+    if let Some(ch_id) = record.story_chapter {
+        if let Some(chapter) = catalog::find_story_chapter(ch_id) {
+            let all_done = req.completed_words.len() == record.words.len();
+            let stars: u8 = if !all_done || scored.accuracy < 75.0 || scored.net_wpm == 0 {
+                0
+            } else if scored.net_wpm >= chapter.star3_wpm && scored.accuracy >= chapter.star3_acc {
+                3
+            } else if scored.net_wpm >= chapter.star2_wpm && scored.accuracy >= chapter.star2_acc {
+                2
+            } else {
+                1
+            };
+            let next_chapter_id = catalog::find_story_chapter(ch_id + 1).map(|c| c.id);
+
+            if stars >= 1 {
+                if let Ok(clear) = db.record_story_clear(
+                    &pid,
+                    ch_id,
+                    stars,
+                    scored.net_wpm,
+                    chapter.first_clear_bonus,
+                    chapter.reward_accessory,
+                ) {
+                    scored.points_awarded = scored.points_awarded.saturating_add(clear.bonus_points);
+                    scored.total_points = clear.total_points;
+                    scored.story = Some(StoryFinishSummary {
+                        chapter_id: ch_id,
+                        cleared: true,
+                        first_clear: clear.first_clear,
+                        stars,
+                        bonus_points: clear.bonus_points,
+                        unlocked_accessory: clear.unlocked_accessory.map(str::to_string),
+                        next_chapter_id,
+                    });
+                }
+            } else {
+                scored.story = Some(StoryFinishSummary {
+                    chapter_id: ch_id,
+                    cleared: false,
+                    first_clear: false,
+                    stars: 0,
+                    bonus_points: 0,
+                    unlocked_accessory: None,
+                    next_chapter_id: None,
+                });
+            }
+        }
+    }
+
     let mut res = (StatusCode::OK, Json(scored)).into_response();
     if let Some(c) = cookie {
         res.headers_mut().insert(SET_COOKIE, c);
@@ -261,11 +387,17 @@ pub fn score_run(
         return Err("current_word must be empty when all words are completed");
     }
 
-    let duration_ms = u64::from(duration_secs) * 1000;
-    let min_ms = if finished_early { 1_000 } else { duration_ms - 500 };
-    let max_ms = duration_ms + 2_500;
-    if req.elapsed_ms < min_ms || req.elapsed_ms > max_ms {
-        return Err("elapsed_ms outside valid range");
+    if duration_secs == 0 {
+        if req.elapsed_ms < 1_000 || req.elapsed_ms > 10 * 60 * 1000 {
+            return Err("elapsed_ms outside valid range");
+        }
+    } else {
+        let duration_ms = u64::from(duration_secs) * 1000;
+        let min_ms = if finished_early { 1_000 } else { duration_ms - 500 };
+        let max_ms = duration_ms + 2_500;
+        if req.elapsed_ms < min_ms || req.elapsed_ms > max_ms {
+            return Err("elapsed_ms outside valid range");
+        }
     }
 
     let total_ks = req
@@ -273,7 +405,12 @@ pub fn score_run(
         .correct
         .checked_add(req.keystrokes.incorrect)
         .ok_or("keystrokes overflow")?;
-    if total_ks > u32::from(duration_secs) * 90 {
+    let max_ks = if duration_secs == 0 {
+        10_000
+    } else {
+        u32::from(duration_secs) * 90
+    };
+    if total_ks > max_ks {
         return Err("keystrokes exceeds sanity limit");
     }
 
@@ -332,7 +469,7 @@ pub fn score_run(
         }
     }
 
-    let minutes = if finished_early {
+    let minutes = if duration_secs == 0 || finished_early {
         req.elapsed_ms as f64 / 60_000.0
     } else {
         f64::from(duration_secs) / 60.0
@@ -371,6 +508,7 @@ pub fn score_run(
         daily_bonus_points: 0,
         streak_days: 0,
         total_points: 0,
+        story: None,
     })
 }
 
@@ -565,5 +703,109 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(replay_res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn api_story_chapter_unlock_and_clear_flow() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            db,
+            "static",
+        );
+
+        // Ch. 2 is locked initially
+        let locked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"story_chapter":2}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(locked.status(), StatusCode::BAD_REQUEST);
+
+        // Start Ch. 1 -> receives passage words + guest cookie
+        let start = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"story_chapter":1}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(start.status(), StatusCode::OK);
+        let cookie_hdr = start
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let started: StartRunResponse =
+            serde_json::from_slice(&to_bytes(start.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(started.story_chapter, Some(1));
+        assert_eq!(started.duration_secs, 0);
+
+        let total_chars: u32 = started.words.iter().map(|w| w.len() as u32 + 1).sum();
+        let finish_payload = serde_json::json!({
+            "run_id": started.run_id,
+            "completed_words": started.words,
+            "current_word": "",
+            "elapsed_ms": 50000,
+            "keystrokes": { "correct": total_chars, "incorrect": 0 }
+        })
+        .to_string();
+
+        let fin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header(axum::http::header::COOKIE, &cookie_hdr)
+                    .body(Body::from(finish_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fin.status(), StatusCode::OK);
+        let done: FinishRunResponse =
+            serde_json::from_slice(&to_bytes(fin.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let story = done.story.expect("story summary present");
+        assert!(story.cleared);
+        assert!(story.first_clear);
+        assert_eq!(story.stars, 3);
+        assert_eq!(story.bonus_points, 80);
+        assert_eq!(story.next_chapter_id, Some(2));
+
+        // Now Ch. 2 is unlocked!
+        let ch2 = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .header(axum::http::header::COOKIE, &cookie_hdr)
+                    .body(Body::from(r#"{"story_chapter":2}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ch2.status(), StatusCode::OK);
     }
 }

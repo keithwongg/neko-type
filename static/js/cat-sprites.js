@@ -573,6 +573,17 @@ function drawRunnerHat(octx, hatId, dx = 0, dy = 0) {
       octx.fillStyle = '#e0483e';
       octx.fillRect(11 + dx, 1 + dy, 1, 1);
       break;
+    case 'traveler_cap':
+      octx.fillStyle = '#5c724a';
+      octx.fillRect(9 + dx, 1 + dy, 6, 2);
+      octx.fillRect(10 + dx, 0 + dy, 4, 1);
+      octx.fillStyle = '#3d4d31';
+      octx.fillRect(13 + dx, 2 + dy, 3, 1);
+      octx.fillStyle = '#f5b82e';
+      octx.fillRect(10 + dx, 1 + dy, 3, 1);
+      octx.fillStyle = '#bde0fe';
+      octx.fillRect(11 + dx, 1 + dy, 1, 1);
+      break;
   }
 }
 
@@ -629,7 +640,7 @@ export function renderAccessoryPreview(canvas, accessoryId) {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, 16, 12);
   if (!accessoryId) return;
-  const isHat = ['beanie', 'beret', 'straw_hat', 'party_hat', 'top_hat', 'witch_hat', 'chef_hat', 'royal_crown'].includes(accessoryId);
+  const isHat = ['beanie', 'beret', 'straw_hat', 'party_hat', 'top_hat', 'witch_hat', 'chef_hat', 'royal_crown', 'traveler_cap'].includes(accessoryId);
   if (isHat) {
     drawRunnerHat(ctx, accessoryId, -3, 4);
   } else {
@@ -999,6 +1010,18 @@ function drawBongoHat(ctx, hatId) {
       ctx.fillRect(24, 0, 1, 1);
       ctx.fillStyle = '#e0483e';
       ctx.fillRect(21, 2, 1, 1);
+      break;
+    case 'traveler_cap':
+      ctx.fillStyle = '#5c724a';
+      ctx.fillRect(16, 1, 10, 3);
+      ctx.fillRect(18, 0, 6, 1);
+      ctx.fillStyle = '#3d4d31';
+      ctx.fillRect(24, 3, 4, 1);
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(18, 2, 6, 1);
+      ctx.fillStyle = '#bde0fe';
+      ctx.fillRect(19, 2, 1, 1);
+      ctx.fillRect(22, 2, 1, 1);
       break;
   }
 }

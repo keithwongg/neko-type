@@ -5,6 +5,7 @@ export function createTypingView(els) {
     caretEl,
     focusOverlayEl,
     timerEl,
+    timerLabelEl,
     liveWpmEl,
     resultsEl,
     typingSectionEl,
@@ -152,7 +153,9 @@ export function createTypingView(els) {
   }
 
   function updateHud(snap) {
-    timerEl.textContent = String(snap.remainingSecs);
+    const untimed = snap.durationSecs === 0;
+    if (timerLabelEl) timerLabelEl.textContent = untimed ? 'elapsed' : 'time';
+    timerEl.textContent = untimed ? `${snap.elapsedSecs}s` : String(snap.remainingSecs);
     liveWpmEl.textContent = snap.status === 'running' && snap.liveWpm > 0 ? `${snap.liveWpm} wpm` : '';
     document.body.classList.toggle('is-typing', snap.status === 'running');
   }
@@ -214,6 +217,7 @@ export function createTypingView(els) {
     const subEl = document.getElementById('res-points-sub');
     if (subEl) {
       const parts = [];
+      if (result.story?.bonus_points > 0) parts.push(`+${result.story.bonus_points} first clear`);
       if (result.house_bonus_points > 0) parts.push(`+${result.house_bonus_points} house (${result.house_bonus_pct}%)`);
       if (result.daily_bonus_points > 0) parts.push(`🔥 +${result.daily_bonus_points} daily (${result.streak_days}d)`);
       subEl.textContent = parts.length > 0 ? parts.join(' · ') : 'saved to profile';

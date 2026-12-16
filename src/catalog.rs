@@ -90,6 +90,22 @@ pub struct AccessoryDef {
     pub name: &'static str,
     pub slot: &'static str,
     pub cost: u32,
+    pub exclusive: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub struct StoryChapterDef {
+    pub id: u8,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub theme: &'static str,
+    pub passage: &'static str,
+    pub star2_wpm: u32,
+    pub star2_acc: f64,
+    pub star3_wpm: u32,
+    pub star3_acc: f64,
+    pub first_clear_bonus: u32,
+    pub reward_accessory: Option<&'static str>,
 }
 
 pub const CATS: &[CatDef] = &[
@@ -388,22 +404,130 @@ pub const DECOR_ITEMS: &[DecorDef] = &[
 ];
 
 pub const ACCESSORIES: &[AccessoryDef] = &[
-    // 8 Hats
-    AccessoryDef { id: "beanie", name: "Cozy Beanie", slot: "hat", cost: 80 },
-    AccessoryDef { id: "beret", name: "Cafe Beret", slot: "hat", cost: 100 },
-    AccessoryDef { id: "straw_hat", name: "Sun Straw Hat", slot: "hat", cost: 120 },
-    AccessoryDef { id: "party_hat", name: "Party Cone", slot: "hat", cost: 120 },
-    AccessoryDef { id: "top_hat", name: "Dapper Top Hat", slot: "hat", cost: 160 },
-    AccessoryDef { id: "witch_hat", name: "Starry Witch Hat", slot: "hat", cost: 200 },
-    AccessoryDef { id: "chef_hat", name: "Bakery Chef Hat", slot: "hat", cost: 220 },
-    AccessoryDef { id: "royal_crown", name: "Mini Gold Crown", slot: "hat", cost: 320 },
+    // 8 Purchasable Hats + 1 Journey Ch. 8 Exclusive Hat
+    AccessoryDef { id: "beanie", name: "Cozy Beanie", slot: "hat", cost: 80, exclusive: false },
+    AccessoryDef { id: "beret", name: "Cafe Beret", slot: "hat", cost: 100, exclusive: false },
+    AccessoryDef { id: "straw_hat", name: "Sun Straw Hat", slot: "hat", cost: 120, exclusive: false },
+    AccessoryDef { id: "party_hat", name: "Party Cone", slot: "hat", cost: 120, exclusive: false },
+    AccessoryDef { id: "top_hat", name: "Dapper Top Hat", slot: "hat", cost: 160, exclusive: false },
+    AccessoryDef { id: "witch_hat", name: "Starry Witch Hat", slot: "hat", cost: 200, exclusive: false },
+    AccessoryDef { id: "chef_hat", name: "Bakery Chef Hat", slot: "hat", cost: 220, exclusive: false },
+    AccessoryDef { id: "royal_crown", name: "Mini Gold Crown", slot: "hat", cost: 320, exclusive: false },
+    AccessoryDef { id: "traveler_cap", name: "Explorer Cap", slot: "hat", cost: 0, exclusive: true },
     // 6 Necklaces
-    AccessoryDef { id: "red_collar", name: "Classic Collar", slot: "necklace", cost: 70 },
-    AccessoryDef { id: "bell_collar", name: "Golden Bell", slot: "necklace", cost: 100 },
-    AccessoryDef { id: "bowtie", name: "Cozy Bowtie", slot: "necklace", cost: 120 },
-    AccessoryDef { id: "scarf_neck", name: "Knit Scarf", slot: "necklace", cost: 150 },
-    AccessoryDef { id: "pearl_necklace", name: "Pearl Strand", slot: "necklace", cost: 220 },
-    AccessoryDef { id: "star_pendant", name: "Starlight Pendant", slot: "necklace", cost: 280 },
+    AccessoryDef { id: "red_collar", name: "Classic Collar", slot: "necklace", cost: 70, exclusive: false },
+    AccessoryDef { id: "bell_collar", name: "Golden Bell", slot: "necklace", cost: 100, exclusive: false },
+    AccessoryDef { id: "bowtie", name: "Cozy Bowtie", slot: "necklace", cost: 120, exclusive: false },
+    AccessoryDef { id: "scarf_neck", name: "Knit Scarf", slot: "necklace", cost: 150, exclusive: false },
+    AccessoryDef { id: "pearl_necklace", name: "Pearl Strand", slot: "necklace", cost: 220, exclusive: false },
+    AccessoryDef { id: "star_pendant", name: "Starlight Pendant", slot: "necklace", cost: 280, exclusive: false },
+];
+
+pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
+    StoryChapterDef {
+        id: 1,
+        title: "Milk-Tea Cafe Morning",
+        subtitle: "A warm aroma wakes your cat for a big day ahead",
+        theme: "cafe",
+        passage: "morning light spills across the milk tea cafe as steam curls from warm ceramic mugs your cat stretches on the oak counter spots a flaky butter croissant and trots through the open door into a bright quiet street ready to begin a gentle adventure",
+        star2_wpm: 30,
+        star2_acc: 88.0,
+        star3_wpm: 45,
+        star3_acc: 92.0,
+        first_clear_bonus: 80,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 2,
+        title: "Sunlit Rooftop Dash",
+        subtitle: "Leaping across warm terracotta tiles above the town",
+        theme: "rooftop",
+        passage: "soft paws climb a narrow wooden ladder up to the sunlit rooftops warm orange tiles glow beneath the morning breeze while white chimney smoke drifts slowly across the blue sky your cat leaps cleanly from gable to gable chasing playful sparrows toward the garden hills",
+        star2_wpm: 35,
+        star2_acc: 89.0,
+        star3_wpm: 50,
+        star3_acc: 93.0,
+        first_clear_bonus: 100,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 3,
+        title: "Bamboo Tea Garden",
+        subtitle: "Whispering emerald stalks and stepping stones over koi water",
+        theme: "bamboo",
+        passage: "tall green bamboo sways softly in the cool hillside wind as leaves flutter down onto mossy garden stones your cat pauses beside a clear stone pond watches orange koi glide beneath rippling shadows and follows the fresh scent of roasted matcha along the winding trail",
+        star2_wpm: 40,
+        star2_acc: 90.0,
+        star3_wpm: 58,
+        star3_acc: 94.0,
+        first_clear_bonus: 120,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 4,
+        title: "Rainy Alley Fish Market",
+        subtitle: "Silver raindrops tap tin awnings over cozy corner stalls",
+        theme: "rain",
+        passage: "gentle silver rain begins to tap across the canvas awnings of the busy harbor market glowing shop windows reflect in dark stone puddles while friendly vendors toss fresh snacks near the dry steps your cat darts lightly between bright umbrellas without getting a single paw wet",
+        star2_wpm: 45,
+        star2_acc: 91.0,
+        star3_wpm: 65,
+        star3_acc: 94.0,
+        first_clear_bonus: 140,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 5,
+        title: "Sakura Riverbank Breeze",
+        subtitle: "Pink blossoms swirl along the stone promenade at dusk",
+        theme: "sakura",
+        passage: "clouds break open into soft peach light as pink sakura petals drift like snow along the quiet river path gentle ripples carry fallen blossoms past wooden footbridges while your cat races the playful wind catching stray petals in midair on the way toward the glowing town square",
+        star2_wpm: 50,
+        star2_acc: 92.0,
+        star3_wpm: 72,
+        star3_acc: 95.0,
+        first_clear_bonus: 160,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 6,
+        title: "Lantern Night Market",
+        subtitle: "Paper lanterns light the lively evening food stalls",
+        theme: "lantern",
+        passage: "rows of warm red and gold paper lanterns swing above the lively night market filling every narrow lane with cheerful chatter and sweet roasted chestnuts music floats from small corner booths as your cat weaves effortlessly through bustling crowds toward the high hill station ahead",
+        star2_wpm: 55,
+        star2_acc: 92.0,
+        star3_wpm: 78,
+        star3_acc: 95.0,
+        first_clear_bonus: 180,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 7,
+        title: "Cloud Express Station",
+        subtitle: "Boarding the midnight sky train above silver mist",
+        theme: "cloud",
+        passage: "golden rails curve out over a sea of soft glowing clouds where the silver express train whistles gently into the twilight breeze brass bells chime across the floating platform as your cat bounds briskly beside gleaming carriages climbing higher past drifting mist toward the starry summit",
+        star2_wpm: 60,
+        star2_acc: 93.0,
+        star3_wpm: 85,
+        star3_acc: 96.0,
+        first_clear_bonus: 220,
+        reward_accessory: None,
+    },
+    StoryChapterDef {
+        id: 8,
+        title: "Starlight Sky Castle",
+        subtitle: "The final sprint across shimmering constellations",
+        theme: "castle",
+        passage: "thousands of crisp pixel stars sparkle around the grand crystal towers of the sky castle a shimmering bridge of golden light stretches across the quiet cosmos as your brave cat sprints the final length with steady rhythm claiming the legendary explorer cap at the very top of the trail",
+        star2_wpm: 68,
+        star2_acc: 94.0,
+        star3_wpm: 92,
+        star3_acc: 96.0,
+        first_clear_bonus: 300,
+        reward_accessory: Some("traveler_cap"),
+    },
 ];
 
 pub fn find_cat(id: &str) -> Option<&'static CatDef> {
@@ -428,6 +552,10 @@ pub fn find_decor(id: &str) -> Option<&'static DecorDef> {
 
 pub fn find_accessory(id: &str) -> Option<&'static AccessoryDef> {
     ACCESSORIES.iter().find(|a| a.id == id)
+}
+
+pub fn find_story_chapter(id: u8) -> Option<&'static StoryChapterDef> {
+    STORY_CHAPTERS.iter().find(|c| c.id == id)
 }
 
 fn pick_cat_of_rarity<R: Rng + ?Sized>(rarity: Rarity, rng: &mut R) -> &'static CatDef {
@@ -498,6 +626,7 @@ pub struct CatalogPayload {
     pub floor_themes: &'static [ThemeDef],
     pub decor_items: &'static [DecorDef],
     pub accessories: &'static [AccessoryDef],
+    pub story_chapters: &'static [StoryChapterDef],
     pub gacha: GachaMeta,
 }
 
@@ -509,6 +638,7 @@ pub fn full_catalog() -> CatalogPayload {
         floor_themes: FLOOR_THEMES,
         decor_items: DECOR_ITEMS,
         accessories: ACCESSORIES,
+        story_chapters: STORY_CHAPTERS,
         gacha: GachaMeta {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,
@@ -554,8 +684,14 @@ mod tests {
         assert!(find_cat("capu").is_some());
         assert_eq!(HOUSE_TIERS.len(), 4);
         assert_eq!(DECOR_ITEMS.len(), 12);
-        assert_eq!(ACCESSORIES.len(), 14);
-        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 8);
+        assert_eq!(ACCESSORIES.len(), 15);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 9);
         assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "necklace").count(), 6);
+        assert_eq!(STORY_CHAPTERS.len(), 8);
+        for (idx, ch) in STORY_CHAPTERS.iter().enumerate() {
+            assert_eq!(ch.id as usize, idx + 1);
+            assert!(ch.passage.split_whitespace().count() >= 35);
+            assert!(ch.passage.bytes().all(|b| b == b' ' || b.is_ascii_lowercase()));
+        }
     }
 }

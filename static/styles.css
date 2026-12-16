@@ -1220,6 +1220,8 @@ body.is-typing .controls-row {
 .results-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 560px) {
@@ -2326,8 +2328,157 @@ body.is-typing .controls-row {
   color: var(--muted);
 }
 
+/* Phase 5C: Solo Journey ("The Neko Trail") */
+.solo-submode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.journey-chapters-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.journey-card {
+  background: var(--bg);
+  border: 2px solid var(--border-soft);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform 90ms ease, border-color 120ms ease;
+}
+
+.journey-card:not(.is-locked):hover {
+  border-color: var(--border);
+  transform: translateY(-2px);
+}
+
+.journey-card.is-cleared {
+  border-color: var(--border);
+}
+
+.journey-card.is-locked {
+  opacity: 0.64;
+}
+
+.journey-theme-bar {
+  height: 7px;
+  width: 100%;
+  border-bottom: 1.5px solid rgba(74, 55, 40, 0.2);
+}
+
+.journey-card-body {
+  padding: 11px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.journey-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.journey-ch-tag {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--subtle);
+  text-transform: uppercase;
+}
+
+.journey-stars,
+.res-story-stars {
+  font-size: 0.95rem;
+  letter-spacing: 0.12em;
+  line-height: 1;
+}
+
+.res-story-stars {
+  font-size: 1.2rem;
+}
+
+.star-on {
+  color: #e69d12;
+}
+
+.star-off {
+  color: var(--border-soft);
+}
+
+.journey-card-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.journey-card-sub {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--subtle);
+  line-height: 1.35;
+}
+
+.journey-card-goals {
+  font-size: 0.7rem;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.journey-card-foot {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.journey-reward-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--points);
+}
+
+.journey-reward-pill.is-exclusive {
+  color: #b45309;
+}
+
+.res-story-banner {
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.res-story-banner.is-failed {
+  border-color: var(--error);
+}
+
+.res-story-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 560px) {
-  .landing-cards {
+  .landing-cards,
+  .journey-chapters-grid {
     grid-template-columns: 1fr;
   }
   .stats-kpi-grid,

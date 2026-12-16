@@ -1,6 +1,7 @@
 import { createEngine } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
+import { createJourneyScene, THEME_COLORS } from './journey-scene.js';
 import { createBongoCat, hydrateCatalogCats, hydrateProfileOutfits, renderCatPreview } from './cat-sprites.js';
 import { createBattleController, loadSavedCatId } from './battle.js';
 import { createGachaController } from './gacha.js';
@@ -13,6 +14,19 @@ const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
 const soloTrackWrap = document.getElementById('solo-track-wrap');
+const soloSubmodeBar = document.getElementById('solo-submode-bar');
+const soloSubmodeButtons = Array.from(document.querySelectorAll('[data-solo-submode]'));
+const journeyBackBtn = document.getElementById('btn-journey-back');
+const journeyMapPanel = document.getElementById('journey-map-panel');
+const journeyProgressBadge = document.getElementById('journey-progress-badge');
+const journeyChaptersGrid = document.getElementById('journey-chapters-grid');
+const journeyTrackWrap = document.getElementById('journey-track-wrap');
+const resStoryBanner = document.getElementById('res-story-banner');
+const resStoryTitle = document.getElementById('res-story-title');
+const resStoryStars = document.getElementById('res-story-stars');
+const resStorySub = document.getElementById('res-story-sub');
+const nextChapterBtn = document.getElementById('next-chapter-btn');
+const journeyChaptersBtn = document.getElementById('journey-chapters-btn');
 const controlsRowEl = document.getElementById('controls-row');
 const durationNavEl = document.getElementById('duration-nav');
 const topPointsEl = document.getElementById('hud-top-points');
@@ -41,6 +55,7 @@ const view = createTypingView({
   caretEl: document.getElementById('caret'),
   focusOverlayEl: document.getElementById('focus-overlay'),
   timerEl: document.getElementById('timer'),
+  timerLabelEl: document.getElementById('timer-label'),
   liveWpmEl: document.getElementById('live-wpm'),
   resultsEl: document.getElementById('results-card'),
   typingSectionEl: document.getElementById('typing-section'),
@@ -62,11 +77,19 @@ const track = createTrainingTrack(
   null,
   initialCatId,
 );
+const journeyScene = createJourneyScene(
+  document.getElementById('journey-canvas'),
+  document.getElementById('journey-badge'),
+  initialCatId,
+);
 const bongoCat = createBongoCat(document.getElementById('bongo-canvas'), initialCatId);
 
 let catalogData = null;
 let profileData = null;
-let navMode = 'solo'; // 'guide' | 'solo' | 'battle' | 'gacha' | 'house' | 'stats'
+let navMode = 'solo'; // 'guide' | 'solo' | 'battle' | 'gacha' | 'cats' | 'house' | 'stats'
+let soloSubMode = 'free'; // 'free' | 'journey'
+let activeStoryChapter = null;
+let nextUnlockedChapterId = null;
 let durationSecs = 30;
 let currentRun = null;
 let engine = null;
@@ -105,6 +128,7 @@ function applyProfileEverywhere(prof) {
   hydrateProfileOutfits(prof.cats);
   renderTopEconomy();
   track.setCat(prof.active_cat_id);
+  journeyScene.setCat(prof.active_cat_id);
   bongoCat.setCat(prof.active_cat_id);
   renderCatPreview(landingCatCanvas, prof.active_cat_id);
   if (document.activeElement !== landingNameInput && prof.nickname) {
@@ -115,6 +139,9 @@ function applyProfileEverywhere(prof) {
   cats.setData(catalogData, prof);
   house.setData(catalogData, prof);
   stats.setProfile(prof);
+  if (navMode === 'solo' && soloSubMode === 'journey' && !journeyMapPanel.hidden) {
+    renderJourneyMap();
+  }
 }
 
 async function refreshProfile() {
@@ -207,6 +234,263 @@ function stopTickLoop() {
   }
 }
 
+function isJourneyRun() {
+  return navMode === 'solo' && soloSubMode === 'journey' && activeStoryChapter !== null;
+}
+
+function calcStoryProgress(snap) {
+  const words = currentRun?.words;
+  if (!words || words.length === 0) return 0;
+  let total = 0;
+  let done = 0;
+  for (let i = 0; i < words.length; i++) {
+    const wLen = words[i].length + (i < words.length - 1 ? 1 : 0);
+    total += wLen;
+    if (i < snap.activeIndex) {
+      done += wLen;
+    } else if (i === snap.activeIndex) {
+      done += Math.min(words[i].length, (snap.typed[i] ?? '').length);
+    }
+  }
+  return total > 0 ? Math.min(1, done / total) : 0;
+}
+
+function renderStarsMarkup(stars) {
+  return [1, 2, 3]
+    .map((n) => `<span class="${n <= stars ? 'star-on' : 'star-off'}">★</span>`)
+    .join('');
+}
+
+function updateSoloSubmodeButtons() {
+  for (const btn of soloSubmodeButtons) {
+    const active = btn.dataset.soloSubmode === soloSubMode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function renderStoryResult(story, chapter) {
+  nextUnlockedChapterId = null;
+  if (!chapter) {
+    resStoryBanner.hidden = true;
+    journeyChaptersBtn.hidden = true;
+    nextChapterBtn.hidden = true;
+    nextTestBtn.textContent = 'next test ↻';
+    nextTestBtn.className = 'btn-primary';
+    return;
+  }
+
+  journeyChaptersBtn.hidden = false;
+  nextTestBtn.textContent = 'replay chapter ↻';
+
+  if (!story) {
+    resStoryBanner.hidden = true;
+    nextChapterBtn.hidden = true;
+    nextTestBtn.className = 'btn-primary';
+    return;
+  }
+
+  resStoryBanner.hidden = false;
+  resStoryBanner.classList.toggle('is-failed', !story.cleared);
+  resStoryStars.innerHTML = renderStarsMarkup(story.stars);
+  resStoryTitle.textContent = story.cleared
+    ? `CH. ${chapter.id} · ${chapter.title.toUpperCase()} · CLEARED!`
+    : `CH. ${chapter.id} · ${chapter.title.toUpperCase()} · TRY AGAIN`;
+
+  if (!story.cleared) {
+    resStorySub.textContent = 'Complete all words with at least 75% accuracy to clear this chapter and continue the trail.';
+    nextChapterBtn.hidden = true;
+    nextTestBtn.className = 'btn-primary';
+    return;
+  }
+
+  const parts = [];
+  if (story.first_clear) {
+    parts.push(`First clear bonus: +${story.bonus_points} pts!`);
+  } else {
+    parts.push('Chapter replayed — best stars & WPM updated.');
+  }
+  if (story.unlocked_accessory) {
+    parts.push('Unlocked Explorer Cap — equip it in Cats!');
+  }
+  if (story.stars === 1) {
+    parts.push(`Reach ${chapter.star2_wpm} WPM & ${chapter.star2_acc}% acc for 2★.`);
+  } else if (story.stars === 2) {
+    parts.push(`Reach ${chapter.star3_wpm} WPM & ${chapter.star3_acc}% acc for 3★.`);
+  }
+  resStorySub.textContent = parts.join(' ');
+
+  if (story.next_chapter_id) {
+    nextUnlockedChapterId = story.next_chapter_id;
+    nextChapterBtn.hidden = false;
+    nextTestBtn.className = 'btn-secondary';
+  } else {
+    nextChapterBtn.hidden = true;
+    nextTestBtn.className = 'btn-primary';
+  }
+}
+
+function renderJourneyMap() {
+  const chapters = catalogData?.story_chapters || [];
+  const progressList = profileData?.story_progress || [];
+  const progMap = new Map(progressList.map((p) => [p.chapter_id, p]));
+
+  let clearedCount = 0;
+  let totalStars = 0;
+  for (const ch of chapters) {
+    const p = progMap.get(ch.id);
+    if (p) {
+      clearedCount += 1;
+      totalStars += p.best_stars;
+    }
+  }
+  journeyProgressBadge.textContent = `${clearedCount} / ${chapters.length} chapters · ${totalStars} / ${chapters.length * 3} ★`;
+
+  journeyChaptersGrid.replaceChildren();
+  for (const ch of chapters) {
+    const prog = progMap.get(ch.id) || null;
+    const unlocked = ch.id === 1 || progMap.has(ch.id - 1);
+    const stars = prog ? prog.best_stars : 0;
+    const tc = THEME_COLORS[ch.theme] || THEME_COLORS.cafe;
+
+    const card = document.createElement('article');
+    card.className = `journey-card${unlocked ? '' : ' is-locked'}${prog ? ' is-cleared' : ''}`;
+
+    const bar = document.createElement('div');
+    bar.className = 'journey-theme-bar';
+    bar.style.background = `linear-gradient(90deg, ${tc.bg}, ${tc.accent})`;
+
+    const body = document.createElement('div');
+    body.className = 'journey-card-body';
+
+    const top = document.createElement('div');
+    top.className = 'journey-card-top';
+    const tag = document.createElement('span');
+    tag.className = 'journey-ch-tag';
+    tag.textContent = `CHAPTER ${ch.id}`;
+    const starSpan = document.createElement('span');
+    starSpan.className = 'journey-stars';
+    starSpan.innerHTML = renderStarsMarkup(stars);
+    top.append(tag, starSpan);
+
+    const title = document.createElement('h3');
+    title.className = 'journey-card-title';
+    title.textContent = ch.title;
+
+    const sub = document.createElement('p');
+    sub.className = 'journey-card-sub';
+    sub.textContent = ch.subtitle;
+
+    const goals = document.createElement('div');
+    goals.className = 'journey-card-goals';
+    goals.textContent = `2★ ${ch.star2_wpm} wpm (${ch.star2_acc}%) · 3★ ${ch.star3_wpm} wpm (${ch.star3_acc}%)`;
+
+    const foot = document.createElement('div');
+    foot.className = 'journey-card-foot';
+
+    const reward = document.createElement('span');
+    reward.className = `journey-reward-pill${ch.reward_accessory ? ' is-exclusive' : ''}`;
+    if (prog) {
+      reward.textContent = ch.reward_accessory
+        ? `best ${prog.best_wpm} wpm · Explorer Cap ✓`
+        : `best ${prog.best_wpm} wpm`;
+    } else {
+      reward.textContent = ch.reward_accessory
+        ? `+${ch.first_clear_bonus} pts + Explorer Cap`
+        : `+${ch.first_clear_bonus} pts first clear`;
+    }
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = unlocked ? (prog ? 'btn-secondary' : 'btn-primary') : 'btn-ghost';
+    btn.textContent = unlocked ? (prog ? 'replay' : 'play →') : '🔒 locked';
+    btn.disabled = !unlocked;
+    if (unlocked) {
+      btn.addEventListener('click', () => startJourneyChapter(ch.id));
+    }
+
+    foot.append(reward, btn);
+    body.append(top, title, sub, goals, foot);
+    card.append(bar, body);
+    journeyChaptersGrid.appendChild(card);
+  }
+}
+
+function openJourneyMap() {
+  stopTickLoop();
+  track.stop();
+  journeyScene.stop();
+  bongoCat.reset();
+  finishing = false;
+  activeStoryChapter = null;
+  nextUnlockedChapterId = null;
+  engine = null;
+  currentRun = null;
+
+  durationNavEl.hidden = true;
+  soloTrackWrap.hidden = true;
+  journeyTrackWrap.hidden = true;
+  journeyBackBtn.hidden = true;
+  journeyMapPanel.hidden = false;
+  document.getElementById('typing-section').hidden = true;
+  document.getElementById('results-card').hidden = true;
+  document.body.classList.remove('is-typing');
+  view.showError('');
+  retryBtn.hidden = true;
+  inputEl.blur();
+  renderJourneyMap();
+}
+
+async function startJourneyChapter(chapterId) {
+  const ch = catalogData?.story_chapters?.find((c) => c.id === chapterId);
+  if (!ch) return;
+
+  stopTickLoop();
+  track.stop();
+  finishing = false;
+  activeStoryChapter = ch;
+  nextUnlockedChapterId = null;
+
+  durationNavEl.hidden = true;
+  soloTrackWrap.hidden = true;
+  journeyMapPanel.hidden = true;
+  journeyTrackWrap.hidden = false;
+  journeyBackBtn.hidden = false;
+  controlsRowEl.hidden = false;
+  restartBtn.textContent = '↻ restart chapter';
+  view.showError('');
+  retryBtn.hidden = true;
+  view.showTypingView();
+  bongoCat.reset();
+
+  journeyScene.setCat(profileData ? profileData.active_cat_id : initialCatId);
+  journeyScene.setChapter(ch);
+  journeyScene.start();
+
+  try {
+    const res = await fetch('/api/runs/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ story_chapter: chapterId }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
+    if (navMode !== 'solo' || soloSubMode !== 'journey' || activeStoryChapter?.id !== chapterId) return;
+    currentRun = data;
+    engine = createEngine(currentRun.words, 0);
+    view.renderWords(currentRun.words);
+    view.updateHud(engine.getSnapshot(performance.now()));
+    inputEl.value = '';
+    inputEl.focus();
+    view.setFocused(true);
+  } catch (err) {
+    if (navMode !== 'solo' || soloSubMode !== 'journey') return;
+    engine = null;
+    view.showError(err.message || 'Could not start story chapter.');
+    retryBtn.hidden = false;
+  }
+}
+
 function startTickLoop() {
   if (tickRafId !== null) return;
   const step = () => {
@@ -216,7 +500,13 @@ function startTickLoop() {
     const snap = engine.getSnapshot(now);
     view.updateHud(snap);
 
-    if (navMode === 'solo') {
+    if (isJourneyRun()) {
+      journeyScene.updateTelemetry({
+        progress: calcStoryProgress(snap),
+        liveWpm: snap.liveWpm,
+        active: snap.status === 'running',
+      });
+    } else if (navMode === 'solo') {
       track.updateTelemetry({
         trackChars: snap.trackChars,
         liveWpm: snap.liveWpm,
@@ -257,12 +547,18 @@ async function finishSoloRun() {
   stopTickLoop();
   bongoCat.reset();
 
+  const inStory = isJourneyRun();
+  const storyChapter = inStory ? activeStoryChapter : null;
+  if (inStory) {
+    journeyScene.updateTelemetry({ progress: 1, liveWpm: 0, active: false });
+  }
+
   const runId = currentRun.run_id;
   inputEl.blur();
   const sub = engine.getSubmission(runId);
   const samples = engine.getSnapshot(performance.now()).wpmSamples;
   const localFallback = engine.getLocalResult();
-  prefetchRun(durationSecs);
+  if (!inStory) prefetchRun(durationSecs);
 
   try {
     const res = await fetch('/api/runs/finish', {
@@ -273,9 +569,11 @@ async function finishSoloRun() {
     if (!res.ok) throw new Error(`status ${res.status}`);
     const canonical = await res.json();
     view.showResults(canonical, samples, '');
+    renderStoryResult(canonical.story || null, storyChapter);
     refreshProfile();
   } catch {
     view.showResults(localFallback, samples, 'Offline or session expired — showing local score.');
+    renderStoryResult(null, storyChapter);
   } finally {
     finishing = false;
   }
@@ -283,12 +581,21 @@ async function finishSoloRun() {
 
 async function loadSoloRun(dur = durationSecs) {
   stopTickLoop();
+  journeyScene.stop();
   finishing = false;
+  activeStoryChapter = null;
+  nextUnlockedChapterId = null;
   durationSecs = dur;
   updateDurationButtons(dur, false);
 
+  durationNavEl.hidden = false;
   soloTrackWrap.hidden = false;
+  journeyMapPanel.hidden = true;
+  journeyTrackWrap.hidden = true;
+  journeyBackBtn.hidden = true;
   controlsRowEl.hidden = false;
+  restartBtn.textContent = '↻ new words';
+  renderStoryResult(null, null);
   view.showError('');
   retryBtn.hidden = true;
   view.showTypingView();
@@ -297,7 +604,7 @@ async function loadSoloRun(dur = durationSecs) {
 
   try {
     currentRun = await consumeRun(dur);
-    if (navMode !== 'solo') return;
+    if (navMode !== 'solo' || soloSubMode !== 'free') return;
     engine = createEngine(currentRun.words, currentRun.duration_secs);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
@@ -306,7 +613,7 @@ async function loadSoloRun(dur = durationSecs) {
     view.setFocused(true);
     prefetchRun(dur);
   } catch {
-    if (navMode !== 'solo') return;
+    if (navMode !== 'solo' || soloSubMode !== 'free') return;
     engine = null;
     view.showError('Could not reach the Neko Type server.');
     retryBtn.hidden = false;
@@ -414,7 +721,8 @@ function switchNav(target, roomCode = null) {
     btn.setAttribute('aria-pressed', String(active));
   }
   guideBtn.classList.toggle('active', target === 'guide');
-  durationNavEl.hidden = target !== 'solo' && target !== 'battle';
+  soloSubmodeBar.hidden = target !== 'solo';
+  durationNavEl.hidden = (target !== 'solo' || soloSubMode !== 'free') && target !== 'battle';
   view.showError('');
   retryBtn.hidden = true;
 
@@ -427,16 +735,30 @@ function switchNav(target, roomCode = null) {
 
   if (target === 'solo') {
     markWelcomeSeen();
-    track.start();
-    loadSoloRun(durationSecs);
+    updateSoloSubmodeButtons();
+    if (soloSubMode === 'journey') {
+      openJourneyMap();
+    } else {
+      journeyMapPanel.hidden = true;
+      journeyTrackWrap.hidden = true;
+      journeyBackBtn.hidden = true;
+      journeyScene.stop();
+      track.start();
+      loadSoloRun(durationSecs);
+    }
     return;
   }
 
   stopTickLoop();
   track.stop();
+  journeyScene.stop();
   bongoCat.reset();
   finishing = false;
+  activeStoryChapter = null;
   soloTrackWrap.hidden = true;
+  journeyMapPanel.hidden = true;
+  journeyTrackWrap.hidden = true;
+  journeyBackBtn.hidden = true;
   document.getElementById('results-card').hidden = true;
   document.getElementById('typing-section').hidden = true;
   document.body.classList.remove('is-typing');
@@ -480,7 +802,19 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   view.syncSnapshot(snap, touchedIndices);
   bongoCat.hit();
 
-  if (navMode === 'solo') {
+  if (isJourneyRun()) {
+    journeyScene.updateTelemetry({
+      progress: calcStoryProgress(snap),
+      liveWpm: snap.liveWpm,
+      active: snap.status === 'running',
+    });
+    if (hadError) journeyScene.triggerError();
+    if (finishedNow) {
+      finishSoloRun();
+    } else if (snap.status === 'running') {
+      startTickLoop();
+    }
+  } else if (navMode === 'solo') {
     track.updateTelemetry({
       trackChars: snap.trackChars,
       liveWpm: snap.liveWpm,
@@ -566,6 +900,10 @@ inputEl.addEventListener('input', () => {
       const res = engine.handleChar(ch, now);
       if (res.accepted) touched.add(curIdx);
       if (res.error) hadError = true;
+      if (res.finished) {
+        finishedNow = true;
+        break;
+      }
     }
   }
 
@@ -664,9 +1002,36 @@ landingSyncBtn.addEventListener('click', async () => {
 topStreakEl.addEventListener('click', () => switchNav('stats'));
 topPointsEl.addEventListener('click', () => switchNav('gacha'));
 
-restartBtn.addEventListener('click', () => loadSoloRun(durationSecs));
-nextTestBtn.addEventListener('click', () => loadSoloRun(durationSecs));
-retryBtn.addEventListener('click', () => loadSoloRun(durationSecs));
+for (const btn of soloSubmodeButtons) {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.soloSubmode;
+    if (next === soloSubMode && (next === 'free' || !journeyMapPanel.hidden)) return;
+    soloSubMode = next;
+    updateSoloSubmodeButtons();
+    if (navMode !== 'solo') return;
+    if (soloSubMode === 'journey') {
+      openJourneyMap();
+    } else {
+      track.start();
+      loadSoloRun(durationSecs);
+    }
+  });
+}
+
+journeyBackBtn.addEventListener('click', () => openJourneyMap());
+journeyChaptersBtn.addEventListener('click', () => openJourneyMap());
+nextChapterBtn.addEventListener('click', () => {
+  if (nextUnlockedChapterId) startJourneyChapter(nextUnlockedChapterId);
+});
+
+const reloadCurrentSolo = () => {
+  if (isJourneyRun()) startJourneyChapter(activeStoryChapter.id);
+  else loadSoloRun(durationSecs);
+};
+
+restartBtn.addEventListener('click', reloadCurrentSolo);
+nextTestBtn.addEventListener('click', reloadCurrentSolo);
+retryBtn.addEventListener('click', reloadCurrentSolo);
 
 await bootstrapCatalogAndProfile();
 

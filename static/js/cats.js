@@ -224,6 +224,10 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
           const nextNeck = slot === 'necklace' ? acc.id : ownedCat.necklace_id;
           saveOutfit(ownedCat.cat_id, nextHat, nextNeck);
         });
+      } else if (acc.exclusive) {
+        btn.className = 'btn-dex-equip';
+        btn.textContent = 'journey ch.8';
+        btn.disabled = true;
       } else {
         btn.className = 'btn-dex-equip';
         btn.textContent = `buy · ${acc.cost} pts`;
