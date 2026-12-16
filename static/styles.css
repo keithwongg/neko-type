@@ -51,15 +51,54 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   transition: opacity 220ms ease;
+}
+
+.topbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meta-pill {
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 2px 2px 0 var(--shadow);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-pill:hover {
+  background: var(--accent-soft);
+}
+
+.streak-pill.claimed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.points-pill {
+  background: var(--points-soft);
+  color: var(--points);
 }
 
 .topbar-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mode-toggle[hidden] {
+  display: none;
 }
 
 body.is-typing .topbar {
@@ -1177,7 +1216,9 @@ body.is-typing .controls-row {
   .caret {
     height: 1.75rem;
   }
-  .cat-picker-grid {
+  .cat-picker-grid,
+  .cat-dex-grid,
+  .shop-grid {
     grid-template-columns: repeat(2, 1fr);
   }
   .share-card {
@@ -1195,5 +1236,329 @@ body.is-typing .controls-row {
   .results-hero,
   .results-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Phase 3: Gacha, Cat Dex, Sync Code & Interactive Cat House */
+.gacha-root,
+.house-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gacha-root[hidden],
+.house-root[hidden],
+.sync-panel[hidden],
+.gacha-reveal[hidden],
+.house-subpanel[hidden],
+.house-edit-hint[hidden] {
+  display: none;
+}
+
+.sync-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--border-soft);
+}
+
+.sync-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-code {
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.sync-input {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  width: 230px;
+}
+
+.gacha-machine-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gacha-capsule-icon {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  background: linear-gradient(180deg, var(--accent) 50%, #fffaf2 50%);
+  color: var(--border);
+  font-size: 1.2rem;
+  box-shadow: 2px 2px 0 var(--shadow);
+  flex-shrink: 0;
+}
+
+.gacha-machine.shaking .gacha-capsule-icon {
+  animation: capsule-shake 120ms ease-in-out infinite;
+}
+
+@keyframes capsule-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  25% { transform: translate(-3px, -2px) rotate(-10deg); }
+  75% { transform: translate(3px, 1px) rotate(10deg); }
+}
+
+.gacha-reveal {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--border-soft);
+}
+
+.reveal-card,
+.dex-card,
+.shop-card {
+  background: var(--bg);
+  border: 2px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.dex-card.is-locked {
+  opacity: 0.68;
+}
+
+.dex-card.is-equipped {
+  border-color: var(--border);
+  background: var(--accent-soft);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.reveal-card.rarity-rare,
+.dex-card.rarity-rare:not(.is-locked) { border-color: #5b9bd5; }
+.reveal-card.rarity-epic,
+.dex-card.rarity-epic:not(.is-locked) { border-color: #9b5de5; }
+.reveal-card.rarity-legendary,
+.dex-card.rarity-legendary:not(.is-locked) {
+  border-color: #d99b1e;
+  box-shadow: 2px 2px 0 #f2cc8f;
+}
+
+.dex-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.rarity-pill {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+}
+
+.rarity-pill.rarity-common { background: #e8ded0; color: #635345; }
+.rarity-pill.rarity-rare { background: #dcebfa; color: #2b6cb0; }
+.rarity-pill.rarity-epic { background: #efe3fc; color: #6b21a8; }
+.rarity-pill.rarity-legendary { background: #fef0c7; color: #9a6700; }
+
+.cat-dex-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.dex-name {
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.dex-sub {
+  font-size: 0.7rem;
+  color: var(--subtle);
+}
+
+.btn-dex-equip,
+.btn-dex-equipped {
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+}
+
+.btn-dex-equip {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.btn-dex-equip:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fffaf2;
+}
+
+.btn-dex-equip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-dex-equipped {
+  background: var(--points-soft);
+  color: var(--points);
+  border-color: var(--points);
+  cursor: default;
+}
+
+/* Interactive Cat House */
+.house-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 360 / 160;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  cursor: pointer;
+}
+
+.house-canvas.is-editing {
+  cursor: crosshair;
+}
+
+.house-edit-hint {
+  top: auto;
+  bottom: 8px;
+  left: 10px;
+  background: rgba(217, 119, 54, 0.94);
+  color: #fffaf2;
+}
+
+.house-header {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.house-header-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#btn-house-edit.active {
+  background: var(--points);
+  color: #fffaf2;
+}
+
+.house-subtabs {
+  align-self: flex-start;
+}
+
+.house-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.house-cat-chip {
+  text-align: left;
+}
+
+.house-cat-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.house-cat-meta small {
+  font-size: 0.68rem;
+  color: var(--subtle);
+}
+
+.house-decor-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.decor-chip,
+.theme-chip {
+  font: inherit;
+  font-size: 0.78rem;
+  background: var(--bg);
+  color: var(--text);
+  border: 2px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.decor-chip {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.decor-chip small {
+  font-size: 0.68rem;
+  color: var(--subtle);
+}
+
+.decor-chip.selected,
+.theme-chip.selected {
+  border-color: var(--border);
+  background: var(--accent-soft);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.theme-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.theme-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border);
+  flex-shrink: 0;
+}
+
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.shop-preview-canvas {
+  width: 72px;
+  height: 60px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+@media (max-width: 560px) {
+  .cat-dex-grid,
+  .shop-grid {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

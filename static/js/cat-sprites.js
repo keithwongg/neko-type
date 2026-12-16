@@ -1,77 +1,28 @@
-// Palette-driven 16x12 procedural pixel-art cat sprites.
-// Shared across Phase 1 (solo training), Phase 2 (Nyan Cat battles), and Phase 3 (gacha cats).
+// Palette-driven 16x12 procedural pixel-art cat sprites + 38x24 Bongo Keyboard Cat
+// with dynamic 16-cat catalog hydration and procedural pixel accessories.
 
 export const SPRITE_W = 16;
 export const SPRITE_H = 12;
 
-export const CAT_ROSTER = [
-  {
-    id: 'mochi',
-    name: 'Mochi',
-    tagline: 'classic nyan rainbow',
-    palette: {
-      o: '#241b18',
-      f: '#e89c52',
-      s: '#b8662c',
-      b: '#f7ead8',
-      e: '#e89598',
-      k: '#1b1918',
-      w: '#ffffff',
-    },
-    trail: ['#ff4b5c', '#ff9a3c', '#ffe156', '#6bcb77', '#4d96ff', '#9b5de5'],
+export const STARTER_CAT = {
+  id: 'mochi',
+  name: 'Mochi',
+  rarity: 'common',
+  house_bonus_pct: 1,
+  accessory: null,
+  palette: {
+    o: '#241b18',
+    f: '#e89c52',
+    s: '#b8662c',
+    b: '#f7ead8',
+    e: '#e89598',
+    k: '#1b1918',
+    w: '#ffffff',
   },
-  {
-    id: 'matcha',
-    name: 'Matcha',
-    tagline: 'mint-gold rainbow',
-    palette: {
-      o: '#1b261e',
-      f: '#77b28c',
-      s: '#4b7f60',
-      b: '#f5f0dc',
-      e: '#f2a6a6',
-      k: '#1b1918',
-      w: '#ffffff',
-    },
-    trail: ['#f4f1bb', '#ffe156', '#80ed99', '#56c596', '#38a3a5', '#a8e6cf'],
-  },
-  {
-    id: 'midnight',
-    name: 'Midnight',
-    tagline: 'cosmic neon rainbow',
-    palette: {
-      o: '#0f0f1c',
-      f: '#363858',
-      s: '#22243d',
-      b: '#545780',
-      e: '#c77dff',
-      k: '#ffd166',
-      w: '#fff8d6',
-    },
-    trail: ['#ff2e93', '#b5179e', '#7209b7', '#4361ee', '#4cc9f0', '#80ffdb'],
-  },
-  {
-    id: 'sakura',
-    name: 'Sakura',
-    tagline: 'sunset pastel rainbow',
-    palette: {
-      o: '#331e27',
-      f: '#f2a7bb',
-      s: '#d97a96',
-      b: '#fff4f0',
-      e: '#ffcad4',
-      k: '#2b1e24',
-      w: '#ffffff',
-    },
-    trail: ['#ff8fab', '#ffb3c6', '#ffd6a5', '#fdffb6', '#caffbf', '#bdb2ff'],
-  },
-];
+  trail: ['#ff4b5c', '#ff9a3c', '#ffe156', '#6bcb77', '#4d96ff', '#9b5de5'],
+};
 
-export const STARTER_CAT = CAT_ROSTER[0];
-
-export function getCat(id) {
-  return CAT_ROSTER.find((c) => c.id === id) ?? STARTER_CAT;
-}
+export let CAT_ROSTER = [STARTER_CAT];
 
 const POSES = {
   idle: [
@@ -239,6 +190,86 @@ const POSES = {
 };
 
 const spriteCache = new Map();
+const bongoCache = new Map();
+
+export function hydrateCatalogCats(cats) {
+  if (!Array.isArray(cats) || cats.length === 0) return;
+  CAT_ROSTER = cats;
+  spriteCache.clear();
+  bongoCache.clear();
+}
+
+export function getCat(id) {
+  return CAT_ROSTER.find((c) => c.id === id) ?? CAT_ROSTER[0] ?? STARTER_CAT;
+}
+
+function drawRunnerAccessory(octx, acc) {
+  if (!acc) return;
+  switch (acc) {
+    case 'leaf':
+      octx.fillStyle = '#3b8c47';
+      octx.fillRect(10, 0, 2, 1);
+      octx.fillStyle = '#7bd36c';
+      octx.fillRect(11, 0, 2, 1);
+      octx.fillRect(11, 1, 1, 1);
+      break;
+    case 'ribbon':
+      octx.fillStyle = '#e04f7b';
+      octx.fillRect(10, 1, 3, 1);
+      octx.fillStyle = '#ff8fab';
+      octx.fillRect(11, 1, 1, 1);
+      break;
+    case 'scarf':
+      octx.fillStyle = '#d94854';
+      octx.fillRect(8, 5, 4, 1);
+      octx.fillRect(7, 6, 2, 1);
+      break;
+    case 'bell':
+      octx.fillStyle = '#d94854';
+      octx.fillRect(9, 5, 3, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11, 6, 1, 1);
+      break;
+    case 'glasses':
+      octx.fillStyle = '#2b1e16';
+      octx.fillRect(11, 3, 3, 1);
+      octx.fillStyle = '#bde0fe';
+      octx.fillRect(12, 3, 1, 1);
+      break;
+    case 'star':
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11, 1, 1, 1);
+      octx.fillRect(10, 2, 3, 1);
+      break;
+    case 'wizard':
+      octx.fillStyle = '#482878';
+      octx.fillRect(9, 1, 5, 1);
+      octx.fillRect(10, 0, 3, 1);
+      octx.fillStyle = '#ffd166';
+      octx.fillRect(11, 1, 1, 1);
+      break;
+    case 'visor':
+      octx.fillStyle = '#ff2e93';
+      octx.fillRect(11, 3, 4, 1);
+      octx.fillStyle = '#80ffdb';
+      octx.fillRect(12, 3, 2, 1);
+      break;
+    case 'crown':
+      octx.fillStyle = '#ffd700';
+      octx.fillRect(10, 0, 1, 2);
+      octx.fillRect(11, 1, 1, 1);
+      octx.fillRect(12, 0, 1, 2);
+      octx.fillStyle = '#ff4b5c';
+      octx.fillRect(11, 1, 1, 1);
+      break;
+    case 'halo':
+      octx.fillStyle = '#ffe97d';
+      octx.fillRect(9, 0, 4, 1);
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(10, 0, 2, 1);
+      break;
+  }
+}
 
 function getOffscreenSprite(pose, frameIndex, cat) {
   const frames = POSES[pose] ?? POSES.idle;
@@ -264,6 +295,7 @@ function getOffscreenSprite(pose, frameIndex, cat) {
       }
     }
   }
+  drawRunnerAccessory(octx, cat.accessory);
 
   spriteCache.set(key, off);
   return off;
@@ -296,6 +328,21 @@ export function renderCatPreview(canvas, catOrId) {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
   drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false });
+}
+
+export function renderCatSilhouette(canvas) {
+  canvas.width = SPRITE_W;
+  canvas.height = SPRITE_H;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
+  const grid = POSES.idle[0];
+  ctx.fillStyle = '#b9aa9a';
+  for (let y = 0; y < grid.length; y++) {
+    for (let x = 0; x < grid[y].length; x++) {
+      if (grid[y][x] !== '.') ctx.fillRect(x, y + 1, 1, 1);
+    }
+  }
 }
 
 // 38x24 procedural pixel Bongo Keyboard Cat (exact 1:4 slanted desk, parallel mechanical keyboard,
@@ -339,8 +386,6 @@ const STAMP_CUP = [
   '..ooo..',
 ];
 
-const bongoCache = new Map();
-
 function deskY(x) {
   return 10 + Math.floor(x / 4);
 }
@@ -359,12 +404,10 @@ function paintStamp(ctx, stamp, ox, oy, pal) {
 }
 
 function drawBongoKeyboard(ctx, pal) {
-  // Crisp parallel slanted mechanical keyboard: exact 1:4 slope, clean closed outline,
-  // wide white keycaps with subtle light-gray grid and bottom spacebar.
   const startX = 3;
   const startY = 11;
   const len = 24;
-  const depth = 7; // 0=top border, 1..2=top keys, 3=row line, 4=bottom keys, 5=3D lip, 6=bottom border
+  const depth = 7;
 
   for (let u = 0; u < len; u++) {
     const slopeY = Math.floor(u / 4);
@@ -376,13 +419,13 @@ function drawBongoKeyboard(ctx, pal) {
       if (v === 0 || v === depth - 1 || u === 0 || u === len - 1) {
         color = pal.o;
       } else if (v === depth - 2) {
-        color = pal.g; // clean 1px 3D keyboard front bevel
+        color = pal.g;
       } else if (v === 3) {
-        color = pal.kgrid; // subtle horizontal row divider
+        color = pal.kgrid;
       } else if (v === 4 && u >= 7 && u <= 16) {
-        color = pal.d; // crisp spacebar
+        color = pal.d;
       } else if (u % 4 === 0) {
-        color = pal.kgrid; // clean wide keycap dividers
+        color = pal.kgrid;
       } else {
         color = pal.d;
       }
@@ -392,8 +435,75 @@ function drawBongoKeyboard(ctx, pal) {
   }
 }
 
-function drawBongoDome(ctx, pal) {
-  // Smooth tilted Bongo Cat dome with integrated left & right ears (no seam lines)
+function drawBongoAccessory(ctx, acc) {
+  if (!acc) return;
+  switch (acc) {
+    case 'leaf':
+      ctx.fillStyle = '#3b8c47';
+      ctx.fillRect(20, 2, 3, 2);
+      ctx.fillStyle = '#7bd36c';
+      ctx.fillRect(21, 1, 3, 2);
+      break;
+    case 'ribbon':
+      ctx.fillStyle = '#e04f7b';
+      ctx.fillRect(22, 3, 4, 2);
+      ctx.fillStyle = '#ff8fab';
+      ctx.fillRect(23, 3, 2, 1);
+      break;
+    case 'glasses':
+      ctx.fillStyle = '#2b1e16';
+      ctx.fillRect(11, 8, 4, 2);
+      ctx.fillRect(15, 9, 5, 1);
+      ctx.fillRect(20, 10, 4, 2);
+      ctx.fillStyle = '#bde0fe';
+      ctx.fillRect(12, 8, 2, 1);
+      ctx.fillRect(21, 10, 2, 1);
+      break;
+    case 'star':
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(21, 5, 3, 1);
+      ctx.fillRect(22, 4, 1, 3);
+      break;
+    case 'wizard':
+      ctx.fillStyle = '#482878';
+      ctx.fillRect(17, 2, 7, 2);
+      ctx.fillRect(19, 0, 4, 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(20, 2, 2, 1);
+      break;
+    case 'visor':
+      ctx.fillStyle = '#ff2e93';
+      ctx.fillRect(11, 8, 13, 2);
+      ctx.fillStyle = '#80ffdb';
+      ctx.fillRect(13, 8, 9, 1);
+      break;
+    case 'crown':
+      ctx.fillStyle = '#ffd700';
+      ctx.fillRect(19, 1, 6, 3);
+      ctx.fillRect(19, 0, 1, 1);
+      ctx.fillRect(21, 0, 2, 1);
+      ctx.fillRect(24, 0, 1, 1);
+      ctx.fillStyle = '#ff4b5c';
+      ctx.fillRect(21, 2, 2, 1);
+      break;
+    case 'halo':
+      ctx.fillStyle = '#ffe97d';
+      ctx.fillRect(18, 0, 7, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(19, 0, 5, 1);
+      break;
+    case 'scarf':
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(11, 11, 13, 1);
+      break;
+    case 'bell':
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(17, 12, 2, 2);
+      break;
+  }
+}
+
+function drawBongoDome(ctx, pal, acc) {
   const domeRows = [
     [1,  '.............oo..........'],
     [2,  '............offo.........'],
@@ -427,18 +537,16 @@ function drawBongoDome(ctx, pal) {
     }
   }
 
-  // Wide-set dot eyes + crisp tilted 'ω' mouth with clean space from paws
   ctx.fillStyle = pal.k;
-  // Left eye (2x2)
   ctx.fillRect(12, 8, 2, 2);
-  // Cute 'ω' mouth centered between eyes
   ctx.fillRect(15, 9, 1, 1);
   ctx.fillRect(16, 10, 1, 1);
   ctx.fillRect(17, 9, 1, 1);
   ctx.fillRect(18, 10, 1, 1);
   ctx.fillRect(19, 9, 1, 1);
-  // Right eye (2x2, tilted lower matching desk slope)
   ctx.fillRect(21, 10, 2, 2);
+
+  drawBongoAccessory(ctx, acc);
 }
 
 function getBongoSprite(frameName, cat) {
@@ -458,19 +566,15 @@ function getBongoSprite(frameName, cat) {
     ...cat.palette,
   };
 
-  // 1. Cat dome behind desk
-  drawBongoDome(octx, pal);
+  drawBongoDome(octx, pal, cat.accessory);
 
-  // 2. Clean 1:4 slanted desk line flush with keyboard & coffee cup
   octx.fillStyle = pal.o;
   for (let x = 2; x < 34; x++) {
     octx.fillRect(x, deskY(x), 1, 1);
   }
 
-  // 3. Crisp parallel slanted mechanical keyboard
   drawBongoKeyboard(octx, pal);
 
-  // 4. Paws (alternating key-slaps vs raised pink toe beans)
   if (frameName === 'left') {
     paintStamp(octx, STAMP_PAW_DOWN_L, 5, 10, pal);
     paintStamp(octx, STAMP_PAW_UP_CLEAN, 24, 10, pal);
@@ -488,7 +592,6 @@ function getBongoSprite(frameName, cat) {
     paintStamp(octx, STAMP_PAW_UP_CLEAN, 24, 10, pal);
   }
 
-  // 5. Cute takeaway coffee cup perched on bottom-right of desk
   paintStamp(octx, STAMP_CUP, 31, 14, pal);
 
   bongoCache.set(key, off);

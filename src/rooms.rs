@@ -4,12 +4,15 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::bots::{self, BotState};
+use crate::db::{self, Db};
+use crate::profile;
 use crate::runs::{self, FinishRunRequest, Keystrokes};
 use crate::words;
 
@@ -68,6 +71,7 @@ struct SubmittedScore {
 #[derive(Clone, Debug)]
 struct Racer {
     id: String,
+    player_id: Option<String>,
     name: String,
     cat_id: String,
     is_bot: bool,
@@ -104,6 +108,7 @@ struct HubInner {
 
 // ponytail: single Mutex<HubInner> + per-room Mutex<RoomInner>; swap to sharded map only if 500-room cap becomes a bottleneck
 pub struct RoomHub {
+    db: Arc<Db>,
     word_pool: Vec<&'static str>,
     inner: Mutex<HubInner>,
     public_wait_secs: u64,
@@ -238,14 +243,6 @@ fn sanitize_name(raw: &str) -> String {
     }
 }
 
-fn sanitize_cat(raw: &str) -> String {
-    if bots::is_valid_cat(raw) {
-        raw.to_string()
-    } else {
-        "mochi".to_string()
-    }
-}
-
 fn sanitize_style(raw: Option<&str>) -> String {
     match raw {
         Some("track") => "track".to_string(),
@@ -346,6 +343,7 @@ fn spawn_bot_locked(inner: &mut RoomInner) {
     let slot_idx = inner.racers.len();
     inner.racers.push(Racer {
         id,
+        player_id: None,
         name,
         cat_id,
         is_bot: true,
@@ -357,7 +355,7 @@ fn spawn_bot_locked(inner: &mut RoomInner) {
     });
 }
 
-fn finalize_race_locked(inner: &mut RoomInner, now: Instant) -> String {
+fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String {
     let minutes = f64::from(inner.duration_secs) / 60.0;
     let mut standings: Vec<Standing> = inner
         .racers
@@ -393,7 +391,6 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant) -> String {
                     connected: r.connected,
                 }
             } else {
-                // Conservative fallback for disconnected / timed-out racers
                 let net_wpm = ((f64::from(r.chars) / 5.0) / minutes).round() as u32;
                 let laps = ((f64::from(r.chars) / LAP_CHARS) * 100.0).round() / 100.0;
                 Standing {
@@ -421,6 +418,7 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant) -> String {
     });
 
     let multi = standings.len() >= 2;
+    let today_days = db::utc_days_now();
     for (idx, s) in standings.iter_mut().enumerate() {
         s.rank = idx + 1;
         if multi && s.net_wpm > 0 && s.accuracy >= 50.0 {
@@ -431,6 +429,21 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant) -> String {
                 _ => 0,
             };
             s.points_preview = s.points_preview.saturating_add(bonus);
+        }
+        if !s.is_bot {
+            if let Some(racer) = inner.racers.iter().find(|r| r.id == s.id) {
+                if let (Some(ref pid), Some(_)) = (&racer.player_id, &racer.submitted) {
+                    if let Ok(outcome) = db.credit_run_reward(
+                        pid,
+                        s.points_preview,
+                        s.net_wpm,
+                        s.accuracy,
+                        today_days,
+                    ) {
+                        s.points_preview = outcome.points_awarded;
+                    }
+                }
+            }
         }
     }
 
@@ -457,6 +470,7 @@ impl Room {
         word_pool: &[&str],
         countdown_total: u64,
         collect_grace_ms: u64,
+        db: &Db,
     ) -> TickAction {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut action = TickAction {
@@ -584,7 +598,7 @@ impl Room {
                 let timed_out =
                     now.saturating_duration_since(started_at).as_millis() as u64 >= collect_grace_ms;
                 if all_submitted || timed_out {
-                    action.broadcasts.push(finalize_race_locked(&mut inner, now));
+                    action.broadcasts.push(finalize_race_locked(&mut inner, now, db));
                 }
             }
             Phase::Finished { empty_since } => {
@@ -605,12 +619,18 @@ impl Room {
 type JoinResult = Result<(Arc<Room>, String, broadcast::Receiver<String>, Vec<String>), &'static str>;
 
 impl RoomHub {
-    pub fn new() -> Self {
-        Self::with_timings(15, 3, 2500)
+    pub fn new(db: Arc<Db>) -> Self {
+        Self::with_timings(db, 15, 3, 2500)
     }
 
-    pub fn with_timings(public_wait_secs: u64, countdown_secs: u64, collect_grace_ms: u64) -> Self {
+    pub fn with_timings(
+        db: Arc<Db>,
+        public_wait_secs: u64,
+        countdown_secs: u64,
+        collect_grace_ms: u64,
+    ) -> Self {
         Self {
+            db,
             word_pool: words::load_words(),
             inner: Mutex::new(HubInner {
                 rooms: HashMap::new(),
@@ -620,6 +640,18 @@ impl RoomHub {
             countdown_secs,
             collect_grace_ms,
         }
+    }
+
+    fn resolve_human_cat(&self, player_id: Option<&str>, raw: &str) -> String {
+        if raw == "mochi" {
+            return "mochi".to_string();
+        }
+        if let Some(pid) = player_id {
+            if self.db.owns_cat(pid, raw) {
+                return raw.to_string();
+            }
+        }
+        "mochi".to_string()
     }
 
     pub fn is_active_private_room(&self, code: &str) -> bool {
@@ -643,6 +675,7 @@ impl RoomHub {
                     &hub.word_pool,
                     hub.countdown_secs,
                     hub.collect_grace_ms,
+                    &hub.db,
                 );
                 for msg in action.broadcasts {
                     let _ = room.tx.send(msg);
@@ -715,6 +748,7 @@ impl RoomHub {
     pub fn join_public(
         self: &Arc<Self>,
         duration_secs: u16,
+        player_id: Option<String>,
         name: &str,
         cat_id: &str,
         race_style: Option<&str>,
@@ -724,6 +758,7 @@ impl RoomHub {
             return Err("duration_secs must be 30 or 60");
         }
         let style = sanitize_style(race_style);
+        let safe_cat = self.resolve_human_cat(player_id.as_deref(), cat_id);
         let bucket_key = (duration_secs, style.clone());
         let now = Instant::now();
 
@@ -741,7 +776,7 @@ impl RoomHub {
             if matches!(inner.phase, Phase::Waiting { .. }) && inner.racers.len() < PUBLIC_MAX_RACERS
             {
                 let rx = room.tx.subscribe();
-                let racer_id = add_human_locked(&mut inner, name, cat_id);
+                let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat);
                 let full = inner.racers.len() >= PUBLIC_MAX_RACERS;
                 let state_msg = if full {
                     start_countdown_locked(&mut inner, now, &self.word_pool, self.countdown_secs)
@@ -777,7 +812,7 @@ impl RoomHub {
         let rx = room.tx.subscribe();
         let (racer_id, state_msg) = {
             let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let id = add_human_locked(&mut inner, name, cat_id);
+            let id = add_human_locked(&mut inner, player_id, name, &safe_cat);
             let msg = room_state_json(&inner, now, self.countdown_secs);
             (id, msg)
         };
@@ -795,6 +830,7 @@ impl RoomHub {
     pub fn create_private(
         self: &Arc<Self>,
         duration_secs: u16,
+        player_id: Option<String>,
         name: &str,
         cat_id: &str,
         race_style: Option<&str>,
@@ -804,6 +840,7 @@ impl RoomHub {
             return Err("duration_secs must be 30 or 60");
         }
         let style = sanitize_style(race_style);
+        let safe_cat = self.resolve_human_cat(player_id.as_deref(), cat_id);
         let now = Instant::now();
         let (code, room) = {
             let mut hub = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -812,7 +849,7 @@ impl RoomHub {
         let rx = room.tx.subscribe();
         let (racer_id, state_msg) = {
             let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let id = add_human_locked(&mut inner, name, cat_id);
+            let id = add_human_locked(&mut inner, player_id, name, &safe_cat);
             inner.host_id = Some(id.clone());
             let msg = room_state_json(&inner, now, self.countdown_secs);
             (id, msg)
@@ -831,10 +868,12 @@ impl RoomHub {
     pub fn join_private(
         self: &Arc<Self>,
         raw_code: &str,
+        player_id: Option<String>,
         name: &str,
         cat_id: &str,
     ) -> JoinResult {
         let code = raw_code.trim().to_ascii_uppercase();
+        let safe_cat = self.resolve_human_cat(player_id.as_deref(), cat_id);
         let room = {
             let hub = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             hub.rooms.get(&code).cloned()
@@ -860,7 +899,7 @@ impl RoomHub {
         }
 
         let rx = room.tx.subscribe();
-        let racer_id = add_human_locked(&mut inner, name, cat_id);
+        let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat);
         if inner.host_id.is_none() {
             inner.host_id = Some(racer_id.clone());
         }
@@ -939,7 +978,7 @@ impl RoomHub {
                 .filter(|r| !r.is_bot && r.connected)
                 .all(|r| r.submitted.is_some());
             if all_submitted {
-                bcast = Some(finalize_race_locked(&mut inner, now));
+                bcast = Some(finalize_race_locked(&mut inner, now, &self.db));
             }
         } else {
             bcast = Some(room_state_json(&inner, now, self.countdown_secs));
@@ -978,9 +1017,15 @@ impl RoomHub {
         match msg {
             ClientMsg::UpdateProfile { name, cat_id } => {
                 if matches!(inner.phase, Phase::Waiting { .. }) {
+                    let pid = inner
+                        .racers
+                        .iter()
+                        .find(|r| r.id == racer_id)
+                        .and_then(|r| r.player_id.clone());
+                    let safe_cat = self.resolve_human_cat(pid.as_deref(), &cat_id);
                     if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
                         r.name = sanitize_name(&name);
-                        r.cat_id = sanitize_cat(&cat_id);
+                        r.cat_id = safe_cat;
                         bcast = Some(room_state_json(&inner, now, self.countdown_secs));
                     }
                 }
@@ -1095,7 +1140,7 @@ impl RoomHub {
                             .filter(|r| !r.is_bot && r.connected)
                             .all(|r| r.submitted.is_some());
                         if all_done {
-                            bcast = Some(finalize_race_locked(&mut inner, now));
+                            bcast = Some(finalize_race_locked(&mut inner, now, &self.db));
                         }
                     }
                 }
@@ -1111,13 +1156,19 @@ impl RoomHub {
     }
 }
 
-fn add_human_locked(inner: &mut RoomInner, name: &str, cat_id: &str) -> String {
+fn add_human_locked(
+    inner: &mut RoomInner,
+    player_id: Option<String>,
+    name: &str,
+    cat_id: &str,
+) -> String {
     inner.next_racer_num += 1;
     let id = format!("p{}", inner.next_racer_num);
     inner.racers.push(Racer {
         id: id.clone(),
+        player_id,
         name: sanitize_name(name),
-        cat_id: sanitize_cat(cat_id),
+        cat_id: cat_id.to_string(),
         is_bot: false,
         connected: true,
         chars: 0,
@@ -1130,13 +1181,16 @@ fn add_human_locked(inner: &mut RoomInner, name: &str, cat_id: &str) -> String {
 
 pub async fn ws_rooms(
     State(hub): State<Arc<RoomHub>>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
+    let player_id = profile::extract_session_token(&headers)
+        .and_then(|tok| hub.db.resolve_session(&tok));
     ws.max_message_size(MAX_WS_MSG_BYTES)
-        .on_upgrade(move |socket| handle_socket(socket, hub))
+        .on_upgrade(move |socket| handle_socket(socket, hub, player_id))
 }
 
-async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>) {
+async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Option<String>) {
     let mut current: Option<(Arc<Room>, String, broadcast::Receiver<String>)> = None;
 
     loop {
@@ -1161,7 +1215,7 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>) {
                                 ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style } => {
                                     hub.leave_room(room, racer_id);
                                     current = None;
-                                    match hub.join_public(duration_secs, &name, &cat_id, race_style.as_deref(), true) {
+                                    match hub.join_public(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true) {
                                         Ok((r, id, new_rx, init)) => {
                                             for m in init { let _ = socket.send(Message::Text(m.into())).await; }
                                             current = Some((r, id, new_rx));
@@ -1174,7 +1228,7 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>) {
                                 ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style } => {
                                     hub.leave_room(room, racer_id);
                                     current = None;
-                                    match hub.create_private(duration_secs, &name, &cat_id, race_style.as_deref(), true) {
+                                    match hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true) {
                                         Ok((r, id, new_rx, init)) => {
                                             for m in init { let _ = socket.send(Message::Text(m.into())).await; }
                                             current = Some((r, id, new_rx));
@@ -1187,7 +1241,7 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>) {
                                 ClientMsg::JoinPrivate { code, name, cat_id } => {
                                     hub.leave_room(room, racer_id);
                                     current = None;
-                                    match hub.join_private(&code, &name, &cat_id) {
+                                    match hub.join_private(&code, player_id.clone(), &name, &cat_id) {
                                         Ok((r, id, new_rx, init)) => {
                                             for m in init { let _ = socket.send(Message::Text(m.into())).await; }
                                             current = Some((r, id, new_rx));
@@ -1249,15 +1303,15 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>) {
                             name,
                             cat_id,
                             race_style,
-                        } => hub.join_public(duration_secs, &name, &cat_id, race_style.as_deref(), true),
+                        } => hub.join_public(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true),
                         ClientMsg::CreatePrivate {
                             duration_secs,
                             name,
                             cat_id,
                             race_style,
-                        } => hub.create_private(duration_secs, &name, &cat_id, race_style.as_deref(), true),
+                        } => hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true),
                         ClientMsg::JoinPrivate { code, name, cat_id } => {
-                            hub.join_private(&code, &name, &cat_id)
+                            hub.join_private(&code, player_id.clone(), &name, &cat_id)
                         }
                         ClientMsg::Leave => continue,
                         _ => Err("join or create a room first"),
@@ -1301,13 +1355,14 @@ mod tests {
 
     #[test]
     fn public_room_starts_early_at_4_and_fills_bots_at_15s_deadline() {
-        let hub = Arc::new(RoomHub::with_timings(15, 3, 2500));
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
 
         // 4 players join -> starts countdown immediately on 4th
-        let (r1, _, _, _) = hub.join_public(30, "A", "mochi", Some("nyan"), false).unwrap();
-        let (r2, _, _, _) = hub.join_public(30, "B", "matcha", Some("nyan"), false).unwrap();
-        let (r3, _, _, _) = hub.join_public(30, "C", "midnight", Some("nyan"), false).unwrap();
-        let (r4, _, _, _) = hub.join_public(30, "D", "sakura", Some("nyan"), false).unwrap();
+        let (r1, _, _, _) = hub.join_public(30, None, "A", "mochi", Some("nyan"), false).unwrap();
+        let (r2, _, _, _) = hub.join_public(30, None, "B", "mochi", Some("nyan"), false).unwrap();
+        let (r3, _, _, _) = hub.join_public(30, None, "C", "mochi", Some("nyan"), false).unwrap();
+        let (r4, _, _, _) = hub.join_public(30, None, "D", "mochi", Some("nyan"), false).unwrap();
         assert!(Arc::ptr_eq(&r1, &r2) && Arc::ptr_eq(&r2, &r3) && Arc::ptr_eq(&r3, &r4));
         {
             let inner = r1.inner.lock().unwrap();
@@ -1317,13 +1372,13 @@ mod tests {
         }
 
         // Track style matches in its own public bucket separate from nyan
-        let (rt, _, _, _) = hub.join_public(30, "TrackCat", "mochi", Some("track"), false).unwrap();
-        let (r5, _, _, _) = hub.join_public(30, "SoloWaiter", "mochi", Some("nyan"), false).unwrap();
+        let (rt, _, _, _) = hub.join_public(30, None, "TrackCat", "mochi", Some("track"), false).unwrap();
+        let (r5, _, _, _) = hub.join_public(30, None, "SoloWaiter", "mochi", Some("nyan"), false).unwrap();
         assert!(!Arc::ptr_eq(&rt, &r5));
         assert_eq!(rt.inner.lock().unwrap().race_style, "track");
         assert!(!Arc::ptr_eq(&r1, &r5));
         let future = Instant::now() + Duration::from_secs(16);
-        let action = r5.tick(future, &hub.word_pool, 3, 2500);
+        let action = r5.tick(future, &hub.word_pool, 3, 2500, &db);
         assert_eq!(action.clear_public_key, Some((30, "nyan".to_string())));
         let inner = r5.inner.lock().unwrap();
         assert_eq!(inner.phase.as_str(), "countdown");
@@ -1333,9 +1388,11 @@ mod tests {
 
     #[test]
     fn private_room_supports_unlimited_players_host_transfer_bots_and_rematch() {
-        let hub = Arc::new(RoomHub::with_timings(15, 3, 2500));
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, _) = db.create_guest().unwrap();
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, host_id, _, _) = hub
-            .create_private(30, "HostCat", "mochi", Some("nyan"), false)
+            .create_private(30, None, "HostCat", "mochi", Some("nyan"), false)
             .unwrap();
         // Host can toggle battle style to track before start
         assert!(hub
@@ -1350,11 +1407,12 @@ mod tests {
         assert_eq!(room.inner.lock().unwrap().race_style, "track");
         let code = room.inner.lock().unwrap().code.clone();
 
-        // Join 7 more friends (total 8 > public cap of 4)
+        // Join 7 more friends (total 8 > public cap of 4); friend 0 is linked to SQLite player
         let mut ids = vec![host_id.clone()];
         for i in 0..7 {
+            let p = if i == 0 { Some(pid.clone()) } else { None };
             let (_, id, _, _) = hub
-                .join_private(&code, &format!("Friend{i}"), "sakura")
+                .join_private(&code, p, &format!("Friend{i}"), "mochi")
                 .unwrap();
             ids.push(id);
         }
@@ -1374,7 +1432,7 @@ mod tests {
         // Start race -> advance past countdown -> advance past 30s -> submit & finalize -> rematch
         assert!(hub.handle_room_action(&room, &new_host, ClientMsg::StartRace).is_none());
         let t_go = Instant::now() + Duration::from_secs(4);
-        room.tick(t_go, &hub.word_pool, 3, 2500);
+        room.tick(t_go, &hub.word_pool, 3, 2500, &db);
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "racing");
 
         let words_snap = room.inner.lock().unwrap().words.clone();
@@ -1389,19 +1447,22 @@ mod tests {
         };
         assert!(hub.handle_room_action(&room, &new_host, submit).is_none());
 
-        // Trigger Collecting -> grace timeout finalizes all racers (including non-submitters)
+        // Trigger Collecting -> grace timeout finalizes all racers & credits SQLite player
         let t_end = t_go + Duration::from_secs(31);
-        room.tick(t_end, &hub.word_pool, 3, 2500);
+        room.tick(t_end, &hub.word_pool, 3, 2500, &db);
         let t_final = t_end + Duration::from_secs(3);
-        let action = room.tick(t_final, &hub.word_pool, 3, 2500);
+        let action = room.tick(t_final, &hub.word_pool, 3, 2500, &db);
         assert!(!action.broadcasts.is_empty());
         {
             let inner = room.inner.lock().unwrap();
             assert_eq!(inner.phase.as_str(), "finished");
             let standings = inner.last_results.as_ref().unwrap();
             assert_eq!(standings[0].rank, 1);
-            // Winner with >0 WPM & >=50% acc receives +15 podium bonus
             assert!(standings[0].points_preview >= 15);
+            // Linked player had real points + daily streak credited in SQLite!
+            let prof = db.get_profile(&pid, db::utc_days_now()).unwrap();
+            assert!(prof.points > 100);
+            assert_eq!(prof.streak_days, 1);
         }
 
         // Rematch resets room to waiting with connected roster intact
@@ -1411,11 +1472,12 @@ mod tests {
 
     #[tokio::test]
     async fn qr_and_room_spa_routes_work() {
-        let hub = Arc::new(RoomHub::new());
-        let (room, _, _, _) = hub.create_private(30, "Host", "mochi", None, false).unwrap();
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
+        let (room, _, _, _) = hub.create_private(30, None, "Host", "mochi", None, false).unwrap();
         let code = room.inner.lock().unwrap().code.clone();
 
-        let app = crate::build_app(Arc::new(crate::runs::RunStore::new()), hub, "static");
+        let app = crate::build_app(Arc::new(crate::runs::RunStore::new()), hub, db, "static");
 
         // Private room QR returns SVG
         let qr_res = app

@@ -1,6 +1,7 @@
 use rand::Rng;
 
-pub const STARTER_CATS: [&str; 4] = ["mochi", "matcha", "midnight", "sakura"];
+use crate::catalog::{self, Rarity};
+
 const BOT_NAMES: [&str; 6] = [
     "TamaBot",
     "YuzuBot",
@@ -10,10 +11,6 @@ const BOT_NAMES: [&str; 6] = [
     "PuddingBot",
 ];
 const LAP_CHARS: f64 = 150.0;
-
-pub fn is_valid_cat(cat_id: &str) -> bool {
-    STARTER_CATS.contains(&cat_id)
-}
 
 #[derive(Clone, Debug)]
 pub struct BotState {
@@ -36,7 +33,12 @@ pub fn pick_bot_identity<R: Rng + ?Sized>(
         .map(|s| (*s).to_string())
         .unwrap_or_else(|| format!("NekoBot-{}", rng.gen_range(10..99)));
 
-    let unused_cats: Vec<&str> = STARTER_CATS
+    let pool: Vec<&str> = catalog::CATS
+        .iter()
+        .filter(|c| c.rarity != Rarity::Legendary)
+        .map(|c| c.id)
+        .collect();
+    let unused_cats: Vec<&str> = pool
         .iter()
         .copied()
         .filter(|c| !existing_cats.contains(c))
@@ -44,7 +46,7 @@ pub fn pick_bot_identity<R: Rng + ?Sized>(
     let cat = if !unused_cats.is_empty() {
         unused_cats[rng.gen_range(0..unused_cats.len())]
     } else {
-        STARTER_CATS[rng.gen_range(0..STARTER_CATS.len())]
+        pool[rng.gen_range(0..pool.len())]
     };
     (name, cat.to_string())
 }
@@ -133,7 +135,7 @@ mod tests {
         let (n1, c1) = pick_bot_identity(&[], &["mochi"], &mut rng);
         assert_eq!(n1, "TamaBot");
         assert_ne!(c1, "mochi");
-        assert!(is_valid_cat(&c1));
+        assert!(catalog::find_cat(&c1).is_some());
 
         let mut bot = new_bot_state(1, &mut rng);
         assert!((38.0..=88.0).contains(&bot.base_wpm));

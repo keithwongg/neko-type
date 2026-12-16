@@ -1,0 +1,1136 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rand::{Rng, RngCore};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::catalog::{self, Rarity, GACHA_COST_FIVE, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT};
+
+const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+pub fn unix_secs_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn utc_days_now() -> i64 {
+    unix_secs_now().div_euclid(86_400)
+}
+
+// Howard Hinnant's exact civil-from-days algorithm (zero date-crate dependency).
+pub fn format_utc_date(days_since_epoch: i64) -> String {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn sha256_hex(input: &str) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    hex_lower(&digest)
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn gen_hex_token(num_bytes: usize) -> String {
+    let mut buf = vec![0u8; num_bytes];
+    rand::thread_rng().fill_bytes(&mut buf);
+    hex_lower(&buf)
+}
+
+fn gen_sync_code() -> String {
+    let mut rng = rand::thread_rng();
+    let mut chunk = || -> String {
+        (0..4)
+            .map(|_| SYNC_ALPHABET[rng.gen_range(0..SYNC_ALPHABET.len())] as char)
+            .collect()
+    };
+    format!("NEKO-{}-{}-{}", chunk(), chunk(), chunk())
+}
+
+fn sanitize_nickname(raw: &str) -> String {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(16)
+        .collect();
+    if clean.is_empty() {
+        "Neko".to_string()
+    } else {
+        clean
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Placement {
+    pub item_id: String,
+    pub zone: String,
+    pub gx: u8,
+    pub gy: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OwnedCat {
+    pub cat_id: String,
+    pub count: u32,
+    pub in_house: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProfilePayload {
+    pub player_id: String,
+    pub nickname: String,
+    pub active_cat_id: String,
+    pub points: u32,
+    pub house_tier: u8,
+    pub wall_theme: String,
+    pub floor_theme: String,
+    pub streak_days: u32,
+    pub best_streak: u32,
+    pub daily_claimed_today: bool,
+    pub house_bonus_pct: u32,
+    pub total_runs: u32,
+    pub best_wpm: u32,
+    pub cats: Vec<OwnedCat>,
+    pub owned_decor: HashMap<String, u32>,
+    pub owned_walls: Vec<String>,
+    pub owned_floors: Vec<String>,
+    pub placements: Vec<Placement>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RewardOutcome {
+    pub points_awarded: u32,
+    pub house_bonus_pct: u32,
+    pub house_bonus_points: u32,
+    pub daily_bonus_points: u32,
+    pub streak_days: u32,
+    pub total_points: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct GachaPullItem {
+    pub cat_id: &'static str,
+    pub name: &'static str,
+    pub rarity: Rarity,
+    pub is_new: bool,
+    pub refund_points: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct GachaPullResponse {
+    pub pulls: Vec<GachaPullItem>,
+    pub total_points: u32,
+    pub total_refund: u32,
+}
+
+// ponytail: single Mutex<Connection> over WAL SQLite; swap to connection pool only if write contention appears
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS players (
+    id              TEXT PRIMARY KEY,
+    sync_hash       TEXT UNIQUE,
+    nickname        TEXT NOT NULL,
+    active_cat_id   TEXT NOT NULL DEFAULT 'mochi',
+    points          INTEGER NOT NULL DEFAULT 100,
+    house_tier      INTEGER NOT NULL DEFAULT 0,
+    wall_theme      TEXT NOT NULL DEFAULT 'cream',
+    floor_theme     TEXT NOT NULL DEFAULT 'oak',
+    streak_days     INTEGER NOT NULL DEFAULT 0,
+    best_streak     INTEGER NOT NULL DEFAULT 0,
+    last_daily_date TEXT,
+    total_runs      INTEGER NOT NULL DEFAULT 0,
+    best_wpm        INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS player_cats (
+    player_id     TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    cat_id        TEXT NOT NULL,
+    count         INTEGER NOT NULL DEFAULT 1,
+    in_house      INTEGER NOT NULL DEFAULT 0,
+    discovered_at INTEGER NOT NULL,
+    PRIMARY KEY (player_id, cat_id)
+);
+
+CREATE TABLE IF NOT EXISTS player_decor (
+    player_id   TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    item_id     TEXT NOT NULL,
+    owned_count INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (player_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS house_placements (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    item_id   TEXT NOT NULL,
+    zone      TEXT NOT NULL CHECK (zone IN ('floor', 'wall')),
+    gx        INTEGER NOT NULL,
+    gy        INTEGER NOT NULL,
+    UNIQUE (player_id, zone, gx, gy)
+);
+"#;
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| format!("create db dir: {e}"))?;
+            }
+        }
+        let conn = Connection::open(path).map_err(|e| format!("open sqlite: {e}"))?;
+        Self::init(conn)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| format!("open mem sqlite: {e}"))?;
+        Self::init(conn)
+    }
+
+    fn init(conn: Connection) -> Result<Self, String> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
+        )
+        .map_err(|e| format!("sqlite pragmas: {e}"))?;
+        conn.execute_batch(SCHEMA_SQL)
+            .map_err(|e| format!("sqlite schema: {e}"))?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    pub fn resolve_session(&self, raw_token: &str) -> Option<String> {
+        let hash = sha256_hex(raw_token);
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT player_id FROM sessions WHERE token_hash = ?1",
+            params![hash],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    pub fn create_guest(&self) -> Result<(String, String), &'static str> {
+        let player_id = gen_hex_token(16);
+        let raw_token = gen_hex_token(32);
+        let token_hash = sha256_hex(&raw_token);
+        let now = unix_secs_now();
+        let nick = format!("Neko-{}", rand::thread_rng().gen_range(10..100));
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        tx.execute(
+            "INSERT INTO players (id, nickname, active_cat_id, points, house_tier, wall_theme, floor_theme, created_at)
+             VALUES (?1, ?2, 'mochi', 100, 0, 'cream', 'oak', ?3)",
+            params![player_id, nick, now],
+        )
+        .map_err(|_| "failed to create player")?;
+
+        tx.execute(
+            "INSERT INTO sessions (token_hash, player_id, created_at) VALUES (?1, ?2, ?3)",
+            params![token_hash, player_id, now],
+        )
+        .map_err(|_| "failed to create session")?;
+
+        tx.execute(
+            "INSERT INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
+             VALUES (?1, 'mochi', 1, 1, ?2)",
+            params![player_id, now],
+        )
+        .map_err(|_| "failed to seed starter cat")?;
+
+        for item in ["wall:cream", "floor:oak", "cushion", "bowl"] {
+            tx.execute(
+                "INSERT INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)",
+                params![player_id, item],
+            )
+            .map_err(|_| "failed to seed starter decor")?;
+        }
+
+        tx.execute(
+            "INSERT INTO house_placements (player_id, item_id, zone, gx, gy) VALUES (?1, 'cushion', 'floor', 1, 1)",
+            params![player_id],
+        )
+        .map_err(|_| "failed to seed placement")?;
+        tx.execute(
+            "INSERT INTO house_placements (player_id, item_id, zone, gx, gy) VALUES (?1, 'bowl', 'floor', 4, 2)",
+            params![player_id],
+        )
+        .map_err(|_| "failed to seed placement")?;
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok((player_id, raw_token))
+    }
+
+    pub fn owns_cat(&self, player_id: &str, cat_id: &str) -> bool {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT 1 FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
+            params![player_id, cat_id],
+            |_| Ok(true),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+    }
+
+    pub fn get_profile(&self, player_id: &str, today_days: i64) -> Result<ProfilePayload, &'static str> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let today = format_utc_date(today_days);
+        let yesterday = format_utc_date(today_days - 1);
+
+        struct PlayerRow {
+            nickname: String,
+            active_cat_id: String,
+            points: u32,
+            house_tier: u8,
+            wall_theme: String,
+            floor_theme: String,
+            stored_streak: u32,
+            best_streak: u32,
+            last_daily_date: Option<String>,
+            total_runs: u32,
+            best_wpm: u32,
+        }
+
+        let row = conn
+            .query_row(
+                "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
+                        streak_days, best_streak, last_daily_date, total_runs, best_wpm
+                 FROM players WHERE id = ?1",
+                params![player_id],
+                |r| {
+                    Ok(PlayerRow {
+                        nickname: r.get(0)?,
+                        active_cat_id: r.get(1)?,
+                        points: r.get(2)?,
+                        house_tier: r.get(3)?,
+                        wall_theme: r.get(4)?,
+                        floor_theme: r.get(5)?,
+                        stored_streak: r.get(6)?,
+                        best_streak: r.get(7)?,
+                        last_daily_date: r.get(8)?,
+                        total_runs: r.get(9)?,
+                        best_wpm: r.get(10)?,
+                    })
+                },
+            )
+            .map_err(|_| "player not found")?;
+
+        let daily_claimed_today = row.last_daily_date.as_deref() == Some(today.as_str());
+        let streak_days = match row.last_daily_date.as_deref() {
+            Some(d) if d == today || d == yesterday => row.stored_streak,
+            _ => 0,
+        };
+
+        let mut cats_stmt = conn
+            .prepare("SELECT cat_id, count, in_house FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
+            .map_err(|_| "db query failed")?;
+        let cats: Vec<OwnedCat> = cats_stmt
+            .query_map(params![player_id], |r| {
+                Ok(OwnedCat {
+                    cat_id: r.get(0)?,
+                    count: r.get(1)?,
+                    in_house: r.get::<_, i64>(2)? != 0,
+                })
+            })
+            .map_err(|_| "db query failed")?
+            .filter_map(Result::ok)
+            .collect();
+
+        let house_bonus_pct = compute_house_bonus_pct(&cats, row.house_tier);
+
+        let mut decor_stmt = conn
+            .prepare("SELECT item_id, owned_count FROM player_decor WHERE player_id = ?1")
+            .map_err(|_| "db query failed")?;
+        let mut owned_decor = HashMap::new();
+        let mut owned_walls = Vec::new();
+        let mut owned_floors = Vec::new();
+        let rows = decor_stmt
+            .query_map(params![player_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+            })
+            .map_err(|_| "db query failed")?;
+        for row in rows.flatten() {
+            if let Some(wall) = row.0.strip_prefix("wall:") {
+                owned_walls.push(wall.to_string());
+            } else if let Some(floor) = row.0.strip_prefix("floor:") {
+                owned_floors.push(floor.to_string());
+            } else {
+                owned_decor.insert(row.0, row.1);
+            }
+        }
+
+        let mut place_stmt = conn
+            .prepare("SELECT item_id, zone, gx, gy FROM house_placements WHERE player_id = ?1 ORDER BY id ASC")
+            .map_err(|_| "db query failed")?;
+        let placements: Vec<Placement> = place_stmt
+            .query_map(params![player_id], |r| {
+                Ok(Placement {
+                    item_id: r.get(0)?,
+                    zone: r.get(1)?,
+                    gx: r.get(2)?,
+                    gy: r.get(3)?,
+                })
+            })
+            .map_err(|_| "db query failed")?
+            .filter_map(Result::ok)
+            .collect();
+
+        Ok(ProfilePayload {
+            player_id: player_id.to_string(),
+            nickname: row.nickname,
+            active_cat_id: row.active_cat_id,
+            points: row.points,
+            house_tier: row.house_tier,
+            wall_theme: row.wall_theme,
+            floor_theme: row.floor_theme,
+            streak_days,
+            best_streak: row.best_streak,
+            daily_claimed_today,
+            house_bonus_pct,
+            total_runs: row.total_runs,
+            best_wpm: row.best_wpm,
+            cats,
+            owned_decor,
+            owned_walls,
+            owned_floors,
+            placements,
+        })
+    }
+
+    pub fn update_profile(
+        &self,
+        player_id: &str,
+        nickname: Option<&str>,
+        active_cat_id: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        if let Some(cat_id) = active_cat_id {
+            let owned: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
+                    params![player_id, cat_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| "db query failed")?;
+            if owned.is_none() {
+                return Err("cat not owned");
+            }
+            tx.execute(
+                "UPDATE players SET active_cat_id = ?1 WHERE id = ?2",
+                params![cat_id, player_id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
+
+        if let Some(raw_nick) = nickname {
+            let clean = sanitize_nickname(raw_nick);
+            tx.execute(
+                "UPDATE players SET nickname = ?1 WHERE id = ?2",
+                params![clean, player_id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(())
+    }
+
+    pub fn generate_sync_code(&self, player_id: &str) -> Result<String, &'static str> {
+        let code = gen_sync_code();
+        let hash = sha256_hex(&code);
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "UPDATE players SET sync_hash = ?1 WHERE id = ?2",
+            params![hash, player_id],
+        )
+        .map_err(|_| "failed to save sync code")?;
+        Ok(code)
+    }
+
+    pub fn link_sync_code(&self, raw_code: &str) -> Result<(String, String), &'static str> {
+        let norm = raw_code.trim().to_ascii_uppercase();
+        if norm.len() < 8 {
+            return Err("invalid sync code");
+        }
+        let hash = sha256_hex(&norm);
+        let new_token = gen_hex_token(32);
+        let token_hash = sha256_hex(&new_token);
+        let now = unix_secs_now();
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let player_id: String = tx
+            .query_row(
+                "SELECT id FROM players WHERE sync_hash = ?1",
+                params![hash],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?
+            .ok_or("invalid sync code")?;
+
+        tx.execute(
+            "INSERT INTO sessions (token_hash, player_id, created_at) VALUES (?1, ?2, ?3)",
+            params![token_hash, player_id, now],
+        )
+        .map_err(|_| "failed to create linked session")?;
+
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok((player_id, new_token))
+    }
+
+    pub fn credit_run_reward(
+        &self,
+        player_id: &str,
+        base_points: u32,
+        net_wpm: u32,
+        accuracy: f64,
+        today_days: i64,
+    ) -> Result<RewardOutcome, &'static str> {
+        let today = format_utc_date(today_days);
+        let yesterday = format_utc_date(today_days - 1);
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let (points, house_tier, stored_streak, best_streak, last_daily_date, total_runs, best_wpm): (
+            u32,
+            u8,
+            u32,
+            u32,
+            Option<String>,
+            u32,
+            u32,
+        ) = tx
+            .query_row(
+                "SELECT points, house_tier, streak_days, best_streak, last_daily_date, total_runs, best_wpm
+                 FROM players WHERE id = ?1",
+                params![player_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .map_err(|_| "player not found")?;
+
+        let eligible = base_points > 0 && net_wpm > 0 && accuracy >= 50.0;
+        if !eligible {
+            let eff_streak = match last_daily_date.as_deref() {
+                Some(d) if d == today || d == yesterday => stored_streak,
+                _ => 0,
+            };
+            tx.execute(
+                "UPDATE players SET total_runs = ?1 WHERE id = ?2",
+                params![total_runs.saturating_add(1), player_id],
+            )
+            .map_err(|_| "db update failed")?;
+            tx.commit().map_err(|_| "db commit failed")?;
+            return Ok(RewardOutcome {
+                points_awarded: 0,
+                house_bonus_pct: 0,
+                house_bonus_points: 0,
+                daily_bonus_points: 0,
+                streak_days: eff_streak,
+                total_points: points,
+            });
+        }
+
+        let in_house_cats: Vec<OwnedCat> = {
+            let mut stmt = tx
+                .prepare("SELECT cat_id, count, in_house FROM player_cats WHERE player_id = ?1 AND in_house = 1 ORDER BY discovered_at ASC")
+                .map_err(|_| "db query failed")?;
+            let list = stmt
+                .query_map(params![player_id], |r| {
+                    Ok(OwnedCat {
+                        cat_id: r.get(0)?,
+                        count: r.get(1)?,
+                        in_house: true,
+                    })
+                })
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
+            list
+        };
+
+        let house_bonus_pct = compute_house_bonus_pct(&in_house_cats, house_tier);
+        let house_bonus_points =
+            (f64::from(base_points) * (f64::from(house_bonus_pct) / 100.0)).round() as u32;
+
+        let (new_streak, new_best_streak, daily_bonus_points, new_daily_date) =
+            if last_daily_date.as_deref() == Some(today.as_str()) {
+                (stored_streak, best_streak, 0, today)
+            } else {
+                let s = if last_daily_date.as_deref() == Some(yesterday.as_str()) {
+                    stored_streak.saturating_add(1)
+                } else {
+                    1
+                };
+                let bonus = (30u32.saturating_add(s.saturating_sub(1).saturating_mul(15))).min(150);
+                (s, best_streak.max(s), bonus, today)
+            };
+
+        let points_awarded = base_points
+            .saturating_add(house_bonus_points)
+            .saturating_add(daily_bonus_points);
+        let new_points = points.saturating_add(points_awarded);
+
+        tx.execute(
+            "UPDATE players
+             SET points = ?1, streak_days = ?2, best_streak = ?3, last_daily_date = ?4,
+                 total_runs = ?5, best_wpm = ?6
+             WHERE id = ?7",
+            params![
+                new_points,
+                new_streak,
+                new_best_streak,
+                new_daily_date,
+                total_runs.saturating_add(1),
+                best_wpm.max(net_wpm),
+                player_id
+            ],
+        )
+        .map_err(|_| "db update failed")?;
+        tx.commit().map_err(|_| "db commit failed")?;
+
+        Ok(RewardOutcome {
+            points_awarded,
+            house_bonus_pct,
+            house_bonus_points,
+            daily_bonus_points,
+            streak_days: new_streak,
+            total_points: new_points,
+        })
+    }
+
+    pub fn pull_gacha(&self, player_id: &str, count: u8) -> Result<GachaPullResponse, &'static str> {
+        let cost = match count {
+            1 => GACHA_COST_SINGLE,
+            5 => GACHA_COST_FIVE,
+            _ => return Err("count must be 1 or 5"),
+        };
+        let now = unix_secs_now();
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let points: u32 = tx
+            .query_row("SELECT points FROM players WHERE id = ?1", params![player_id], |r| r.get(0))
+            .map_err(|_| "player not found")?;
+        if points < cost {
+            return Err("not enough Neko Points");
+        }
+
+        let mut rng = rand::thread_rng();
+        let rolled = catalog::roll_gacha_batch(count, &mut rng);
+        let mut pulls = Vec::with_capacity(rolled.len());
+        let mut total_refund: u32 = 0;
+
+        for cat in rolled {
+            let existing: Option<u32> = tx
+                .query_row(
+                    "SELECT count FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
+                    params![player_id, cat.id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| "db query failed")?;
+
+            let (is_new, refund) = if let Some(prev) = existing {
+                tx.execute(
+                    "UPDATE player_cats SET count = ?1 WHERE player_id = ?2 AND cat_id = ?3",
+                    params![prev.saturating_add(1), player_id, cat.id],
+                )
+                .map_err(|_| "db update failed")?;
+                let r = cat.rarity.dupe_refund();
+                total_refund = total_refund.saturating_add(r);
+                (false, r)
+            } else {
+                tx.execute(
+                    "INSERT INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
+                     VALUES (?1, ?2, 1, 0, ?3)",
+                    params![player_id, cat.id, now],
+                )
+                .map_err(|_| "db insert failed")?;
+                (true, 0)
+            };
+
+            pulls.push(GachaPullItem {
+                cat_id: cat.id,
+                name: cat.name,
+                rarity: cat.rarity,
+                is_new,
+                refund_points: refund,
+            });
+        }
+
+        let new_points = points - cost + total_refund;
+        tx.execute(
+            "UPDATE players SET points = ?1 WHERE id = ?2",
+            params![new_points, player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        tx.commit().map_err(|_| "db commit failed")?;
+
+        Ok(GachaPullResponse {
+            pulls,
+            total_points: new_points,
+            total_refund,
+        })
+    }
+
+    pub fn upgrade_house(&self, player_id: &str) -> Result<(u8, u32), &'static str> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let (tier, points): (u8, u32) = tx
+            .query_row(
+                "SELECT house_tier, points FROM players WHERE id = ?1",
+                params![player_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| "player not found")?;
+
+        let next = catalog::find_house_tier(tier.saturating_add(1))
+            .ok_or("already at maximum house tier")?;
+        if points < next.cost {
+            return Err("not enough Neko Points");
+        }
+
+        let new_points = points - next.cost;
+        tx.execute(
+            "UPDATE players SET house_tier = ?1, points = ?2 WHERE id = ?3",
+            params![next.tier, new_points, player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok((next.tier, new_points))
+    }
+
+    pub fn set_house_cats(&self, player_id: &str, cat_ids: &[String]) -> Result<u32, &'static str> {
+        let mut unique = HashSet::new();
+        for id in cat_ids {
+            if !unique.insert(id.as_str()) {
+                return Err("duplicate cat_id in request");
+            }
+        }
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let house_tier: u8 = tx
+            .query_row(
+                "SELECT house_tier FROM players WHERE id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "player not found")?;
+        let tier_def = catalog::find_house_tier(house_tier).ok_or("invalid house tier")?;
+        if cat_ids.len() > tier_def.capacity {
+            return Err("exceeds house cat capacity");
+        }
+
+        let mut owned_set = HashSet::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT cat_id FROM player_cats WHERE player_id = ?1")
+                .map_err(|_| "db query failed")?;
+            for id in stmt
+                .query_map(params![player_id], |r| r.get::<_, String>(0))
+                .map_err(|_| "db query failed")?
+                .flatten()
+            {
+                owned_set.insert(id);
+            }
+        }
+        for id in cat_ids {
+            if !owned_set.contains(id) {
+                return Err("cat not owned");
+            }
+        }
+
+        tx.execute(
+            "UPDATE player_cats SET in_house = 0 WHERE player_id = ?1",
+            params![player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        for id in cat_ids {
+            tx.execute(
+                "UPDATE player_cats SET in_house = 1 WHERE player_id = ?1 AND cat_id = ?2",
+                params![player_id, id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
+        tx.commit().map_err(|_| "db commit failed")?;
+
+        let dummy: Vec<OwnedCat> = cat_ids
+            .iter()
+            .map(|id| OwnedCat {
+                cat_id: id.clone(),
+                count: 1,
+                in_house: true,
+            })
+            .collect();
+        Ok(compute_house_bonus_pct(&dummy, house_tier))
+    }
+
+    pub fn buy_decor(&self, player_id: &str, kind: &str, id: &str) -> Result<u32, &'static str> {
+        let (db_key, cost, is_theme) = match kind {
+            "wall" => {
+                let t = catalog::find_wall_theme(id).ok_or("unknown wall theme")?;
+                (format!("wall:{}", t.id), t.cost, true)
+            }
+            "floor" => {
+                let t = catalog::find_floor_theme(id).ok_or("unknown floor theme")?;
+                (format!("floor:{}", t.id), t.cost, true)
+            }
+            "item" => {
+                let d = catalog::find_decor(id).ok_or("unknown decor item")?;
+                (d.id.to_string(), d.cost, false)
+            }
+            _ => return Err("kind must be item, wall, or floor"),
+        };
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let points: u32 = tx
+            .query_row("SELECT points FROM players WHERE id = ?1", params![player_id], |r| r.get(0))
+            .map_err(|_| "player not found")?;
+
+        let existing: Option<u32> = tx
+            .query_row(
+                "SELECT owned_count FROM player_decor WHERE player_id = ?1 AND item_id = ?2",
+                params![player_id, db_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?;
+
+        if is_theme && existing.is_some() {
+            return Err("theme already owned");
+        }
+        if points < cost {
+            return Err("not enough Neko Points");
+        }
+
+        if let Some(prev) = existing {
+            tx.execute(
+                "UPDATE player_decor SET owned_count = ?1 WHERE player_id = ?2 AND item_id = ?3",
+                params![prev.saturating_add(1), player_id, db_key],
+            )
+            .map_err(|_| "db update failed")?;
+        } else {
+            tx.execute(
+                "INSERT INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)",
+                params![player_id, db_key],
+            )
+            .map_err(|_| "db insert failed")?;
+        }
+
+        let new_points = points - cost;
+        tx.execute(
+            "UPDATE players SET points = ?1 WHERE id = ?2",
+            params![new_points, player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(new_points)
+    }
+
+    pub fn save_house_layout(
+        &self,
+        player_id: &str,
+        wall_theme: &str,
+        floor_theme: &str,
+        placements: &[Placement],
+    ) -> Result<(), &'static str> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let house_tier: u8 = tx
+            .query_row(
+                "SELECT house_tier FROM players WHERE id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "player not found")?;
+        let tier_def = catalog::find_house_tier(house_tier).ok_or("invalid house tier")?;
+
+        let mut owned: HashMap<String, u32> = HashMap::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT item_id, owned_count FROM player_decor WHERE player_id = ?1")
+                .map_err(|_| "db query failed")?;
+            for row in stmt
+                .query_map(params![player_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+                })
+                .map_err(|_| "db query failed")?
+                .flatten()
+            {
+                owned.insert(row.0, row.1);
+            }
+        }
+
+        if !owned.contains_key(&format!("wall:{wall_theme}")) {
+            return Err("wall theme not owned");
+        }
+        if !owned.contains_key(&format!("floor:{floor_theme}")) {
+            return Err("floor theme not owned");
+        }
+
+        let mut used_cells: HashSet<(&str, u8, u8)> = HashSet::new();
+        let mut used_counts: HashMap<&str, u32> = HashMap::new();
+
+        for p in placements {
+            let def = catalog::find_decor(&p.item_id).ok_or("unknown decor item")?;
+            if p.zone != def.zone {
+                return Err("item placed in wrong zone");
+            }
+            match p.zone.as_str() {
+                "floor" => {
+                    if p.gx >= tier_def.floor_cols || p.gy >= tier_def.floor_rows {
+                        return Err("floor placement out of bounds");
+                    }
+                }
+                "wall" => {
+                    if p.gx >= tier_def.wall_slots || p.gy != 0 {
+                        return Err("wall placement out of bounds");
+                    }
+                }
+                _ => return Err("invalid zone"),
+            }
+            if !used_cells.insert((p.zone.as_str(), p.gx, p.gy)) {
+                return Err("duplicate grid cell placement");
+            }
+            let cnt = used_counts.entry(p.item_id.as_str()).or_insert(0);
+            *cnt += 1;
+            if *cnt > owned.get(&p.item_id).copied().unwrap_or(0) {
+                return Err("placed more items than owned");
+            }
+        }
+
+        tx.execute(
+            "UPDATE players SET wall_theme = ?1, floor_theme = ?2 WHERE id = ?3",
+            params![wall_theme, floor_theme, player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        tx.execute(
+            "DELETE FROM house_placements WHERE player_id = ?1",
+            params![player_id],
+        )
+        .map_err(|_| "db delete failed")?;
+
+        for p in placements {
+            tx.execute(
+                "INSERT INTO house_placements (player_id, item_id, zone, gx, gy) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![player_id, p.item_id, p.zone, p.gx, p.gy],
+            )
+            .map_err(|_| "db insert failed")?;
+        }
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(())
+    }
+}
+
+fn compute_house_bonus_pct(cats: &[OwnedCat], house_tier: u8) -> u32 {
+    let cap = catalog::find_house_tier(house_tier)
+        .map(|t| t.capacity)
+        .unwrap_or(4);
+    let sum: u32 = cats
+        .iter()
+        .filter(|c| c.in_house)
+        .take(cap)
+        .filter_map(|c| catalog::find_cat(&c.cat_id))
+        .map(|def| def.rarity.house_bonus_pct())
+        .sum();
+    sum.min(MAX_HOUSE_BONUS_PCT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_date_formatting_handles_epoch_and_leap_years() {
+        assert_eq!(format_utc_date(0), "1970-01-01");
+        assert_eq!(format_utc_date(19_782), "2024-02-29");
+        assert_eq!(format_utc_date(20_803), "2026-12-16");
+    }
+
+    #[test]
+    fn guest_seed_sync_code_and_multi_device_sessions_work() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, tok1) = db.create_guest().unwrap();
+        assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
+
+        let prof = db.get_profile(&pid, 20_803).unwrap();
+        assert_eq!(prof.points, 100);
+        assert_eq!(prof.cats.len(), 1);
+        assert_eq!(prof.cats[0].cat_id, "mochi");
+        assert!(prof.cats[0].in_house);
+        assert_eq!(prof.house_bonus_pct, 1);
+        assert_eq!(prof.placements.len(), 2);
+
+        // Generate sync code and link a second device without invalidating session 1
+        let code = db.generate_sync_code(&pid).unwrap();
+        assert!(code.starts_with("NEKO-"));
+        let (pid2, tok2) = db.link_sync_code(&code.to_lowercase()).unwrap();
+        assert_eq!(pid2, pid);
+        assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
+        assert_eq!(db.resolve_session(&tok2).as_deref(), Some(pid.as_str()));
+        assert!(db.link_sync_code("NEKO-XXXX-XXXX-XXXX").is_err());
+    }
+
+    #[test]
+    fn rewards_apply_house_bonus_daily_streak_and_reset_on_missed_day() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+
+        // Day 1: 100 base + 1% house (1) + 30 daily = 131
+        let r1 = db.credit_run_reward(&pid, 100, 80, 96.0, 20_800).unwrap();
+        assert_eq!(r1.streak_days, 1);
+        assert_eq!(r1.daily_bonus_points, 30);
+        assert_eq!(r1.house_bonus_points, 1);
+        assert_eq!(r1.points_awarded, 131);
+
+        // Same day repeat run: no duplicate daily bonus
+        let r1b = db.credit_run_reward(&pid, 100, 85, 98.0, 20_800).unwrap();
+        assert_eq!(r1b.daily_bonus_points, 0);
+        assert_eq!(r1b.streak_days, 1);
+
+        // Day 2 consecutive: streak 2, +45 daily bonus
+        let r2 = db.credit_run_reward(&pid, 100, 90, 99.0, 20_801).unwrap();
+        assert_eq!(r2.streak_days, 2);
+        assert_eq!(r2.daily_bonus_points, 45);
+
+        // Low-accuracy run does not trigger daily or award points
+        let bad = db.credit_run_reward(&pid, 0, 10, 35.0, 20_802).unwrap();
+        assert_eq!(bad.points_awarded, 0);
+        assert_eq!(bad.daily_bonus_points, 0);
+
+        // Missed a day (jump to 20_804): profile reports 0 live streak, best_streak=2
+        let stale = db.get_profile(&pid, 20_804).unwrap();
+        assert_eq!(stale.streak_days, 0);
+        assert_eq!(stale.best_streak, 2);
+        assert!(!stale.daily_claimed_today);
+
+        // Next valid run resets streak back to 1
+        let r3 = db.credit_run_reward(&pid, 50, 70, 95.0, 20_804).unwrap();
+        assert_eq!(r3.streak_days, 1);
+        assert_eq!(r3.daily_bonus_points, 30);
+    }
+
+    #[test]
+    fn gacha_house_upgrades_decor_and_layout_validation_work() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+
+        // Starter 100 pts affords 1x pull, not 5x pull
+        assert!(db.pull_gacha(&pid, 5).is_err());
+        let p1 = db.pull_gacha(&pid, 1).unwrap();
+        assert_eq!(p1.pulls.len(), 1);
+
+        // Fund player to test 5x pull, upgrade, decor buy & layout bounds
+        db.credit_run_reward(&pid, 1000, 90, 99.0, 20_800).unwrap();
+        let p5 = db.pull_gacha(&pid, 5).unwrap();
+        assert_eq!(p5.pulls.len(), 5);
+        assert!(p5.pulls.iter().any(|c| c.rarity != Rarity::Common));
+
+        // Buy wall theme once -> duplicate buy rejected
+        db.buy_decor(&pid, "wall", "matcha").unwrap();
+        assert!(db.buy_decor(&pid, "wall", "matcha").is_err());
+
+        // Buy extra cushion -> multiples allowed
+        db.buy_decor(&pid, "item", "cushion").unwrap();
+        db.buy_decor(&pid, "item", "window").unwrap();
+
+        // Reject out-of-bounds floor placement on Tier 0 (6x3)
+        let bad_oob = vec![Placement {
+            item_id: "cushion".into(),
+            zone: "floor".into(),
+            gx: 7,
+            gy: 0,
+        }];
+        assert!(db.save_house_layout(&pid, "matcha", "oak", &bad_oob).is_err());
+
+        // Upgrade Tier 0 -> Tier 1 (8x3, 7 cats) unlocks gx = 7!
+        let (tier, _) = db.upgrade_house(&pid).unwrap();
+        assert_eq!(tier, 1);
+        let ok_layout = vec![
+            Placement { item_id: "cushion".into(), zone: "floor".into(), gx: 7, gy: 0 },
+            Placement { item_id: "cushion".into(), zone: "floor".into(), gx: 1, gy: 1 },
+            Placement { item_id: "window".into(), zone: "wall".into(), gx: 2, gy: 0 },
+        ];
+        db.save_house_layout(&pid, "matcha", "oak", &ok_layout).unwrap();
+
+        // Placing 3 cushions when only 2 owned fails
+        let too_many = vec![
+            Placement { item_id: "cushion".into(), zone: "floor".into(), gx: 0, gy: 0 },
+            Placement { item_id: "cushion".into(), zone: "floor".into(), gx: 1, gy: 0 },
+            Placement { item_id: "cushion".into(), zone: "floor".into(), gx: 2, gy: 0 },
+        ];
+        assert!(db.save_house_layout(&pid, "matcha", "oak", &too_many).is_err());
+    }
+}

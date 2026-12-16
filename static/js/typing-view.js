@@ -209,7 +209,15 @@ export function createTypingView(els) {
     const c = result.chars;
     resCharsEl.textContent = `${c.correct} / ${c.incorrect} / ${c.extra} / ${c.missed}`;
     resLapsEl.textContent = result.laps.toFixed(2);
-    resPointsEl.textContent = `+${result.points_preview}`;
+    const awarded = result.points_awarded ?? result.points_preview ?? 0;
+    resPointsEl.textContent = `+${awarded}`;
+    const subEl = document.getElementById('res-points-sub');
+    if (subEl) {
+      const parts = [];
+      if (result.house_bonus_points > 0) parts.push(`+${result.house_bonus_points} house (${result.house_bonus_pct}%)`);
+      if (result.daily_bonus_points > 0) parts.push(`🔥 +${result.daily_bonus_points} daily (${result.streak_days}d)`);
+      subEl.textContent = parts.length > 0 ? parts.join(' · ') : 'saved to profile';
+    }
     resNoteEl.textContent = fallbackNote;
     resNoteEl.hidden = !fallbackNote;
     renderWpmChart(samples);

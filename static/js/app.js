@@ -1,13 +1,18 @@
 import { createEngine } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
-import { createBongoCat } from './cat-sprites.js';
+import { createBongoCat, hydrateCatalogCats } from './cat-sprites.js';
 import { createBattleController, loadSavedCatId } from './battle.js';
+import { createGachaController } from './gacha.js';
+import { createHouseController } from './house.js';
 
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
 const soloTrackWrap = document.getElementById('solo-track-wrap');
 const controlsRowEl = document.getElementById('controls-row');
+const durationNavEl = document.getElementById('duration-nav');
+const topPointsEl = document.getElementById('hud-top-points');
+const topStreakEl = document.getElementById('hud-top-streak');
 const restartBtn = document.getElementById('restart-btn');
 const nextTestBtn = document.getElementById('next-test-btn');
 const retryBtn = document.getElementById('retry-btn');
@@ -43,7 +48,9 @@ const track = createTrainingTrack(
 );
 const bongoCat = createBongoCat(document.getElementById('bongo-canvas'), initialCatId);
 
-let navMode = 'solo'; // 'solo' | 'battle'
+let catalogData = null;
+let profileData = null;
+let navMode = 'solo'; // 'solo' | 'battle' | 'gacha' | 'house'
 let durationSecs = 30;
 let currentRun = null;
 let engine = null;
@@ -52,6 +59,65 @@ let tickRafId = null;
 let finishing = false;
 let battleTypingLocked = true;
 let battleCallbacks = null;
+
+function renderTopEconomy() {
+  if (!profileData) return;
+  topPointsEl.textContent = `★ ${profileData.points}`;
+  topStreakEl.textContent = `🔥 ${profileData.streak_days}d`;
+  topStreakEl.classList.toggle('claimed', profileData.daily_claimed_today);
+  topStreakEl.title = profileData.daily_claimed_today
+    ? `Daily claimed! Best streak: ${profileData.best_streak}d`
+    : `Complete 1 test today to grow your streak! Best: ${profileData.best_streak}d`;
+}
+
+function applyProfileEverywhere(prof) {
+  profileData = prof;
+  renderTopEconomy();
+  track.setCat(prof.active_cat_id);
+  bongoCat.setCat(prof.active_cat_id);
+  battle.syncFromProfile(prof);
+  gacha.setData(catalogData, prof);
+  house.setData(catalogData, prof);
+}
+
+async function refreshProfile() {
+  try {
+    const res = await fetch('/api/profile');
+    if (!res.ok) return;
+    const prof = await res.json();
+    applyProfileEverywhere(prof);
+  } catch { /* offline fallback */ }
+}
+
+async function equipCatServer(catId) {
+  try {
+    const res = await fetch('/api/profile/update', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active_cat_id: catId }),
+    });
+    if (!res.ok) return;
+    const prof = await res.json();
+    applyProfileEverywhere(prof);
+  } catch { /* ignore */ }
+}
+
+async function bootstrapCatalogAndProfile() {
+  try {
+    const [catRes, profRes] = await Promise.all([
+      fetch('/api/catalog'),
+      fetch('/api/profile'),
+    ]);
+    if (catRes.ok) {
+      catalogData = await catRes.json();
+      hydrateCatalogCats(catalogData.cats);
+    }
+    if (profRes.ok) {
+      const prof = await profRes.json();
+      applyProfileEverywhere(prof);
+    }
+  } catch { /* solo remains playable even if catalog fetch blips */ }
+}
 
 function updateDurationButtons(dur, locked = false) {
   for (const btn of modeButtons) {
@@ -168,6 +234,7 @@ async function finishSoloRun() {
     if (!res.ok) throw new Error(`status ${res.status}`);
     const canonical = await res.json();
     view.showResults(canonical, samples, '');
+    refreshProfile();
   } catch {
     view.showResults(localFallback, samples, 'Offline or session expired — showing local score.');
   } finally {
@@ -207,7 +274,6 @@ async function loadSoloRun(dur = durationSecs) {
   }
 }
 
-// Shared typing bridge used by Battle mode
 const typingHost = {
   prepareBattleWords(words, dur) {
     stopTickLoop();
@@ -278,9 +344,18 @@ const battle = createBattleController({
     }
   },
   onCatChange(catId) {
-    track.setCat(catId);
-    bongoCat.setCat(catId);
+    equipCatServer(catId);
   },
+  onProfileRefresh: refreshProfile,
+});
+
+const gacha = createGachaController({
+  onProfileRefresh: refreshProfile,
+  onEquipCat: equipCatServer,
+});
+
+const house = createHouseController({
+  onProfileRefresh: refreshProfile,
 });
 
 function switchNav(target, roomCode = null) {
@@ -290,27 +365,44 @@ function switchNav(target, roomCode = null) {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
+  durationNavEl.hidden = target === 'gacha' || target === 'house';
   view.showError('');
   retryBtn.hidden = true;
 
+  // Cleanly tear down previous views
+  if (target !== 'battle') battle.exit();
+  if (target !== 'gacha') gacha.hide();
+  if (target !== 'house') house.hide();
+
   if (target === 'solo') {
-    battle.exit();
     track.start();
     loadSoloRun(durationSecs);
-  } else {
-    stopTickLoop();
-    track.stop();
-    bongoCat.reset();
-    finishing = false;
-    soloTrackWrap.hidden = true;
-    document.getElementById('results-card').hidden = true;
-    document.getElementById('typing-section').hidden = true;
-    document.body.classList.remove('is-typing');
+    return;
+  }
+
+  stopTickLoop();
+  track.stop();
+  bongoCat.reset();
+  finishing = false;
+  soloTrackWrap.hidden = true;
+  document.getElementById('results-card').hidden = true;
+  document.getElementById('typing-section').hidden = true;
+  document.body.classList.remove('is-typing');
+  inputEl.blur();
+
+  if (target === 'battle') {
     battle.enter({ durationSecs, roomCode });
+  } else if (target === 'gacha') {
+    gacha.show();
+    refreshProfile();
+  } else if (target === 'house') {
+    house.show();
+    refreshProfile();
   }
 }
 
 function isInputAllowed() {
+  if (navMode === 'gacha' || navMode === 'house') return false;
   if (!engine || finishing) return false;
   if (navMode === 'battle' && battleTypingLocked) return false;
   return true;
@@ -450,16 +542,21 @@ for (const btn of modeButtons) {
     durationSecs = dur;
     if (navMode === 'solo') {
       loadSoloRun(dur);
-    } else {
+    } else if (navMode === 'battle') {
       updateDurationButtons(dur, false);
       battle.setDuration(dur);
     }
   });
 }
 
+topStreakEl.addEventListener('click', () => switchNav('gacha'));
+topPointsEl.addEventListener('click', () => switchNav('gacha'));
+
 restartBtn.addEventListener('click', () => loadSoloRun(durationSecs));
 nextTestBtn.addEventListener('click', () => loadSoloRun(durationSecs));
 retryBtn.addEventListener('click', () => loadSoloRun(durationSecs));
+
+await bootstrapCatalogAndProfile();
 
 const roomMatch = window.location.pathname.match(/^\/room\/([A-Za-z0-9]{4,10})\/?$/);
 if (roomMatch) {

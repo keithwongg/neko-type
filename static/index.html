@@ -13,12 +13,18 @@
         <span class="brand-mark" aria-hidden="true">=^._.^=</span>
         <span class="brand-name">neko type</span>
       </div>
+      <div class="topbar-meta">
+        <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak">🔥 0d</button>
+        <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance">★ 100</button>
+      </div>
       <div class="topbar-controls">
-        <nav class="mode-toggle" aria-label="Game mode">
+        <nav class="mode-toggle" aria-label="Game section">
           <button type="button" class="mode-pill active" data-nav="solo" aria-pressed="true">solo</button>
           <button type="button" class="mode-pill" data-nav="battle" aria-pressed="false">battle</button>
+          <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
+          <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
         </nav>
-        <nav class="mode-toggle" aria-label="Test duration">
+        <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
           <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
           <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
         </nav>
@@ -31,11 +37,10 @@
       <div id="track-badge" class="track-badge">MOCHI · LAPS 0</div>
     </section>
 
-    <!-- Battle root (lobby, waiting room, Nyan Cat or Track race, podium) -->
+    <!-- Battle root -->
     <section id="battle-root" class="battle-root" hidden>
       <p id="battle-error" class="error-banner" hidden></p>
 
-      <!-- Entry lobby -->
       <div id="battle-entry" class="battle-panel">
         <div class="battle-profile-row">
           <label class="field-label" for="battle-name-input">nickname</label>
@@ -43,7 +48,7 @@
         </div>
 
         <div class="cat-picker-section">
-          <span class="field-label">select your battle cat</span>
+          <span class="field-label">select your battle cat (unlock more in gacha)</span>
           <div id="cat-picker-grid" class="cat-picker-grid"></div>
         </div>
 
@@ -74,7 +79,6 @@
         </div>
       </div>
 
-      <!-- Waiting room -->
       <div id="battle-waiting" class="battle-panel" hidden>
         <div class="waiting-header">
           <div>
@@ -124,7 +128,6 @@
         </div>
       </div>
 
-      <!-- Battle race stage (switches cleanly between Nyan Cat space & multi-cat Oval Track) -->
       <div id="battle-race-wrap" class="track-wrap race-wrap race-wrap-nyan" hidden>
         <div id="nyan-race-stage" class="race-stage">
           <canvas id="race-canvas" class="race-canvas"></canvas>
@@ -141,12 +144,11 @@
         <div id="race-countdown" class="race-countdown" hidden>3</div>
       </div>
 
-      <!-- Battle podium & standings -->
       <div id="battle-results" class="battle-panel" hidden>
         <div class="waiting-header">
           <div>
             <span class="room-badge">BATTLE RESULTS</span>
-            <p class="room-status">Ranked by canonical Net WPM · Neko Points preview saved in Phase 3</p>
+            <p class="room-status">Ranked by canonical Net WPM · Neko Points &amp; daily streaks saved automatically</p>
           </div>
         </div>
 
@@ -161,12 +163,117 @@
       </div>
     </section>
 
+    <!-- Gacha & Cat Dex root -->
+    <section id="gacha-root" class="gacha-root" hidden>
+      <p id="gacha-error" class="error-banner" hidden></p>
+
+      <div class="battle-panel streak-banner">
+        <div class="waiting-header">
+          <div>
+            <span id="gacha-streak-count" class="room-badge">🔥 0d streak · best 0d</span>
+            <p id="gacha-streak-sub" class="room-status">Complete 1 typing test today for bonus Neko Points!</p>
+          </div>
+          <button id="btn-open-sync" type="button" class="btn-secondary">sync device</button>
+        </div>
+
+        <div id="sync-panel" class="sync-panel" hidden>
+          <div class="sync-row">
+            <button id="btn-gen-sync" type="button" class="btn-secondary">generate sync code</button>
+            <code id="sync-code-display" class="share-url sync-code" hidden></code>
+            <button id="btn-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
+          </div>
+          <div class="sync-row">
+            <input id="sync-link-input" class="text-input sync-input" type="text" maxlength="24" placeholder="NEKO-XXXX-XXXX-XXXX" />
+            <button id="btn-link-sync" type="button" class="btn-primary">link device</button>
+          </div>
+          <p id="sync-msg" class="room-status"></p>
+        </div>
+      </div>
+
+      <div id="gacha-machine" class="battle-panel gacha-machine">
+        <div class="gacha-machine-head">
+          <div>
+            <span class="room-badge">NEKO CAPSULE GACHA</span>
+            <p class="room-status">Common 55% · Rare 30% · Epic 12% · Legendary 3% · duplicates refund points</p>
+          </div>
+          <div class="gacha-capsule-icon" aria-hidden="true">◉</div>
+        </div>
+        <div class="battle-actions-row">
+          <button id="btn-pull-1" type="button" class="btn-primary">roll 1× (100 pts)</button>
+          <button id="btn-pull-5" type="button" class="btn-secondary">roll 5× (450 pts · rare+ guaranteed)</button>
+        </div>
+        <div id="gacha-reveal" class="gacha-reveal" hidden></div>
+      </div>
+
+      <div class="battle-panel">
+        <div class="waiting-header">
+          <span class="room-badge">CAT DISCOVERY DEX</span>
+          <span id="dex-count" class="field-label">1 / 16 discovered</span>
+        </div>
+        <div id="cat-dex-grid" class="cat-dex-grid"></div>
+      </div>
+    </section>
+
+    <!-- Interactive Cat House root -->
+    <section id="house-root" class="house-root" hidden>
+      <p id="house-error" class="error-banner" hidden></p>
+
+      <div class="house-stage-wrap track-wrap">
+        <canvas id="house-canvas" class="house-canvas"></canvas>
+        <div id="house-edit-hint" class="track-badge house-edit-hint" hidden>
+          DECORATE MODE · click an empty cell to place, or click furniture to pick up
+        </div>
+      </div>
+
+      <div class="battle-panel">
+        <div class="waiting-header house-header">
+          <div>
+            <span id="house-tier-name" class="room-badge">Cozy Studio</span>
+            <p id="house-tier-meta" class="room-status">1/4 cats · +1% typing pts bonus</p>
+          </div>
+          <div class="house-header-btns">
+            <button id="btn-house-edit" type="button" class="btn-secondary">✎ decorate</button>
+            <button id="btn-house-upgrade" type="button" class="btn-primary">upgrade house</button>
+          </div>
+        </div>
+
+        <nav class="mode-toggle house-subtabs" aria-label="House tools">
+          <button type="button" class="mode-pill active" data-house-tab="cats" aria-pressed="true">cats in house</button>
+          <button type="button" class="mode-pill" data-house-tab="decor" aria-pressed="false">place decor &amp; themes</button>
+          <button type="button" class="mode-pill" data-house-tab="shop" aria-pressed="false">decor shop</button>
+        </nav>
+
+        <div id="house-panel-cats" class="house-subpanel">
+          <div id="house-cats-grid" class="wait-cat-strip"></div>
+        </div>
+
+        <div id="house-panel-decor" class="house-subpanel" hidden>
+          <div class="house-decor-block">
+            <span class="field-label">owned furniture (select, then click room grid)</span>
+            <div id="house-decor-tray" class="wait-cat-strip"></div>
+          </div>
+          <div class="house-decor-block">
+            <span class="field-label">wallpapers</span>
+            <div id="house-wall-themes" class="wait-cat-strip"></div>
+          </div>
+          <div class="house-decor-block">
+            <span class="field-label">floors</span>
+            <div id="house-floor-themes" class="wait-cat-strip"></div>
+          </div>
+        </div>
+
+        <div id="house-panel-shop" class="house-subpanel" hidden>
+          <div id="house-shop-grid" class="shop-grid"></div>
+        </div>
+      </div>
+    </section>
+
     <div class="error-row">
       <p id="error-banner" class="error-banner" hidden></p>
       <button id="retry-btn" type="button" class="btn-secondary" hidden>Retry</button>
     </div>
 
-    <!-- Cozy Milk-Tea Typing Notebook Card (shared by Solo & Battle) -->
+    <!-- Cozy Milk-Tea Typing Notebook Card -->
     <section id="typing-section" class="typing-card">
       <div class="hud-row">
         <div class="hud-left">
@@ -221,7 +328,7 @@
         <div class="metric-big">
           <span class="metric-label">neko points</span>
           <span id="res-points" class="metric-value points">+0</span>
-          <span class="metric-sub">preview · saved in phase 3</span>
+          <span id="res-points-sub" class="metric-sub">saved to profile</span>
         </div>
       </div>
 

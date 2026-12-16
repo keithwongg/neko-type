@@ -3,11 +3,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::header::SET_COOKIE;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::db::{self, Db};
+use crate::profile;
 use crate::words;
 
 const RUN_TTL: Duration = Duration::from_secs(2 * 60 * 60);
@@ -155,6 +159,18 @@ pub struct FinishRunResponse {
     pub chars: CharStats,
     pub laps: f64,
     pub points_preview: u32,
+    #[serde(default)]
+    pub points_awarded: u32,
+    #[serde(default)]
+    pub house_bonus_pct: u32,
+    #[serde(default)]
+    pub house_bonus_points: u32,
+    #[serde(default)]
+    pub daily_bonus_points: u32,
+    #[serde(default)]
+    pub streak_days: u32,
+    #[serde(default)]
+    pub total_points: u32,
 }
 
 #[derive(Serialize)]
@@ -186,14 +202,38 @@ pub async fn start_run(
 
 pub async fn finish_run(
     State(store): State<Arc<RunStore>>,
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
     Json(req): Json<FinishRunRequest>,
-) -> Result<Json<FinishRunResponse>, (StatusCode, Json<ErrorResponse>)> {
+) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
     let record = store
         .take_run(&req.run_id, Instant::now())
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "run not found or expired"))?;
-    let scored = score_run(&record.words, record.duration_secs, &req)
+    let mut scored = score_run(&record.words, record.duration_secs, &req)
         .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
-    Ok(Json(scored))
+
+    let (pid, cookie) = profile::ensure_player(&db, &headers)
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
+    if let Ok(outcome) = db.credit_run_reward(
+        &pid,
+        scored.points_preview,
+        scored.net_wpm,
+        scored.accuracy,
+        db::utc_days_now(),
+    ) {
+        scored.points_awarded = outcome.points_awarded;
+        scored.house_bonus_pct = outcome.house_bonus_pct;
+        scored.house_bonus_points = outcome.house_bonus_points;
+        scored.daily_bonus_points = outcome.daily_bonus_points;
+        scored.streak_days = outcome.streak_days;
+        scored.total_points = outcome.total_points;
+    }
+
+    let mut res = (StatusCode::OK, Json(scored)).into_response();
+    if let Some(c) = cookie {
+        res.headers_mut().insert(SET_COOKIE, c);
+    }
+    Ok(res)
 }
 
 fn is_valid_typed_word(word: &str, target_len: usize) -> bool {
@@ -318,6 +358,12 @@ pub fn score_run(
         chars,
         laps,
         points_preview,
+        points_awarded: points_preview,
+        house_bonus_pct: 0,
+        house_bonus_points: 0,
+        daily_bonus_points: 0,
+        streak_days: 0,
+        total_points: 0,
     })
 }
 
@@ -451,9 +497,11 @@ mod tests {
 
     #[tokio::test]
     async fn api_start_finish_and_replay_rejection() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
         let app = crate::build_app(
             Arc::new(RunStore::new()),
-            Arc::new(crate::rooms::RoomHub::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            db,
             "static",
         );
 

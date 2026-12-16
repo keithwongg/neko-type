@@ -38,7 +38,7 @@ function saveProfile(name, catId, style) {
   } catch { /* ignore */ }
 }
 
-export function createBattleController({ typingHost, onDurationLock, onCatChange }) {
+export function createBattleController({ typingHost, onDurationLock, onCatChange, onProfileRefresh }) {
   const rootEl = document.getElementById('battle-root');
   const errorEl = document.getElementById('battle-error');
 
@@ -110,6 +110,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   let submittedThisRace = false;
   let lastLoadedWordsKey = '';
   let lastStartedRaceKey = '';
+  let ownedCatIds = ['mochi'];
 
   nameInput.value = profile.name;
 
@@ -120,7 +121,10 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function buildCatCards(container, compact = false) {
     container.replaceChildren();
-    for (const cat of CAT_ROSTER) {
+    const ownedSet = new Set(ownedCatIds);
+    const list = CAT_ROSTER.filter((c) => ownedSet.has(c.id));
+    const catsToShow = list.length > 0 ? list : [getCat('mochi')];
+    for (const cat of catsToShow) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = compact ? 'cat-chip' : 'cat-card';
@@ -151,6 +155,25 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       btn.addEventListener('click', () => selectCat(cat.id));
       container.appendChild(btn);
     }
+  }
+
+  function syncFromProfile(serverProfile) {
+    if (!serverProfile) return;
+    ownedCatIds = serverProfile.cats.map((c) => c.cat_id);
+    if (serverProfile.nickname) {
+      profile.name = serverProfile.nickname;
+      if (document.activeElement !== nameInput) nameInput.value = profile.name;
+    }
+    if (serverProfile.active_cat_id && ownedCatIds.includes(serverProfile.active_cat_id)) {
+      profile.catId = serverProfile.active_cat_id;
+    } else if (!ownedCatIds.includes(profile.catId)) {
+      profile.catId = 'mochi';
+    }
+    saveProfile(profile.name, profile.catId, profile.style);
+    buildCatCards(catGridEl, false);
+    buildCatCards(waitCatStripEl, true);
+    syncCatSelectionUI();
+    refreshStylePreviews();
   }
 
   function syncCatSelectionUI() {
@@ -187,9 +210,18 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
   }
 
+  let nameSaveTimer = null;
   nameInput.addEventListener('input', () => {
     profile.name = nameInput.value.trim().slice(0, 16) || 'Neko';
     saveProfile(profile.name, profile.catId, profile.style);
+    clearTimeout(nameSaveTimer);
+    nameSaveTimer = setTimeout(() => {
+      fetch('/api/profile/update', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: profile.name }),
+      }).catch(() => {});
+    }, 500);
   });
 
   function clearWaitTimer() {
@@ -572,6 +604,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       case 'race_results':
         if (roomState) roomState.phase = 'finished';
         renderResults(msg.standings);
+        if (onProfileRefresh) onProfileRefresh();
         break;
       case 'error':
         showBattleError(msg.message);
@@ -737,5 +770,5 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   syncCatSelectionUI();
   syncStyleSelectionUI();
 
-  return { enter, exit, setDuration };
+  return { enter, exit, setDuration, syncFromProfile };
 }
