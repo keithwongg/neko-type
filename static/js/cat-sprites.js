@@ -4,19 +4,74 @@
 export const SPRITE_W = 16;
 export const SPRITE_H = 12;
 
-export const STARTER_CAT = {
-  id: 'mochi',
-  name: 'Mochi',
-  palette: {
-    o: '#241b18', // outline
-    f: '#e89c52', // primary warm ginger fur
-    s: '#b8662c', // tabby stripes
-    b: '#f7ead8', // cream belly & paws
-    e: '#e89598', // inner ear & cheek
-    k: '#1b1918', // pupil
-    w: '#ffffff', // eye highlight
+export const CAT_ROSTER = [
+  {
+    id: 'mochi',
+    name: 'Mochi',
+    tagline: 'classic nyan rainbow',
+    palette: {
+      o: '#241b18',
+      f: '#e89c52',
+      s: '#b8662c',
+      b: '#f7ead8',
+      e: '#e89598',
+      k: '#1b1918',
+      w: '#ffffff',
+    },
+    trail: ['#ff4b5c', '#ff9a3c', '#ffe156', '#6bcb77', '#4d96ff', '#9b5de5'],
   },
-};
+  {
+    id: 'matcha',
+    name: 'Matcha',
+    tagline: 'mint-gold rainbow',
+    palette: {
+      o: '#1b261e',
+      f: '#77b28c',
+      s: '#4b7f60',
+      b: '#f5f0dc',
+      e: '#f2a6a6',
+      k: '#1b1918',
+      w: '#ffffff',
+    },
+    trail: ['#f4f1bb', '#ffe156', '#80ed99', '#56c596', '#38a3a5', '#a8e6cf'],
+  },
+  {
+    id: 'midnight',
+    name: 'Midnight',
+    tagline: 'cosmic neon rainbow',
+    palette: {
+      o: '#0f0f1c',
+      f: '#363858',
+      s: '#22243d',
+      b: '#545780',
+      e: '#c77dff',
+      k: '#ffd166',
+      w: '#fff8d6',
+    },
+    trail: ['#ff2e93', '#b5179e', '#7209b7', '#4361ee', '#4cc9f0', '#80ffdb'],
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura',
+    tagline: 'sunset pastel rainbow',
+    palette: {
+      o: '#331e27',
+      f: '#f2a7bb',
+      s: '#d97a96',
+      b: '#fff4f0',
+      e: '#ffcad4',
+      k: '#2b1e24',
+      w: '#ffffff',
+    },
+    trail: ['#ff8fab', '#ffb3c6', '#ffd6a5', '#fdffb6', '#caffbf', '#bdb2ff'],
+  },
+];
+
+export const STARTER_CAT = CAT_ROSTER[0];
+
+export function getCat(id) {
+  return CAT_ROSTER.find((c) => c.id === id) ?? STARTER_CAT;
+}
 
 const POSES = {
   idle: [
@@ -231,4 +286,14 @@ export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 
   ctx.scale(-1, 1);
   ctx.drawImage(sprite, 0, 0);
   ctx.restore();
+}
+
+export function renderCatPreview(canvas, catOrId) {
+  const cat = typeof catOrId === 'string' ? getCat(catOrId) : catOrId;
+  canvas.width = SPRITE_W;
+  canvas.height = SPRITE_H;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
+  drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false });
 }

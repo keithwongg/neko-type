@@ -86,3 +86,14 @@ test('tick finishes test at duration and matches canonical Rust scoring formula'
     points_preview: 2,
   });
 });
+
+test('startNow begins battle timer immediately without waiting for first keypress', () => {
+  const eng = createEngine(['cat', 'jump'], 30);
+  assert.equal(eng.startNow(5000), true);
+  assert.equal(eng.startNow(5100), false);
+  assert.equal(eng.getSnapshot(15_000).status, 'running');
+  assert.equal(eng.getSnapshot(15_000).remainingSecs, 20);
+  assert.equal(eng.tick(35_000), true);
+  assert.equal(eng.getSnapshot(35_000).status, 'finished');
+  assert.equal(eng.getLocalResult().net_wpm, 0);
+});

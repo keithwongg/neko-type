@@ -451,7 +451,11 @@ mod tests {
 
     #[tokio::test]
     async fn api_start_finish_and_replay_rejection() {
-        let app = crate::build_app(Arc::new(RunStore::new()), "static");
+        let app = crate::build_app(
+            Arc::new(RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new()),
+            "static",
+        );
 
         let start_res = app
             .clone()

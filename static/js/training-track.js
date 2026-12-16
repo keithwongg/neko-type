@@ -164,6 +164,7 @@ export function createTrainingTrack(canvas, lapLabelEl, cat = STARTER_CAT) {
   let lastLapShown = -1;
   let rafId = null;
   let lastFrameMs = 0;
+  let enabled = true;
 
   // Pooled particles (zero allocations during typing)
   const particles = Array.from({ length: MAX_PARTICLES }, () => ({
@@ -279,7 +280,7 @@ export function createTrainingTrack(canvas, lapLabelEl, cat = STARTER_CAT) {
   }
 
   function loop(nowMs) {
-    if (document.hidden) {
+    if (!enabled || document.hidden) {
       rafId = null;
       return;
     }
@@ -290,9 +291,22 @@ export function createTrainingTrack(canvas, lapLabelEl, cat = STARTER_CAT) {
   }
 
   function startLoop() {
-    if (rafId === null && !document.hidden) {
+    if (enabled && rafId === null && !document.hidden) {
       lastFrameMs = 0;
       rafId = requestAnimationFrame(loop);
+    }
+  }
+
+  function start() {
+    enabled = true;
+    startLoop();
+  }
+
+  function stop() {
+    enabled = false;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
     }
   }
 
@@ -326,5 +340,5 @@ export function createTrainingTrack(canvas, lapLabelEl, cat = STARTER_CAT) {
   updateLapHud();
   startLoop();
 
-  return { updateTelemetry, triggerError, reset };
+  return { updateTelemetry, triggerError, reset, start, stop };
 }

@@ -1,13 +1,17 @@
 import { createEngine } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
+import { createBattleController } from './battle.js';
 
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
+const soloTrackWrap = document.getElementById('solo-track-wrap');
+const controlsRowEl = document.getElementById('controls-row');
 const restartBtn = document.getElementById('restart-btn');
 const nextTestBtn = document.getElementById('next-test-btn');
 const retryBtn = document.getElementById('retry-btn');
 const modeButtons = Array.from(document.querySelectorAll('[data-duration]'));
+const navButtons = Array.from(document.querySelectorAll('[data-nav]'));
 
 const view = createTypingView({
   stageEl,
@@ -34,12 +38,24 @@ const track = createTrainingTrack(
   document.getElementById('track-badge'),
 );
 
+let navMode = 'solo'; // 'solo' | 'battle'
 let durationSecs = 30;
 let currentRun = null;
 let engine = null;
-let prefetched = new Map(); // durationSecs -> Promise | run object
+let prefetched = new Map();
 let tickRafId = null;
 let finishing = false;
+let battleTypingLocked = true;
+let battleCallbacks = null;
+
+function updateDurationButtons(dur, locked = false) {
+  for (const btn of modeButtons) {
+    const active = Number(btn.dataset.duration) === dur;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = locked;
+  }
+}
 
 async function fetchNewRun(dur) {
   const res = await fetch('/api/runs/start', {
@@ -89,14 +105,30 @@ function startTickLoop() {
     const justFinished = engine.tick(now);
     const snap = engine.getSnapshot(now);
     view.updateHud(snap);
-    track.updateTelemetry({
-      trackChars: snap.trackChars,
-      liveWpm: snap.liveWpm,
-      active: snap.status === 'running',
-    });
+
+    if (navMode === 'solo') {
+      track.updateTelemetry({
+        trackChars: snap.trackChars,
+        liveWpm: snap.liveWpm,
+        active: snap.status === 'running',
+      });
+    } else if (battleCallbacks) {
+      battleCallbacks.onProgress({
+        trackChars: snap.trackChars,
+        liveWpm: snap.liveWpm,
+        remainingSecs: snap.remainingSecs,
+      });
+    }
+
     if (justFinished) {
       stopTickLoop();
-      finishActiveRun();
+      if (navMode === 'solo') {
+        finishSoloRun();
+      } else {
+        battleTypingLocked = true;
+        inputEl.blur();
+        if (battleCallbacks) battleCallbacks.onFinish();
+      }
       return;
     }
     if (snap.status === 'running') {
@@ -108,7 +140,7 @@ function startTickLoop() {
   tickRafId = requestAnimationFrame(step);
 }
 
-async function finishActiveRun() {
+async function finishSoloRun() {
   if (finishing || !engine || !currentRun) return;
   finishing = true;
   stopTickLoop();
@@ -136,16 +168,14 @@ async function finishActiveRun() {
   }
 }
 
-async function loadRun(dur = durationSecs) {
+async function loadSoloRun(dur = durationSecs) {
   stopTickLoop();
   finishing = false;
   durationSecs = dur;
-  for (const btn of modeButtons) {
-    const active = Number(btn.dataset.duration) === dur;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', String(active));
-  }
+  updateDurationButtons(dur, false);
 
+  soloTrackWrap.hidden = false;
+  controlsRowEl.hidden = false;
   view.showError('');
   retryBtn.hidden = true;
   view.showTypingView();
@@ -153,6 +183,7 @@ async function loadRun(dur = durationSecs) {
 
   try {
     currentRun = await consumeRun(dur);
+    if (navMode !== 'solo') return;
     engine = createEngine(currentRun.words, currentRun.duration_secs);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
@@ -161,31 +192,148 @@ async function loadRun(dur = durationSecs) {
     view.setFocused(true);
     prefetchRun(dur);
   } catch {
+    if (navMode !== 'solo') return;
     engine = null;
     view.showError('Could not reach the Neko Type server.');
     retryBtn.hidden = false;
   }
 }
 
+// Shared typing bridge used by Battle mode
+const typingHost = {
+  prepareBattleWords(words, dur) {
+    stopTickLoop();
+    battleTypingLocked = true;
+    battleCallbacks = null;
+    engine = createEngine(words, dur);
+    controlsRowEl.hidden = true;
+    view.showTypingView();
+    view.renderWords(words);
+    view.updateHud(engine.getSnapshot(performance.now()));
+    view.setFocused(true);
+    inputEl.value = '';
+  },
+  startBattleTyping(callbacks) {
+    if (!engine) return;
+    battleCallbacks = callbacks;
+    battleTypingLocked = false;
+    const now = performance.now();
+    engine.startNow(now);
+    view.updateHud(engine.getSnapshot(now));
+    inputEl.value = '';
+    inputEl.focus();
+    view.setFocused(true);
+    startTickLoop();
+  },
+  collectSubmission() {
+    if (!engine) return null;
+    battleTypingLocked = true;
+    stopTickLoop();
+    inputEl.blur();
+    return engine.getSubmission('');
+  },
+  forceCollectSubmission(durSecs) {
+    if (!engine) return null;
+    battleTypingLocked = true;
+    stopTickLoop();
+    inputEl.blur();
+    const now = performance.now();
+    engine.tick(now);
+    const sub = engine.getSubmission('');
+    // Guard against minor client/server clock skew when server ends the race first
+    if (sub.elapsed_ms < durSecs * 1000) {
+      sub.elapsed_ms = durSecs * 1000;
+    }
+    return sub;
+  },
+  clearBattleTyping() {
+    stopTickLoop();
+    battleTypingLocked = true;
+    battleCallbacks = null;
+    if (navMode === 'battle') {
+      engine = null;
+      document.getElementById('typing-section').hidden = true;
+      document.body.classList.remove('is-typing');
+      inputEl.blur();
+    }
+  },
+};
+
+const battle = createBattleController({
+  typingHost,
+  onDurationLock(locked, activeDur) {
+    if (navMode === 'battle') {
+      updateDurationButtons(activeDur, locked);
+    }
+  },
+});
+
+function switchNav(target, roomCode = null) {
+  navMode = target;
+  for (const btn of navButtons) {
+    const active = btn.dataset.nav === target;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  view.showError('');
+  retryBtn.hidden = true;
+
+  if (target === 'solo') {
+    battle.exit();
+    track.start();
+    loadSoloRun(durationSecs);
+  } else {
+    stopTickLoop();
+    track.stop();
+    finishing = false;
+    soloTrackWrap.hidden = true;
+    document.getElementById('results-card').hidden = true;
+    document.getElementById('typing-section').hidden = true;
+    document.body.classList.remove('is-typing');
+    battle.enter({ durationSecs, roomCode });
+  }
+}
+
+function isInputAllowed() {
+  if (!engine || finishing) return false;
+  if (navMode === 'battle' && battleTypingLocked) return false;
+  return true;
+}
+
 function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   const now = performance.now();
   const snap = engine.getSnapshot(now);
   view.syncSnapshot(snap, touchedIndices);
-  track.updateTelemetry({
-    trackChars: snap.trackChars,
-    liveWpm: snap.liveWpm,
-    active: snap.status === 'running',
-  });
-  if (hadError) track.triggerError();
-  if (finishedNow) {
-    finishActiveRun();
-  } else if (snap.status === 'running') {
-    startTickLoop();
+
+  if (navMode === 'solo') {
+    track.updateTelemetry({
+      trackChars: snap.trackChars,
+      liveWpm: snap.liveWpm,
+      active: snap.status === 'running',
+    });
+    if (hadError) track.triggerError();
+    if (finishedNow) {
+      finishSoloRun();
+    } else if (snap.status === 'running') {
+      startTickLoop();
+    }
+  } else if (battleCallbacks) {
+    battleCallbacks.onProgress({
+      trackChars: snap.trackChars,
+      liveWpm: snap.liveWpm,
+      remainingSecs: snap.remainingSecs,
+    });
+    if (hadError) battleCallbacks.onError();
+    if (finishedNow) {
+      battleTypingLocked = true;
+      inputEl.blur();
+      battleCallbacks.onFinish();
+    }
   }
 }
 
 inputEl.addEventListener('keydown', (e) => {
-  if (!engine || finishing) return;
+  if (!isInputAllowed()) return;
   if (e.metaKey && e.key !== 'Backspace') return;
 
   if (e.key === 'Backspace') {
@@ -212,7 +360,7 @@ inputEl.addEventListener('keydown', (e) => {
 });
 
 inputEl.addEventListener('input', () => {
-  if (!engine || finishing) {
+  if (!isInputAllowed()) {
     inputEl.value = '';
     return;
   }
@@ -252,26 +400,52 @@ inputEl.addEventListener('input', () => {
 
 inputEl.addEventListener('focus', () => view.setFocused(true));
 inputEl.addEventListener('blur', () => {
-  if (!finishing && engine && engine.getSnapshot(performance.now()).status !== 'finished') {
+  if (isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
     view.setFocused(false);
   }
 });
 
-stageEl.addEventListener('click', () => inputEl.focus());
+stageEl.addEventListener('click', () => {
+  if (isInputAllowed()) inputEl.focus();
+});
 
 document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
+  if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key.length === 1 && e.key !== ' ' && engine && engine.getSnapshot(performance.now()).status !== 'finished') {
+  if (e.key.length === 1 && e.key !== ' ' && isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
     inputEl.focus();
   }
 });
 
-for (const btn of modeButtons) {
-  btn.addEventListener('click', () => loadRun(Number(btn.dataset.duration)));
+for (const btn of navButtons) {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.nav;
+    if (target !== navMode) switchNav(target);
+  });
 }
-restartBtn.addEventListener('click', () => loadRun(durationSecs));
-nextTestBtn.addEventListener('click', () => loadRun(durationSecs));
-retryBtn.addEventListener('click', () => loadRun(durationSecs));
 
-loadRun(30);
+for (const btn of modeButtons) {
+  btn.addEventListener('click', () => {
+    const dur = Number(btn.dataset.duration);
+    durationSecs = dur;
+    if (navMode === 'solo') {
+      loadSoloRun(dur);
+    } else {
+      updateDurationButtons(dur, false);
+      battle.setDuration(dur);
+    }
+  });
+}
+
+restartBtn.addEventListener('click', () => loadSoloRun(durationSecs));
+nextTestBtn.addEventListener('click', () => loadSoloRun(durationSecs));
+retryBtn.addEventListener('click', () => loadSoloRun(durationSecs));
+
+// Direct /room/<CODE> boot support for shared invite links & QR scans
+const roomMatch = window.location.pathname.match(/^\/room\/([A-Za-z0-9]{4,10})\/?$/);
+if (roomMatch) {
+  switchNav('battle', roomMatch[1].toUpperCase());
+} else {
+  switchNav('solo');
+}

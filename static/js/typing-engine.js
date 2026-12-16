@@ -98,6 +98,13 @@ export function createEngine(words, durationSecs) {
     if (c > maxTrackChars) maxTrackChars = c;
   }
 
+  function startNow(nowMs) {
+    if (status !== 'idle') return false;
+    status = 'running';
+    startedAtMs = nowMs;
+    return true;
+  }
+
   function handleChar(ch, nowMs) {
     if (status === 'finished' || !PRINTABLE_ASCII_RE.test(ch)) {
       return { accepted: false, error: false };
@@ -236,6 +243,7 @@ export function createEngine(words, durationSecs) {
   }
 
   return {
+    startNow,
     handleChar,
     handleSpace,
     handleBackspace,
