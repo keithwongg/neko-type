@@ -298,95 +298,148 @@ export function renderCatPreview(canvas, catOrId) {
   drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false });
 }
 
-// 36x22 procedural pixel Bongo Keyboard Cat (slanted desk, keyboard, toe-bean paws & coffee cup)
-// tinted automatically with the active cat's exact palette.
-const BONGO_W = 36;
-const BONGO_H = 22;
-const BONGO_EXTRAS = {
-  d: '#ffffff', // keyboard keycaps & coffee cup body
-  g: '#aeb8c6', // keycap grid & coffee lid/sleeve
-  p: '#f0943b', // subtle keystroke tap spark
-};
+// 38x24 procedural pixel Bongo Keyboard Cat (exact 1:4 slanted desk, parallel mechanical keyboard,
+// tilted squishy cat dome, pink toe-bean paws & takeaway coffee cup) using the active cat's palette.
+const BONGO_W = 38;
+const BONGO_H = 24;
 
-const BONGO_FRAMES = {
-  // Both paws raised with cute pink toe beans when idle / stopped typing
-  rest: [
-    '....................................',
-    '.............oo.....................',
-    '............offo....................',
-    '..........oofssfoo..................',
-    '........ooffsfffffoo...oo...........',
-    '.......offffffffffffsooffo..........',
-    '.....oooffffffffffffffffffo.........',
-    '....obebfoffkkffffffffffffo.........',
-    '...obebebfffkkffkfkfffffffo.........',
-    '...obeeebffffffffkoffoooffo.........',
-    '...obbbbbffffffffkkfobebbofo........',
-    '.oo.ooooooodddoooooobebebbo.........',
-    'oddoooo..odgddgdddoobeeebbo..ooooo..',
-    'odgddgdooodgddgddgdoobbbbo..ogggggo.',
-    '.oodgddgddgddgddgdddooooo..o.odddo.o',
-    '...oodgddgddgddgddgdddooo....ogggo..',
-    '.....oodgddgddgddgddgdddo....ogggo..',
-    '.......oodgddgddgddgdddo.....odddo..',
-    '.........oodgddgddgdddo.......ooo...',
-    '...........ooooooooooo..............',
-    '....................................',
-    '....................................',
-  ],
-  // Left paw slaps down onto the keyboard while right paw lifts showing pink toe beans
-  left: [
-    '....................................',
-    '.............oo.....................',
-    '............offo....................',
-    '..........oofssfoo..................',
-    '........ooffsfffffoo...oo...........',
-    '.......offffffffffffsooffo..........',
-    '......offfffffffffffffffffo.........',
-    '.....offffffkkffffffffffffo.........',
-    '....offfffffkkffkfkfffffffo.........',
-    '...offfffffffffffkoffoooffo.........',
-    '..p.offffffffffffkkfobebbofo........',
-    '.p.ooffffooooodddooobebebbo.........',
-    'oddooooooo.dgddgddoobeeebbo..ooooo..',
-    'odgddgdooodgddgddgdoobbbbo..ogggggo.',
-    '.oodgddgddgddgddgdddooooo..o.odddo.o',
-    '...oodgddgddgddgddgdddooo....ogggo..',
-    '.....oodgddgddgddgddgdddo....ogggo..',
-    '.......oodgddgddgddgdddo.....odddo..',
-    '.........oodgddgddgdddo.......ooo...',
-    '...........ooooooooooo..............',
-    '....................................',
-    '....................................',
-  ],
-  // Right paw slaps down onto the keyboard while left paw lifts showing pink toe beans
-  right: [
-    '....................................',
-    '.............oo.....................',
-    '............offo....................',
-    '..........oofssfoo..................',
-    '........ooffsfffffoo...oo...........',
-    '.......offffffffffffsooffo..........',
-    '.....oooffffffffffffffffffo.........',
-    '....obebfoffkkffffffffffffo.........',
-    '...obebebfffkkffkfkfffffffo.........',
-    '...obeeebffffffffkofffffffo.........',
-    '...obbbbbffffffffkkfffffffpo........',
-    '.oo.ooooooodddoooooffffffo.p........',
-    'oddoooo..odgddgdddooffffoo...ooooo..',
-    'odgddgdooodgddgddgdoooffoo..ogggggo.',
-    '.oodgddgddgddgddgdddooooo..o.odddo.o',
-    '...oodgddgddgddgddgdddooo....ogggo..',
-    '.....oodgddgddgddgddgdddo....ogggo..',
-    '.......oodgddgddgddgdddo.....odddo..',
-    '.........oodgddgddgdddo.......ooo...',
-    '...........ooooooooooo..............',
-    '....................................',
-    '....................................',
-  ],
-};
+const STAMP_PAW_UP_CLEAN = [
+  '.oooo.',
+  'obbbbo',
+  'oebebo',
+  'obeebo',
+  'obbbbo',
+  '.oooo.',
+];
+
+const STAMP_PAW_DOWN_L = [
+  '..oooo',
+  '.offffo',
+  'offfffo',
+  'offfffo',
+  '.ooooo.',
+];
+
+const STAMP_PAW_DOWN_R = [
+  'oooo..',
+  'offffo.',
+  'offfffo',
+  'offfffo',
+  '.ooooo.',
+];
+
+const STAMP_CUP = [
+  '.ooooo.',
+  'ogggggo',
+  'ooooooo',
+  '.odddo.',
+  '.ogggo.',
+  '.ogggo.',
+  '.odddo.',
+  '..ooo..',
+];
 
 const bongoCache = new Map();
+
+function deskY(x) {
+  return 10 + Math.floor(x / 4);
+}
+
+function paintStamp(ctx, stamp, ox, oy, pal) {
+  for (let y = 0; y < stamp.length; y++) {
+    const row = stamp[y];
+    for (let x = 0; x < row.length; x++) {
+      const c = pal[row[x]];
+      if (c) {
+        ctx.fillStyle = c;
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+    }
+  }
+}
+
+function drawBongoKeyboard(ctx, pal) {
+  // Crisp parallel slanted mechanical keyboard: exact 1:4 slope, clean closed outline,
+  // wide white keycaps with subtle light-gray grid and bottom spacebar.
+  const startX = 3;
+  const startY = 11;
+  const len = 24;
+  const depth = 7; // 0=top border, 1..2=top keys, 3=row line, 4=bottom keys, 5=3D lip, 6=bottom border
+
+  for (let u = 0; u < len; u++) {
+    const slopeY = Math.floor(u / 4);
+    for (let v = 0; v < depth; v++) {
+      const skewX = v >= 3 ? -1 : 0;
+      const px = startX + u + skewX;
+      const py = startY + slopeY + v;
+      let color;
+      if (v === 0 || v === depth - 1 || u === 0 || u === len - 1) {
+        color = pal.o;
+      } else if (v === depth - 2) {
+        color = pal.g; // clean 1px 3D keyboard front bevel
+      } else if (v === 3) {
+        color = pal.kgrid; // subtle horizontal row divider
+      } else if (v === 4 && u >= 7 && u <= 16) {
+        color = pal.d; // crisp spacebar
+      } else if (u % 4 === 0) {
+        color = pal.kgrid; // clean wide keycap dividers
+      } else {
+        color = pal.d;
+      }
+      ctx.fillStyle = color;
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+}
+
+function drawBongoDome(ctx, pal) {
+  // Smooth tilted Bongo Cat dome with integrated left & right ears (no seam lines)
+  const domeRows = [
+    [1,  '.............oo..........'],
+    [2,  '............offo.........'],
+    [3,  '..........oofssfoo.......'],
+    [4,  '........ooffsfffffoo..oo.'],
+    [5,  '.......offffffffffffooffo'],
+    [6,  '......offfffffffffffffffo'],
+    [7,  '.....offffffffffffffffffo'],
+    [8,  '....offfffffffffffffffffo'],
+    [9,  '...offffffffffffffffffffo'],
+    [10, '...offffffffffffffffffffo'],
+    [11, '..offfffffffffffffffffffo'],
+    [12, '..offfffffffffffffffffffo'],
+    [13, '..offfffffffffffffffffffo'],
+    [14, '..offfffffffffffffffffffo'],
+    [15, '..offfffffffffffffffffffo'],
+    [16, '..offfffffffffffffffffffo'],
+  ];
+
+  for (const [y, row] of domeRows) {
+    for (let i = 0; i < row.length; i++) {
+      const ch = row[i];
+      if (ch === '.') continue;
+      const x = 4 + i;
+      if (y > deskY(x)) continue;
+      const color = pal[ch];
+      if (color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Wide-set dot eyes + crisp tilted 'ω' mouth with clean space from paws
+  ctx.fillStyle = pal.k;
+  // Left eye (2x2)
+  ctx.fillRect(12, 8, 2, 2);
+  // Cute 'ω' mouth centered between eyes
+  ctx.fillRect(15, 9, 1, 1);
+  ctx.fillRect(16, 10, 1, 1);
+  ctx.fillRect(17, 9, 1, 1);
+  ctx.fillRect(18, 10, 1, 1);
+  ctx.fillRect(19, 9, 1, 1);
+  // Right eye (2x2, tilted lower matching desk slope)
+  ctx.fillRect(21, 10, 2, 2);
+}
 
 function getBongoSprite(frameName, cat) {
   const key = `${cat.id}:${frameName}`;
@@ -397,19 +450,47 @@ function getBongoSprite(frameName, cat) {
   off.width = BONGO_W;
   off.height = BONGO_H;
   const octx = off.getContext('2d');
-  const grid = BONGO_FRAMES[frameName] ?? BONGO_FRAMES.rest;
-  const pal = { ...BONGO_EXTRAS, ...cat.palette };
+  const pal = {
+    d: '#ffffff',
+    g: '#b4becc',
+    kgrid: '#cfd7e3',
+    p: '#f0943b',
+    ...cat.palette,
+  };
 
-  for (let y = 0; y < grid.length; y++) {
-    const row = grid[y];
-    for (let x = 0; x < row.length; x++) {
-      const color = pal[row[x]];
-      if (color) {
-        octx.fillStyle = color;
-        octx.fillRect(x, y, 1, 1);
-      }
-    }
+  // 1. Cat dome behind desk
+  drawBongoDome(octx, pal);
+
+  // 2. Clean 1:4 slanted desk line flush with keyboard & coffee cup
+  octx.fillStyle = pal.o;
+  for (let x = 2; x < 34; x++) {
+    octx.fillRect(x, deskY(x), 1, 1);
   }
+
+  // 3. Crisp parallel slanted mechanical keyboard
+  drawBongoKeyboard(octx, pal);
+
+  // 4. Paws (alternating key-slaps vs raised pink toe beans)
+  if (frameName === 'left') {
+    paintStamp(octx, STAMP_PAW_DOWN_L, 5, 10, pal);
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 24, 10, pal);
+    octx.fillStyle = pal.p;
+    octx.fillRect(3, 9, 1, 1);
+    octx.fillRect(2, 11, 1, 1);
+  } else if (frameName === 'right') {
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 5, 6, pal);
+    paintStamp(octx, STAMP_PAW_DOWN_R, 19, 13, pal);
+    octx.fillStyle = pal.p;
+    octx.fillRect(27, 13, 1, 1);
+    octx.fillRect(28, 15, 1, 1);
+  } else {
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 5, 6, pal);
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 24, 10, pal);
+  }
+
+  // 5. Cute takeaway coffee cup perched on bottom-right of desk
+  paintStamp(octx, STAMP_CUP, 31, 14, pal);
+
   bongoCache.set(key, off);
   return off;
 }
