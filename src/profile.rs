@@ -236,7 +236,8 @@ pub async fn post_link(
         return Err(res);
     }
 
-    let (pid, new_token) = match db.link_sync_code(&req.sync_code) {
+    let old_token = extract_session_token(&headers);
+    let (pid, new_token) = match db.link_sync_code(&req.sync_code, old_token.as_deref()) {
         Ok(pair) => pair,
         Err(msg) => {
             limiter.record_failure(&ip, now);
@@ -499,10 +500,10 @@ mod tests {
         assert!(!db.get_profile(&pid, db::utc_days_now()).unwrap().is_synced);
 
         let code = db.generate_sync_code(&pid).unwrap();
-        let (_, tok2) = db.link_sync_code(&code).unwrap();
+        let (_, tok2) = db.link_sync_code(&code, None).unwrap();
         let p_before = db.get_profile(&pid, db::utc_days_now()).unwrap();
         assert!(p_before.is_synced);
-        assert_eq!(p_before.linked_devices, 2);
+        assert_eq!(db.session_count(&pid), 2);
 
         let app = crate::build_app(
             Arc::new(crate::runs::RunStore::new()),
@@ -534,6 +535,38 @@ mod tests {
         // Device 2 logged out, device 1 remains active!
         assert!(db.resolve_session(&tok2).is_none());
         assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
-        assert_eq!(db.get_profile(&pid, db::utc_days_now()).unwrap().linked_devices, 1);
+        assert_eq!(db.session_count(&pid), 1);
+    }
+
+    #[tokio::test]
+    async fn relinking_replaces_existing_browser_session_instead_of_orphaning() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, tok1) = db.create_guest().unwrap();
+        let code = db.generate_sync_code(&pid).unwrap();
+
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/link")
+                    .header("content-type", "application/json")
+                    .header(COOKIE, format!("neko_session={tok1}"))
+                    .body(Body::from(format!(r#"{{"sync_code":"{code}"}}"#)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // Old browser cookie should be replaced, leaving 1 session instead of 2
+        assert!(db.resolve_session(&tok1).is_none());
+        assert_eq!(db.session_count(&pid), 1);
     }
 }

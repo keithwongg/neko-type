@@ -70,9 +70,8 @@ export function createStatsController({ onProfileRefresh }) {
     profileSubEl.textContent = `${cat.name} equipped · 🔥 ${profile.streak_days}d streak (best ${profile.best_streak}d) · ${profile.cats.length} cats`;
 
     const synced = Boolean(profile.is_synced);
-    const devCount = profile.linked_devices || 1;
     syncedBadgeEl.hidden = !synced;
-    syncedBadgeEl.textContent = `✓ synced · ${devCount} device${devCount === 1 ? '' : 's'}`;
+    syncedBadgeEl.textContent = '✓ synced';
     logoutBtn.hidden = !synced;
     linkRowEl.hidden = synced;
     genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';

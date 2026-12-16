@@ -116,7 +116,6 @@ pub struct ProfilePayload {
     pub total_runs: u32,
     pub best_wpm: u32,
     pub is_synced: bool,
-    pub linked_devices: u32,
     pub cats: Vec<OwnedCat>,
     pub owned_decor: HashMap<String, u32>,
     pub owned_walls: Vec<String>,
@@ -313,6 +312,17 @@ impl Db {
         let _ = conn.execute("DELETE FROM sessions WHERE token_hash = ?1", params![hash]);
     }
 
+    #[cfg(test)]
+    pub fn session_count(&self, player_id: &str) -> u32 {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT COUNT(*) FROM sessions WHERE player_id = ?1",
+            params![player_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0)
+    }
+
     pub fn create_guest(&self) -> Result<(String, String), &'static str> {
         let player_id = gen_hex_token(16);
         let raw_token = gen_hex_token(32);
@@ -427,14 +437,6 @@ impl Db {
             )
             .map_err(|_| "player not found")?;
 
-        let linked_devices: u32 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sessions WHERE player_id = ?1",
-                params![player_id],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
-
         let daily_claimed_today = row.last_daily_date.as_deref() == Some(today.as_str());
         let streak_days = match row.last_daily_date.as_deref() {
             Some(d) if d == today || d == yesterday => row.stored_streak,
@@ -510,7 +512,6 @@ impl Db {
             total_runs: row.total_runs,
             best_wpm: row.best_wpm,
             is_synced: row.has_sync,
-            linked_devices,
             cats,
             owned_decor,
             owned_walls,
@@ -574,7 +575,11 @@ impl Db {
         Ok(code)
     }
 
-    pub fn link_sync_code(&self, raw_code: &str) -> Result<(String, String), &'static str> {
+    pub fn link_sync_code(
+        &self,
+        raw_code: &str,
+        replace_token: Option<&str>,
+    ) -> Result<(String, String), &'static str> {
         let norm = raw_code.trim().to_ascii_uppercase();
         if norm.len() < 8 {
             return Err("invalid sync code");
@@ -598,6 +603,11 @@ impl Db {
             .optional()
             .map_err(|_| "db query failed")?
             .ok_or("invalid sync code")?;
+
+        if let Some(old_tok) = replace_token {
+            let old_hash = sha256_hex(old_tok);
+            let _ = tx.execute("DELETE FROM sessions WHERE token_hash = ?1", params![old_hash]);
+        }
 
         tx.execute(
             "INSERT INTO sessions (token_hash, player_id, created_at) VALUES (?1, ?2, ?3)",
@@ -1238,11 +1248,11 @@ mod tests {
         let code = db.generate_sync_code(&pid).unwrap();
         assert!(code.starts_with("NEKO-"));
         assert_eq!(code.len(), 24); // NEKO-XXXX-XXXX-XXXX-XXXX
-        let (pid2, tok2) = db.link_sync_code(&code.to_lowercase()).unwrap();
+        let (pid2, tok2) = db.link_sync_code(&code.to_lowercase(), None).unwrap();
         assert_eq!(pid2, pid);
         assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
         assert_eq!(db.resolve_session(&tok2).as_deref(), Some(pid.as_str()));
-        assert!(db.link_sync_code("NEKO-XXXX-XXXX-XXXX-XXXX").is_err());
+        assert!(db.link_sync_code("NEKO-XXXX-XXXX-XXXX-XXXX", None).is_err());
     }
 
     fn log(source: &'static str, duration_secs: u16, net_wpm: u32, accuracy: f64) -> RunLogInput<'static> {

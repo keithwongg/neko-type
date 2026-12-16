@@ -48,10 +48,9 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
 
     // Daily streak bar & sync status
     const synced = Boolean(profile.is_synced);
-    const devCount = profile.linked_devices || 1;
     openSyncBtn.textContent = synced ? '✓ synced' : 'sync device';
     syncedRowEl.hidden = !synced;
-    syncedBadgeEl.textContent = `✓ synced · ${devCount} device${devCount === 1 ? '' : 's'}`;
+    syncedBadgeEl.textContent = '✓ synced';
     linkRowEl.hidden = synced;
     genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';
 
