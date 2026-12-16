@@ -67,7 +67,8 @@ fn gen_sync_code() -> String {
             .map(|_| SYNC_ALPHABET[rng.gen_range(0..SYNC_ALPHABET.len())] as char)
             .collect()
     };
-    format!("NEKO-{}-{}-{}", chunk(), chunk(), chunk())
+    // 16 chars from 32-char alphabet = 2^80 (~1.2e24) keyspace
+    format!("NEKO-{}-{}-{}-{}", chunk(), chunk(), chunk(), chunk())
 }
 
 fn sanitize_nickname(raw: &str) -> String {
@@ -147,6 +148,46 @@ pub struct GachaPullResponse {
     pub total_refund: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RunLogInput<'a> {
+    pub source: &'a str,
+    pub duration_secs: u16,
+    pub net_wpm: u32,
+    pub raw_wpm: u32,
+    pub accuracy: f64,
+    pub laps: f64,
+    pub cat_id: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RunHistoryRow {
+    pub id: i64,
+    pub source: String,
+    pub duration_secs: u16,
+    pub net_wpm: u32,
+    pub raw_wpm: u32,
+    pub accuracy: f64,
+    pub laps: f64,
+    pub cat_id: String,
+    pub points_awarded: u32,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StatsSummary {
+    pub total_runs: u32,
+    pub best_wpm: u32,
+    pub avg_wpm: f64,
+    pub avg_accuracy: f64,
+    pub recent_10_avg_wpm: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StatsPayload {
+    pub summary: StatsSummary,
+    pub runs: Vec<RunHistoryRow>,
+}
+
 // ponytail: single Mutex<Connection> over WAL SQLite; swap to connection pool only if write contention appears
 pub struct Db {
     conn: Mutex<Connection>,
@@ -201,6 +242,23 @@ CREATE TABLE IF NOT EXISTS house_placements (
     gy        INTEGER NOT NULL,
     UNIQUE (player_id, zone, gx, gy)
 );
+
+CREATE TABLE IF NOT EXISTS run_history (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id      TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    source         TEXT NOT NULL CHECK (source IN ('solo', 'battle')),
+    duration_secs  INTEGER NOT NULL,
+    net_wpm        INTEGER NOT NULL,
+    raw_wpm        INTEGER NOT NULL,
+    accuracy       REAL NOT NULL,
+    laps           REAL NOT NULL,
+    cat_id         TEXT NOT NULL,
+    points_awarded INTEGER NOT NULL,
+    created_at     INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_history_player_time
+    ON run_history (player_id, created_at DESC, id DESC);
 "#;
 
 impl Db {
@@ -534,46 +592,77 @@ impl Db {
         &self,
         player_id: &str,
         base_points: u32,
-        net_wpm: u32,
-        accuracy: f64,
+        log: RunLogInput<'_>,
         today_days: i64,
     ) -> Result<RewardOutcome, &'static str> {
         let today = format_utc_date(today_days);
         let yesterday = format_utc_date(today_days - 1);
+        let now_secs = unix_secs_now();
 
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
 
-        let (points, house_tier, stored_streak, best_streak, last_daily_date, total_runs, best_wpm): (
-            u32,
-            u8,
-            u32,
-            u32,
-            Option<String>,
-            u32,
-            u32,
-        ) = tx
+        struct RewardRow {
+            points: u32,
+            house_tier: u8,
+            active_cat_id: String,
+            stored_streak: u32,
+            best_streak: u32,
+            last_daily_date: Option<String>,
+            total_runs: u32,
+            best_wpm: u32,
+        }
+
+        let p = tx
             .query_row(
-                "SELECT points, house_tier, streak_days, best_streak, last_daily_date, total_runs, best_wpm
+                "SELECT points, house_tier, active_cat_id, streak_days, best_streak, last_daily_date, total_runs, best_wpm
                  FROM players WHERE id = ?1",
                 params![player_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+                |r| {
+                    Ok(RewardRow {
+                        points: r.get(0)?,
+                        house_tier: r.get(1)?,
+                        active_cat_id: r.get(2)?,
+                        stored_streak: r.get(3)?,
+                        best_streak: r.get(4)?,
+                        last_daily_date: r.get(5)?,
+                        total_runs: r.get(6)?,
+                        best_wpm: r.get(7)?,
+                    })
+                },
             )
             .map_err(|_| "player not found")?;
 
-        let eligible = base_points > 0 && net_wpm > 0 && accuracy >= 50.0;
+        let logged_cat = log.cat_id.unwrap_or(&p.active_cat_id);
+        let eligible = base_points > 0 && log.net_wpm > 0 && log.accuracy >= 50.0;
         if !eligible {
-            let eff_streak = match last_daily_date.as_deref() {
-                Some(d) if d == today || d == yesterday => stored_streak,
+            let eff_streak = match p.last_daily_date.as_deref() {
+                Some(d) if d == today || d == yesterday => p.stored_streak,
                 _ => 0,
             };
             tx.execute(
                 "UPDATE players SET total_runs = ?1 WHERE id = ?2",
-                params![total_runs.saturating_add(1), player_id],
+                params![p.total_runs.saturating_add(1), player_id],
             )
             .map_err(|_| "db update failed")?;
+            tx.execute(
+                "INSERT INTO run_history (player_id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+                params![
+                    player_id,
+                    log.source,
+                    log.duration_secs,
+                    log.net_wpm,
+                    log.raw_wpm,
+                    log.accuracy,
+                    log.laps,
+                    logged_cat,
+                    now_secs
+                ],
+            )
+            .map_err(|_| "db insert history failed")?;
             tx.commit().map_err(|_| "db commit failed")?;
             return Ok(RewardOutcome {
                 points_awarded: 0,
@@ -581,7 +670,7 @@ impl Db {
                 house_bonus_points: 0,
                 daily_bonus_points: 0,
                 streak_days: eff_streak,
-                total_points: points,
+                total_points: p.points,
             });
         }
 
@@ -603,27 +692,27 @@ impl Db {
             list
         };
 
-        let house_bonus_pct = compute_house_bonus_pct(&in_house_cats, house_tier);
+        let house_bonus_pct = compute_house_bonus_pct(&in_house_cats, p.house_tier);
         let house_bonus_points =
             (f64::from(base_points) * (f64::from(house_bonus_pct) / 100.0)).round() as u32;
 
         let (new_streak, new_best_streak, daily_bonus_points, new_daily_date) =
-            if last_daily_date.as_deref() == Some(today.as_str()) {
-                (stored_streak, best_streak, 0, today)
+            if p.last_daily_date.as_deref() == Some(today.as_str()) {
+                (p.stored_streak, p.best_streak, 0, today)
             } else {
-                let s = if last_daily_date.as_deref() == Some(yesterday.as_str()) {
-                    stored_streak.saturating_add(1)
+                let s = if p.last_daily_date.as_deref() == Some(yesterday.as_str()) {
+                    p.stored_streak.saturating_add(1)
                 } else {
                     1
                 };
                 let bonus = (30u32.saturating_add(s.saturating_sub(1).saturating_mul(15))).min(150);
-                (s, best_streak.max(s), bonus, today)
+                (s, p.best_streak.max(s), bonus, today)
             };
 
         let points_awarded = base_points
             .saturating_add(house_bonus_points)
             .saturating_add(daily_bonus_points);
-        let new_points = points.saturating_add(points_awarded);
+        let new_points = p.points.saturating_add(points_awarded);
 
         tx.execute(
             "UPDATE players
@@ -635,12 +724,30 @@ impl Db {
                 new_streak,
                 new_best_streak,
                 new_daily_date,
-                total_runs.saturating_add(1),
-                best_wpm.max(net_wpm),
+                p.total_runs.saturating_add(1),
+                p.best_wpm.max(log.net_wpm),
                 player_id
             ],
         )
         .map_err(|_| "db update failed")?;
+
+        tx.execute(
+            "INSERT INTO run_history (player_id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                player_id,
+                log.source,
+                log.duration_secs,
+                log.net_wpm,
+                log.raw_wpm,
+                log.accuracy,
+                log.laps,
+                logged_cat,
+                points_awarded,
+                now_secs
+            ],
+        )
+        .map_err(|_| "db insert history failed")?;
         tx.commit().map_err(|_| "db commit failed")?;
 
         Ok(RewardOutcome {
@@ -650,6 +757,79 @@ impl Db {
             daily_bonus_points,
             streak_days: new_streak,
             total_points: new_points,
+        })
+    }
+
+    pub fn get_stats(
+        &self,
+        player_id: &str,
+        duration_filter: Option<u16>,
+        source_filter: Option<&str>,
+    ) -> Result<StatsPayload, &'static str> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let dur_param: i64 = duration_filter.map(i64::from).unwrap_or(0);
+        let src_param: &str = source_filter.unwrap_or("");
+
+        let (total_runs, best_wpm, avg_wpm, avg_accuracy): (u32, u32, f64, f64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(MAX(net_wpm), 0), COALESCE(AVG(net_wpm), 0.0), COALESCE(AVG(accuracy), 0.0)
+                 FROM run_history
+                 WHERE player_id = ?1
+                   AND (?2 = 0 OR duration_secs = ?2)
+                   AND (?3 = '' OR source = ?3)",
+                params![player_id, dur_param, src_param],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|_| "stats query failed")?;
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
+                 FROM run_history
+                 WHERE player_id = ?1
+                   AND (?2 = 0 OR duration_secs = ?2)
+                   AND (?3 = '' OR source = ?3)
+                 ORDER BY id DESC
+                 LIMIT 100",
+            )
+            .map_err(|_| "stats query failed")?;
+
+        let runs: Vec<RunHistoryRow> = stmt
+            .query_map(params![player_id, dur_param, src_param], |r| {
+                Ok(RunHistoryRow {
+                    id: r.get(0)?,
+                    source: r.get(1)?,
+                    duration_secs: r.get(2)?,
+                    net_wpm: r.get(3)?,
+                    raw_wpm: r.get(4)?,
+                    accuracy: r.get(5)?,
+                    laps: r.get(6)?,
+                    cat_id: r.get(7)?,
+                    points_awarded: r.get(8)?,
+                    created_at: r.get(9)?,
+                })
+            })
+            .map_err(|_| "stats query failed")?
+            .filter_map(Result::ok)
+            .collect();
+
+        let recent_count = runs.len().min(10);
+        let recent_10_avg_wpm = if recent_count == 0 {
+            0.0
+        } else {
+            let sum: u32 = runs.iter().take(recent_count).map(|r| r.net_wpm).sum();
+            ((f64::from(sum) / recent_count as f64) * 10.0).round() / 10.0
+        };
+
+        Ok(StatsPayload {
+            summary: StatsSummary {
+                total_runs,
+                best_wpm,
+                avg_wpm: (avg_wpm * 10.0).round() / 10.0,
+                avg_accuracy: (avg_accuracy * 10.0).round() / 10.0,
+                recent_10_avg_wpm,
+            },
+            runs,
         })
     }
 
@@ -1033,40 +1213,53 @@ mod tests {
         assert_eq!(prof.house_bonus_pct, 1);
         assert_eq!(prof.placements.len(), 2);
 
-        // Generate sync code and link a second device without invalidating session 1
+        // Generate 16-char sync code and link a second device without invalidating session 1
         let code = db.generate_sync_code(&pid).unwrap();
         assert!(code.starts_with("NEKO-"));
+        assert_eq!(code.len(), 24); // NEKO-XXXX-XXXX-XXXX-XXXX
         let (pid2, tok2) = db.link_sync_code(&code.to_lowercase()).unwrap();
         assert_eq!(pid2, pid);
         assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
         assert_eq!(db.resolve_session(&tok2).as_deref(), Some(pid.as_str()));
-        assert!(db.link_sync_code("NEKO-XXXX-XXXX-XXXX").is_err());
+        assert!(db.link_sync_code("NEKO-XXXX-XXXX-XXXX-XXXX").is_err());
+    }
+
+    fn log(source: &'static str, duration_secs: u16, net_wpm: u32, accuracy: f64) -> RunLogInput<'static> {
+        RunLogInput {
+            source,
+            duration_secs,
+            net_wpm,
+            raw_wpm: net_wpm + 3,
+            accuracy,
+            laps: 1.2,
+            cat_id: None,
+        }
     }
 
     #[test]
-    fn rewards_apply_house_bonus_daily_streak_and_reset_on_missed_day() {
+    fn rewards_apply_house_bonus_daily_streak_and_log_filtered_stats() {
         let db = Db::open_in_memory().unwrap();
         let (pid, _) = db.create_guest().unwrap();
 
         // Day 1: 100 base + 1% house (1) + 30 daily = 131
-        let r1 = db.credit_run_reward(&pid, 100, 80, 96.0, 20_800).unwrap();
+        let r1 = db.credit_run_reward(&pid, 100, log("solo", 30, 80, 96.0), 20_800).unwrap();
         assert_eq!(r1.streak_days, 1);
         assert_eq!(r1.daily_bonus_points, 30);
         assert_eq!(r1.house_bonus_points, 1);
         assert_eq!(r1.points_awarded, 131);
 
-        // Same day repeat run: no duplicate daily bonus
-        let r1b = db.credit_run_reward(&pid, 100, 85, 98.0, 20_800).unwrap();
+        // Same day repeat run (60s battle): no duplicate daily bonus
+        let r1b = db.credit_run_reward(&pid, 100, log("battle", 60, 85, 98.0), 20_800).unwrap();
         assert_eq!(r1b.daily_bonus_points, 0);
         assert_eq!(r1b.streak_days, 1);
 
         // Day 2 consecutive: streak 2, +45 daily bonus
-        let r2 = db.credit_run_reward(&pid, 100, 90, 99.0, 20_801).unwrap();
+        let r2 = db.credit_run_reward(&pid, 100, log("solo", 30, 90, 99.0), 20_801).unwrap();
         assert_eq!(r2.streak_days, 2);
         assert_eq!(r2.daily_bonus_points, 45);
 
         // Low-accuracy run does not trigger daily or award points
-        let bad = db.credit_run_reward(&pid, 0, 10, 35.0, 20_802).unwrap();
+        let bad = db.credit_run_reward(&pid, 0, log("solo", 30, 10, 35.0), 20_802).unwrap();
         assert_eq!(bad.points_awarded, 0);
         assert_eq!(bad.daily_bonus_points, 0);
 
@@ -1077,9 +1270,19 @@ mod tests {
         assert!(!stale.daily_claimed_today);
 
         // Next valid run resets streak back to 1
-        let r3 = db.credit_run_reward(&pid, 50, 70, 95.0, 20_804).unwrap();
+        let r3 = db.credit_run_reward(&pid, 50, log("solo", 60, 70, 95.0), 20_804).unwrap();
         assert_eq!(r3.streak_days, 1);
         assert_eq!(r3.daily_bonus_points, 30);
+
+        // Filtered stats check
+        let all = db.get_stats(&pid, None, None).unwrap();
+        assert_eq!(all.summary.total_runs, 5);
+        assert_eq!(all.summary.best_wpm, 90);
+        let battle_only = db.get_stats(&pid, None, Some("battle")).unwrap();
+        assert_eq!(battle_only.summary.total_runs, 1);
+        assert_eq!(battle_only.runs[0].net_wpm, 85);
+        let only_60 = db.get_stats(&pid, Some(60), None).unwrap();
+        assert_eq!(only_60.summary.total_runs, 2);
     }
 
     #[test]
@@ -1092,8 +1295,8 @@ mod tests {
         let p1 = db.pull_gacha(&pid, 1).unwrap();
         assert_eq!(p1.pulls.len(), 1);
 
-        // Fund player to test 5x pull, upgrade, decor buy & layout bounds
-        db.credit_run_reward(&pid, 1000, 90, 99.0, 20_800).unwrap();
+        // Fund player with enough points even when 0 gacha duplicates refund
+        db.credit_run_reward(&pid, 1500, log("solo", 30, 90, 99.0), 20_800).unwrap();
         let p5 = db.pull_gacha(&pid, 5).unwrap();
         assert_eq!(p5.pulls.len(), 5);
         assert!(p5.pulls.iter().any(|c| c.rarity != Rarity::Common));

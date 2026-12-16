@@ -436,8 +436,15 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
                     if let Ok(outcome) = db.credit_run_reward(
                         pid,
                         s.points_preview,
-                        s.net_wpm,
-                        s.accuracy,
+                        db::RunLogInput {
+                            source: "battle",
+                            duration_secs: inner.duration_secs,
+                            net_wpm: s.net_wpm,
+                            raw_wpm: s.raw_wpm,
+                            accuracy: s.accuracy,
+                            laps: s.laps,
+                            cat_id: Some(&s.cat_id),
+                        },
                         today_days,
                     ) {
                         s.points_preview = outcome.points_awarded;

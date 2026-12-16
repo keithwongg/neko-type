@@ -1,8 +1,11 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use axum::extract::State;
-use axum::http::header::{COOKIE, SET_COOKIE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Query, State};
+use axum::http::header::{COOKIE, RETRY_AFTER, SET_COOKIE};
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -11,6 +14,59 @@ use crate::catalog;
 use crate::db::{self, Db, Placement};
 
 const SESSION_COOKIE: &str = "neko_session";
+const LINK_WINDOW: Duration = Duration::from_secs(300);
+const LINK_MAX_FAILURES: usize = 5;
+const LINK_MAX_TRACKED_IPS: usize = 10_000;
+
+// ponytail: in-memory per-IP rate limiter for /api/profile/link; move to Redis/edge WAF only if multi-instance
+pub struct LinkRateLimiter {
+    buckets: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl LinkRateLimiter {
+    pub fn new() -> Self {
+        Self {
+            buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn retry_after_secs(&self, ip: &str, now: Instant) -> Option<u64> {
+        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = map.get_mut(ip)?;
+        entries.retain(|t| now.saturating_duration_since(*t) < LINK_WINDOW);
+        if entries.len() >= LINK_MAX_FAILURES {
+            let oldest = entries[0];
+            let rem = LINK_WINDOW.saturating_sub(now.saturating_duration_since(oldest));
+            return Some(rem.as_secs().max(1));
+        }
+        None
+    }
+
+    pub fn record_failure(&self, ip: &str, now: Instant) {
+        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= LINK_MAX_TRACKED_IPS {
+            map.retain(|_, v| {
+                v.retain(|t| now.saturating_duration_since(*t) < LINK_WINDOW);
+                !v.is_empty()
+            });
+        }
+        let entries = map.entry(ip.to_string()).or_default();
+        entries.retain(|t| now.saturating_duration_since(*t) < LINK_WINDOW);
+        entries.push(now);
+    }
+}
+
+fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = xff.split(',').next().map(str::trim) {
+            if !first.is_empty() && first.len() <= 64 {
+                return first.to_string();
+            }
+        }
+    }
+    peer.map(|a| a.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
 
 pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(COOKIE)?.to_str().ok()?;
@@ -124,21 +180,72 @@ pub async fn post_sync_code(
 }
 
 #[derive(Deserialize)]
+pub struct StatsQuery {
+    duration: Option<String>,
+    source: Option<String>,
+}
+
+pub async fn get_stats(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+    Query(q): Query<StatsQuery>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let (pid, cookie) = ensure_player(&db, &headers)?;
+    let dur_filter = match q.duration.as_deref() {
+        Some("30") => Some(30),
+        Some("60") => Some(60),
+        _ => None,
+    };
+    let src_filter = match q.source.as_deref() {
+        Some("solo") => Some("solo"),
+        Some("battle") => Some("battle"),
+        _ => None,
+    };
+    let stats = db
+        .get_stats(&pid, dur_filter, src_filter)
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    Ok(with_optional_cookie(stats, cookie))
+}
+
+#[derive(Deserialize)]
 pub struct LinkSyncRequest {
     sync_code: String,
 }
 
 pub async fn post_link(
     State(db): State<Arc<Db>>,
+    State(limiter): State<Arc<LinkRateLimiter>>,
     headers: HeaderMap,
+    extensions: Extensions,
     Json(req): Json<LinkSyncRequest>,
-) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, new_token) = db
-        .link_sync_code(&req.sync_code)
-        .map_err(|msg| api_err(StatusCode::NOT_FOUND, msg))?;
+) -> Result<Response, Response> {
+    let now = Instant::now();
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let ip = client_ip(&headers, peer);
+    if let Some(retry_secs) = limiter.retry_after_secs(&ip, now) {
+        let mut res = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ApiError {
+                error: "too many invalid sync code attempts — try again in a few minutes",
+            }),
+        )
+            .into_response();
+        if let Ok(val) = HeaderValue::from_str(&retry_secs.to_string()) {
+            res.headers_mut().insert(RETRY_AFTER, val);
+        }
+        return Err(res);
+    }
+
+    let (pid, new_token) = match db.link_sync_code(&req.sync_code) {
+        Ok(pair) => pair,
+        Err(msg) => {
+            limiter.record_failure(&ip, now);
+            return Err(api_err(StatusCode::NOT_FOUND, msg).into_response());
+        }
+    };
     let profile = db
         .get_profile(&pid, db::utc_days_now())
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response())?;
     let cookie = build_session_cookie(&new_token, &headers);
     Ok(with_optional_cookie(profile, Some(cookie)))
 }
@@ -315,5 +422,54 @@ mod tests {
         assert_eq!(gacha_res.status(), StatusCode::OK);
         let body = to_bytes(gacha_res.into_body(), usize::MAX).await.unwrap();
         assert!(std::str::from_utf8(&body).unwrap().contains("pulls"));
+    }
+
+    #[tokio::test]
+    async fn link_endpoint_rate_limits_brute_force_attempts_per_ip() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            db,
+            "static",
+        );
+
+        // 5 invalid guesses from same IP -> 404, 6th -> 429 Too Many Requests
+        for attempt in 0..6 {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/profile/link")
+                        .header("content-type", "application/json")
+                        .header("x-forwarded-for", "203.0.113.42")
+                        .body(Body::from(r#"{"sync_code":"NEKO-AAAA-BBBB-CCCC-DDDD"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            if attempt < 5 {
+                assert_eq!(res.status(), StatusCode::NOT_FOUND);
+            } else {
+                assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+                assert!(res.headers().contains_key(RETRY_AFTER));
+            }
+        }
+
+        // Different IP is still allowed
+        let other = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/link")
+                    .header("content-type", "application/json")
+                    .header("x-forwarded-for", "203.0.113.99")
+                    .body(Body::from(r#"{"sync_code":"NEKO-AAAA-BBBB-CCCC-DDDD"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(other.status(), StatusCode::NOT_FOUND);
     }
 }

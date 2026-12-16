@@ -14,8 +14,9 @@
         <span class="brand-name">neko type</span>
       </div>
       <div class="topbar-meta">
-        <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak">🔥 0d</button>
+        <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & stats">🔥 0d</button>
         <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance">★ 100</button>
+        <button id="btn-open-guide" type="button" class="meta-pill guide-pill" title="How Neko Type works">?</button>
       </div>
       <div class="topbar-controls">
         <nav class="mode-toggle" aria-label="Game section">
@@ -23,6 +24,7 @@
           <button type="button" class="mode-pill" data-nav="battle" aria-pressed="false">battle</button>
           <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
           <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
+          <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">stats</button>
         </nav>
         <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
           <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
@@ -30,6 +32,61 @@
         </nav>
       </div>
     </header>
+
+    <!-- First-Visit Welcome & How-It-Works Landing Guide -->
+    <section id="landing-root" class="landing-root" hidden>
+      <div class="battle-panel landing-hero">
+        <div class="landing-hero-top">
+          <canvas id="landing-cat-canvas" class="landing-cat-canvas" aria-hidden="true"></canvas>
+          <div>
+            <span class="room-badge">WELCOME TO NEKO TYPE</span>
+            <h1 class="landing-title">Type fast, race cats, build a cozy cat house.</h1>
+            <p class="room-status">Zero sign-up required — jump straight in with 100 welcome Neko Points and your starter tabby Mochi.</p>
+          </div>
+        </div>
+
+        <div class="landing-cards">
+          <div class="landing-card">
+            <strong>1. Solo &amp; Bongo Cat</strong>
+            <p>Crisp 30s &amp; 1m typing tests. Watch your cat run laps around the track while Bongo Cat types along with every keystroke.</p>
+          </div>
+          <div class="landing-card">
+            <strong>2. Cat Battles + QR</strong>
+            <p>Race Nyan Cat rainbow sprints or oval Running Track battles. Public rooms fill with bots after 15s; private rooms have unlimited friends via link or QR code.</p>
+          </div>
+          <div class="landing-card">
+            <strong>3. Gacha, Streaks &amp; House</strong>
+            <p>Earn Neko Points &amp; daily streaks, roll 16 pixel cats with accessories, place cats in your house for bonus points, upgrade rooms, and decorate freely.</p>
+          </div>
+        </div>
+
+        <div class="landing-sync-callout">
+          <span class="room-badge">HOW SAVING WORKS (NO LOGIN NEEDED)</span>
+          <p class="landing-callout-text">
+            Your progress saves automatically to this browser via a private cookie — no email or password needed.
+            To move or back up your cats, house, and typing stats to another device, open <strong>Stats</strong> (or <strong>Gacha</strong>) and generate a secret 16-character <strong>Sync Code</strong> (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).
+            Treat your code like a private key: never share it publicly. Failed link attempts are rate-limited to block brute-force guessing.
+          </p>
+        </div>
+
+        <div class="landing-start-row">
+          <div class="landing-name-group">
+            <label class="field-label" for="landing-name-input">display name</label>
+            <input id="landing-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
+          </div>
+          <button id="btn-landing-start" type="button" class="btn-primary">start typing →</button>
+        </div>
+
+        <div class="landing-restore-block">
+          <button id="btn-landing-restore-toggle" type="button" class="btn-ghost">already have a sync code? restore on this device</button>
+          <div id="landing-restore-row" class="sync-row" hidden>
+            <input id="landing-sync-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
+            <button id="btn-landing-sync" type="button" class="btn-secondary">restore</button>
+          </div>
+          <p id="landing-sync-msg" class="room-status"></p>
+        </div>
+      </div>
+    </section>
 
     <!-- Solo training track -->
     <section id="solo-track-wrap" class="track-wrap" aria-label="Cat training track">
@@ -183,7 +240,7 @@
             <button id="btn-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
           </div>
           <div class="sync-row">
-            <input id="sync-link-input" class="text-input sync-input" type="text" maxlength="24" placeholder="NEKO-XXXX-XXXX-XXXX" />
+            <input id="sync-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
             <button id="btn-link-sync" type="button" class="btn-primary">link device</button>
           </div>
           <p id="sync-msg" class="room-status"></p>
@@ -264,6 +321,109 @@
 
         <div id="house-panel-shop" class="house-subpanel" hidden>
           <div id="house-shop-grid" class="shop-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Personal Stats, Display Name & Progress Chart -->
+    <section id="stats-root" class="stats-root" hidden>
+      <p id="stats-error" class="error-banner" hidden></p>
+
+      <div class="battle-panel profile-card">
+        <div class="profile-head">
+          <canvas id="profile-cat-canvas" class="landing-cat-canvas" aria-hidden="true"></canvas>
+          <div class="profile-head-meta">
+            <span class="room-badge">YOUR PROFILE</span>
+            <p id="profile-summary-sub" class="room-status">Mochi equipped · 🔥 0d streak</p>
+            <div class="profile-name-form">
+              <input id="profile-name-input" class="text-input" type="text" maxlength="16" placeholder="Display name" aria-label="Display name" />
+              <button id="btn-save-profile-name" type="button" class="btn-primary">save name</button>
+            </div>
+            <p id="profile-name-msg" class="room-status"></p>
+          </div>
+        </div>
+
+        <div class="sync-panel">
+          <span class="field-label">device sync code (keep private · rate-limited against brute force)</span>
+          <div class="sync-row">
+            <button id="stats-gen-sync" type="button" class="btn-secondary">generate sync code</button>
+            <code id="stats-sync-code" class="share-url sync-code" hidden></code>
+            <button id="stats-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
+          </div>
+          <div class="sync-row">
+            <input id="stats-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
+            <button id="stats-link-btn" type="button" class="btn-secondary">link another device</button>
+          </div>
+          <p id="stats-sync-msg" class="room-status"></p>
+        </div>
+      </div>
+
+      <div class="battle-panel">
+        <div class="waiting-header stats-filter-head">
+          <span class="room-badge">TYPING PROGRESS</span>
+          <div class="stats-filters">
+            <div class="mode-toggle" role="group" aria-label="Filter by duration">
+              <button type="button" class="mode-pill active" data-stats-dur="all" aria-pressed="true">all</button>
+              <button type="button" class="mode-pill" data-stats-dur="30" aria-pressed="false">30s</button>
+              <button type="button" class="mode-pill" data-stats-dur="60" aria-pressed="false">1m</button>
+            </div>
+            <div class="mode-toggle" role="group" aria-label="Filter by mode">
+              <button type="button" class="mode-pill active" data-stats-src="all" aria-pressed="true">all</button>
+              <button type="button" class="mode-pill" data-stats-src="solo" aria-pressed="false">solo</button>
+              <button type="button" class="mode-pill" data-stats-src="battle" aria-pressed="false">battle</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stats-kpi-grid">
+          <div class="kpi-box">
+            <span class="metric-label">tests</span>
+            <span id="kpi-total-runs" class="kpi-val">0</span>
+          </div>
+          <div class="kpi-box">
+            <span class="metric-label">best wpm</span>
+            <span id="kpi-best-wpm" class="kpi-val accent">0</span>
+          </div>
+          <div class="kpi-box">
+            <span class="metric-label">avg wpm</span>
+            <span id="kpi-avg-wpm" class="kpi-val">0.0</span>
+          </div>
+          <div class="kpi-box">
+            <span class="metric-label">last 10 avg</span>
+            <span id="kpi-recent-wpm" class="kpi-val">0.0</span>
+          </div>
+          <div class="kpi-box">
+            <span class="metric-label">avg acc</span>
+            <span id="kpi-avg-acc" class="kpi-val">0.0%</span>
+          </div>
+        </div>
+
+        <div class="chart-legend-row">
+          <span class="legend-item"><i class="legend-dot wpm"></i>Net WPM</span>
+          <span class="legend-item"><i class="legend-dot acc"></i>Accuracy %</span>
+          <span id="stats-chart-readout" class="chart-readout"></span>
+        </div>
+        <div id="stats-progress-chart" class="stats-progress-chart"></div>
+      </div>
+
+      <div class="battle-panel">
+        <span class="room-badge">TEST LOG (RECENT 100)</span>
+        <div class="log-table-wrap">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Mode</th>
+                <th>WPM</th>
+                <th>Raw</th>
+                <th>Acc</th>
+                <th>Cat</th>
+                <th>Points</th>
+              </tr>
+            </thead>
+            <tbody id="stats-log-body"></tbody>
+          </table>
+          <p id="stats-log-empty" class="room-status" hidden>No logged typing tests yet — complete a Solo or Battle test!</p>
         </div>
       </div>
     </section>

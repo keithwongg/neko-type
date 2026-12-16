@@ -217,8 +217,15 @@ pub async fn finish_run(
     if let Ok(outcome) = db.credit_run_reward(
         &pid,
         scored.points_preview,
-        scored.net_wpm,
-        scored.accuracy,
+        db::RunLogInput {
+            source: "solo",
+            duration_secs: record.duration_secs,
+            net_wpm: scored.net_wpm,
+            raw_wpm: scored.raw_wpm,
+            accuracy: scored.accuracy,
+            laps: scored.laps,
+            cat_id: None,
+        },
         db::utc_days_now(),
     ) {
         scored.points_awarded = outcome.points_awarded;
