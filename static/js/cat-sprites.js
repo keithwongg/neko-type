@@ -298,70 +298,91 @@ export function renderCatPreview(canvas, catOrId) {
   drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false });
 }
 
-// 24x16 procedural pixel Bongo Cat using the exact same cat palette.
-const BONGO_W = 24;
-const BONGO_H = 16;
+// 36x22 procedural pixel Bongo Keyboard Cat (slanted desk, keyboard, toe-bean paws & coffee cup)
+// tinted automatically with the active cat's exact palette.
+const BONGO_W = 36;
+const BONGO_H = 22;
 const BONGO_EXTRAS = {
-  d: '#f7e6c4', // bongo skin
-  m: '#c97b3c', // bongo wood
-  n: '#8f4f22', // bongo shadow
-  p: '#f0943b', // tap beat spark
+  d: '#ffffff', // keyboard keycaps & coffee cup body
+  g: '#aeb8c6', // keycap grid & coffee lid/sleeve
+  p: '#f0943b', // subtle keystroke tap spark
 };
 
 const BONGO_FRAMES = {
+  // Both paws raised with cute pink toe beans when idle / stopped typing
   rest: [
-    '.......o........o.......',
-    '......oeo......oeo......',
-    '.....ofssfoooosssfo.....',
-    '.....offfffffffffso.....',
-    '....offwkffffffwkffo....',
-    '....ofeffbbkkbbffefo....',
-    '..oo.offffbbbbffffo.oo..',
-    '.obbo.offbbbbbbffo.obbo.',
-    '.obbo..offbbbbffo..obbo.',
-    '..oo...offbbbbffo...oo..',
-    '.ooooo.oooooooooo.ooooo.',
-    'odddddo..........odddddo',
-    'ommmmmmo........ommmmmmo',
-    'onmmmmno........onmmmmno',
-    '.onnnno..........onnnno.',
-    '..oooo............oooo..',
+    '....................................',
+    '.............oo.....................',
+    '............offo....................',
+    '..........oofssfoo..................',
+    '........ooffsfffffoo...oo...........',
+    '.......offffffffffffsooffo..........',
+    '.....oooffffffffffffffffffo.........',
+    '....obebfoffkkffffffffffffo.........',
+    '...obebebfffkkffkfkfffffffo.........',
+    '...obeeebffffffffkoffoooffo.........',
+    '...obbbbbffffffffkkfobebbofo........',
+    '.oo.ooooooodddoooooobebebbo.........',
+    'oddoooo..odgddgdddoobeeebbo..ooooo..',
+    'odgddgdooodgddgddgdoobbbbo..ogggggo.',
+    '.oodgddgddgddgddgdddooooo..o.odddo.o',
+    '...oodgddgddgddgddgdddooo....ogggo..',
+    '.....oodgddgddgddgddgdddo....ogggo..',
+    '.......oodgddgddgddgdddo.....odddo..',
+    '.........oodgddgddgdddo.......ooo...',
+    '...........ooooooooooo..............',
+    '....................................',
+    '....................................',
   ],
+  // Left paw slaps down onto the keyboard while right paw lifts showing pink toe beans
   left: [
-    '.......o........o.......',
-    '......oeo......oeo......',
-    '.....ofssfoooosssfo.....',
-    '.....offfffffffffso.....',
-    '....offwkffffffwkffo....',
-    '....ofeffbbkkbbffefo....',
-    '..pp.offffbbbbffffo.oo..',
-    '.p..p.offbbbbbbffo.obbo.',
-    '.......offbbbbffo..obbo.',
-    '..oooo.offbbbbffo...oo..',
-    '.obbbo.oooooooooo.ooooo.',
-    'odbbddo..........odddddo',
-    'ommmmmmo........ommmmmmo',
-    'onmmmmno........onmmmmno',
-    '.onnnno..........onnnno.',
-    '..oooo............oooo..',
+    '....................................',
+    '.............oo.....................',
+    '............offo....................',
+    '..........oofssfoo..................',
+    '........ooffsfffffoo...oo...........',
+    '.......offffffffffffsooffo..........',
+    '......offfffffffffffffffffo.........',
+    '.....offffffkkffffffffffffo.........',
+    '....offfffffkkffkfkfffffffo.........',
+    '...offfffffffffffkoffoooffo.........',
+    '..p.offffffffffffkkfobebbofo........',
+    '.p.ooffffooooodddooobebebbo.........',
+    'oddooooooo.dgddgddoobeeebbo..ooooo..',
+    'odgddgdooodgddgddgdoobbbbo..ogggggo.',
+    '.oodgddgddgddgddgdddooooo..o.odddo.o',
+    '...oodgddgddgddgddgdddooo....ogggo..',
+    '.....oodgddgddgddgddgdddo....ogggo..',
+    '.......oodgddgddgddgdddo.....odddo..',
+    '.........oodgddgddgdddo.......ooo...',
+    '...........ooooooooooo..............',
+    '....................................',
+    '....................................',
   ],
+  // Right paw slaps down onto the keyboard while left paw lifts showing pink toe beans
   right: [
-    '.......o........o.......',
-    '......oeo......oeo......',
-    '.....ofssfoooosssfo.....',
-    '.....offfffffffffso.....',
-    '....offwkffffffwkffo....',
-    '....ofeffbbkkbbffefo....',
-    '..oo.offffbbbbffffo.pp..',
-    '.obbo.offbbbbbbffo.p..p.',
-    '.obbo..offbbbbffo.......',
-    '..oo...offbbbbffo.oooo..',
-    '.ooooo.oooooooooo.obbbo.',
-    'odddddo..........odbbddo',
-    'ommmmmmo........ommmmmmo',
-    'onmmmmno........onmmmmno',
-    '.onnnno..........onnnno.',
-    '..oooo............oooo..',
+    '....................................',
+    '.............oo.....................',
+    '............offo....................',
+    '..........oofssfoo..................',
+    '........ooffsfffffoo...oo...........',
+    '.......offffffffffffsooffo..........',
+    '.....oooffffffffffffffffffo.........',
+    '....obebfoffkkffffffffffffo.........',
+    '...obebebfffkkffkfkfffffffo.........',
+    '...obeeebffffffffkofffffffo.........',
+    '...obbbbbffffffffkkfffffffpo........',
+    '.oo.ooooooodddoooooffffffo.p........',
+    'oddoooo..odgddgdddooffffoo...ooooo..',
+    'odgddgdooodgddgddgdoooffoo..ogggggo.',
+    '.oodgddgddgddgddgdddooooo..o.odddo.o',
+    '...oodgddgddgddgddgdddooo....ogggo..',
+    '.....oodgddgddgddgddgdddo....ogggo..',
+    '.......oodgddgddgddgdddo.....odddo..',
+    '.........oodgddgddgdddo.......ooo...',
+    '...........ooooooooooo..............',
+    '....................................',
+    '....................................',
   ],
 };
 
