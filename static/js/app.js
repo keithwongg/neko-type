@@ -10,6 +10,7 @@ import { createHouseController } from './house.js';
 import { createStatsController } from './stats.js';
 
 const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
+const STORAGE_CB_MODE = 'neko_cb_mode';
 
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
@@ -31,6 +32,7 @@ const controlsRowEl = document.getElementById('controls-row');
 const durationNavEl = document.getElementById('duration-nav');
 const topPointsEl = document.getElementById('hud-top-points');
 const topStreakEl = document.getElementById('hud-top-streak');
+const cbToggleBtn = document.getElementById('btn-toggle-cb');
 const guideBtn = document.getElementById('btn-open-guide');
 const restartBtn = document.getElementById('restart-btn');
 const nextTestBtn = document.getElementById('next-test-btn');
@@ -954,6 +956,28 @@ for (const btn of modeButtons) {
     }
   });
 }
+
+function applyCbMode(enabled) {
+  document.body.classList.toggle('cb-mode', enabled);
+  cbToggleBtn.classList.toggle('active', enabled);
+  cbToggleBtn.setAttribute('aria-pressed', String(enabled));
+  cbToggleBtn.title = enabled
+    ? 'Color-Blind High-Contrast Mode: ON (click to disable)'
+    : 'Toggle Color-Blind / High-Contrast Mode';
+  try {
+    localStorage.setItem(STORAGE_CB_MODE, enabled ? '1' : '0');
+  } catch { /* ignore */ }
+}
+
+try {
+  applyCbMode(localStorage.getItem(STORAGE_CB_MODE) === '1');
+} catch {
+  applyCbMode(false);
+}
+
+cbToggleBtn.addEventListener('click', () => {
+  applyCbMode(!document.body.classList.contains('cb-mode'));
+});
 
 guideBtn.addEventListener('click', () => {
   switchNav(navMode === 'guide' ? 'solo' : 'guide');

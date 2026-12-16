@@ -4,18 +4,66 @@
   --surface: #fffaf2;
   --surface-2: #f4e9d8;
   --border: #4a3728;
-  --border-soft: #d9c7b0;
+  --border-soft: #d4c0a5;
   --shadow: #d5c1a7;
   --text: #2b1e16;
-  --muted: #b3a18f;
-  --subtle: #786352;
-  --accent: #d97736;
+  --muted: #8a7766;
+  --subtle: #665344;
+  --accent: #b85614;
+  --accent-hover: #a0480e;
   --accent-soft: #fce8d5;
-  --error: #c94a58;
-  --error-extra: #94323e;
-  --points: #3c7f49;
+  --error: #b42318;
+  --error-bg: #fde4e4;
+  --error-extra: #fffaf2;
+  --error-extra-bg: #991b1b;
+  --word-error-bg: rgba(180, 35, 24, 0.08);
+  --points: #2d6a39;
   --points-soft: #e3f2e5;
+  --focus-ring: #0b4ab8;
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Color-blind-safe & high-contrast mode (Okabe-Ito Blue / Vermilion palette: Protanopia, Deuteranopia & Tritanopia safe) */
+body.cb-mode {
+  --bg: #eef2f6;
+  --dot: #d0dae6;
+  --surface: #ffffff;
+  --surface-2: #e7eef6;
+  --border: #1a120b;
+  --border-soft: #94a3b8;
+  --shadow: #b6c4d4;
+  --text: #1a120b;
+  --muted: #6e635b;
+  --subtle: #475569;
+  --accent: #bf4e00;
+  --accent-hover: #9e3f00;
+  --accent-soft: #ffedd5;
+  --error: #0b4ab8;
+  --error-bg: #dbeafe;
+  --error-extra: #ffffff;
+  --error-extra-bg: #0b4ab8;
+  --word-error-bg: rgba(11, 74, 184, 0.12);
+  --points: #0d5e75;
+  --points-soft: #e0f2fe;
+  --focus-ring: #bf4e00;
+}
+
+/* High-contrast blue luminance ramp for streak heatmap in Color-Blind mode */
+body.cb-mode .hm-0, body.cb-mode .hm-swatch.hm-0 { fill: #e2e8f0; background: #e2e8f0; }
+body.cb-mode .hm-1, body.cb-mode .hm-swatch.hm-1 { fill: #93c5fd; background: #93c5fd; }
+body.cb-mode .hm-2, body.cb-mode .hm-swatch.hm-2 { fill: #3b82f6; background: #3b82f6; }
+body.cb-mode .hm-3, body.cb-mode .hm-swatch.hm-3 { fill: #1d4ed8; background: #1d4ed8; }
+body.cb-mode .hm-4, body.cb-mode .hm-swatch.hm-4 { fill: #172554; background: #172554; }
+body.cb-mode .caret { width: 4px; }
+body.cb-mode .chart-area { fill: rgba(191, 78, 0, 0.16); }
+body.cb-mode .chart-acc-line { opacity: 0.95; stroke-width: 2; }
+
+/* Consistent high-contrast keyboard focus ring */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 * {
@@ -474,28 +522,41 @@ body.is-typing .topbar {
 .word {
   position: relative;
   display: inline-block;
-  border-bottom: 2px solid transparent;
+  border-bottom: 2.5px solid transparent;
+  border-radius: 4px;
 }
 
 .word.word-error {
-  border-bottom-color: rgba(201, 74, 88, 0.6);
+  border-bottom: 2.5px dashed var(--error);
+  background: var(--word-error-bg);
 }
 
 .ch {
   color: var(--muted);
-  transition: color 70ms ease;
+  border-radius: 3px;
+  transition: color 70ms ease, background-color 70ms ease;
 }
 
 .ch.correct {
   color: var(--text);
 }
 
+/* Non-color cues (highlight pill + crisp bottom bar / strikethrough) ensure errors stay obvious in all forms of color blindness */
 .ch.incorrect {
   color: var(--error);
+  background: var(--error-bg);
+  box-shadow: inset 0 -2.5px 0 var(--error);
 }
 
 .ch.extra {
   color: var(--error-extra);
+  background: var(--error-extra-bg);
+  text-decoration: line-through 1.5px;
+}
+
+.ch.missed {
+  color: var(--error);
+  box-shadow: inset 0 -2px 0 var(--error);
 }
 
 .caret {
@@ -556,7 +617,7 @@ body.is-typing .controls-row {
 
 .shortcut-hint {
   font-size: 0.74rem;
-  color: var(--muted);
+  color: var(--subtle);
 }
 
 /* Battle panels */
@@ -686,7 +747,6 @@ body.is-typing .controls-row {
 }
 
 .text-input:focus {
-  outline: none;
   border-color: var(--accent);
 }
 
@@ -1026,8 +1086,12 @@ body.is-typing .controls-row {
 .error-banner {
   margin: 0;
   color: var(--error);
-  font-size: 0.88rem;
-  font-weight: 600;
+  background: var(--error-bg);
+  border-left: 3.5px solid var(--error);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.86rem;
+  font-weight: 700;
 }
 
 /* Buttons */
@@ -1057,7 +1121,6 @@ body.is-typing .controls-row {
   color: var(--text);
   background: var(--surface-2);
   border-color: var(--border);
-  outline: none;
 }
 
 .btn-primary {
@@ -1072,9 +1135,8 @@ body.is-typing .controls-row {
 
 .btn-primary:hover:not(:disabled),
 .btn-primary:focus-visible {
-  background: #e38240;
+  background: var(--accent-hover);
   transform: translate(-1px, -1px);
-  outline: none;
 }
 
 .btn-primary:active:not(:disabled) {
@@ -1153,8 +1215,8 @@ body.is-typing .controls-row {
 }
 
 .metric-sub {
-  font-size: 0.7rem;
-  color: var(--muted);
+  font-size: 0.72rem;
+  color: var(--subtle);
 }
 
 .results-chart {
@@ -1656,10 +1718,16 @@ body.is-typing .controls-row {
   letter-spacing: 0.04em;
 }
 
-.rarity-pill.rarity-common { background: #e8ded0; color: #635345; }
-.rarity-pill.rarity-rare { background: #dcebfa; color: #2b6cb0; }
+.rarity-pill.rarity-common { background: #e8ded0; color: #524337; }
+.rarity-pill.rarity-rare { background: #dcebfa; color: #1d4ed8; }
 .rarity-pill.rarity-epic { background: #efe3fc; color: #6b21a8; }
-.rarity-pill.rarity-legendary { background: #fef0c7; color: #9a6700; }
+.rarity-pill.rarity-legendary { background: #fef0c7; color: #854d0e; }
+
+/* Distinct geometric symbols so cat rarities never rely on color alone */
+.rarity-pill.rarity-common::before { content: '● '; }
+.rarity-pill.rarity-rare::before { content: '◆ '; }
+.rarity-pill.rarity-epic::before { content: '▲ '; }
+.rarity-pill.rarity-legendary::before { content: '★ '; }
 
 .cat-dex-grid {
   display: grid;
@@ -2096,7 +2164,7 @@ body.is-typing .controls-row {
 
 .legend-dot {
   display: inline-block;
-  width: 10px;
+  width: 14px;
   height: 3px;
   border-radius: 2px;
 }
@@ -2106,7 +2174,9 @@ body.is-typing .controls-row {
 }
 
 .legend-dot.acc {
-  background: var(--points);
+  height: 0;
+  border-top: 2.5px dashed var(--points);
+  background: transparent;
 }
 
 .chart-readout {
@@ -2480,6 +2550,24 @@ body.is-typing .controls-row {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.cb-pill.active {
+  background: var(--error);
+  color: #ffffff;
+  border-color: var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .gacha-flash-overlay {
+    display: none;
+  }
 }
 
 @media (max-width: 560px) {

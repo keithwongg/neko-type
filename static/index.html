@@ -17,6 +17,7 @@
         <div class="topbar-meta">
           <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile">🔥 0d</button>
           <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance">★ 100</button>
+          <button id="btn-toggle-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
           <button id="btn-open-guide" type="button" class="meta-pill guide-pill" title="How Neko Type works">?</button>
         </div>
       </div>
@@ -88,7 +89,7 @@
             <button id="btn-landing-backup-restore" type="button" class="btn-secondary">restore .neko.json</button>
             <input id="landing-backup-input" type="file" accept=".json,application/json" hidden />
           </div>
-          <p id="landing-sync-msg" class="room-status"></p>
+          <p id="landing-sync-msg" class="room-status" aria-live="polite"></p>
         </div>
       </div>
     </section>
@@ -128,7 +129,7 @@
 
     <!-- Battle root -->
     <section id="battle-root" class="battle-root" hidden>
-      <p id="battle-error" class="error-banner" hidden></p>
+      <p id="battle-error" class="error-banner" role="alert" hidden></p>
 
       <div id="battle-entry" class="battle-panel">
         <div class="battle-profile-row">
@@ -254,7 +255,7 @@
 
     <!-- Gacha & Cat Dex root -->
     <section id="gacha-root" class="gacha-root" hidden>
-      <p id="gacha-error" class="error-banner" hidden></p>
+      <p id="gacha-error" class="error-banner" role="alert" hidden></p>
 
       <div id="gacha-machine" class="battle-panel gacha-machine">
         <button id="btn-gacha-sfx" type="button" class="btn-ghost gacha-sfx-btn" aria-pressed="true" aria-label="Mute sound effects" title="Toggle sound effects"></button>
@@ -283,7 +284,7 @@
 
     <!-- Cats Wardrobe, Accessories & Per-Cat Stats root -->
     <section id="cats-root" class="cats-root" hidden>
-      <p id="cats-error" class="error-banner" hidden></p>
+      <p id="cats-error" class="error-banner" role="alert" hidden></p>
 
       <div id="cats-grid-view" class="battle-panel">
         <div class="waiting-header">
@@ -348,7 +349,7 @@
 
     <!-- Interactive Cat House root -->
     <section id="house-root" class="house-root" hidden>
-      <p id="house-error" class="error-banner" hidden></p>
+      <p id="house-error" class="error-banner" role="alert" hidden></p>
 
       <div class="house-stage-wrap track-wrap">
         <canvas id="house-canvas" class="house-canvas"></canvas>
@@ -409,7 +410,7 @@
 
     <!-- Personal Stats, Display Name & Progress Chart -->
     <section id="stats-root" class="stats-root" hidden>
-      <p id="stats-error" class="error-banner" hidden></p>
+      <p id="stats-error" class="error-banner" role="alert" hidden></p>
 
       <div class="battle-panel profile-card">
         <span class="room-badge profile-title-badge">YOUR PROFILE</span>
@@ -425,7 +426,7 @@
             </div>
           </div>
         </div>
-        <p id="profile-name-msg" class="room-status profile-name-msg" hidden></p>
+        <p id="profile-name-msg" class="room-status profile-name-msg" aria-live="polite" hidden></p>
 
         <div class="profile-streak-strip">
           <div class="streak-head-row">
@@ -458,7 +459,7 @@
             <button id="stats-restore-backup-btn" type="button" class="btn-secondary">restore backup</button>
             <input id="stats-restore-backup-input" type="file" accept=".json,application/json" hidden />
           </div>
-          <p id="stats-sync-msg" class="room-status"></p>
+          <p id="stats-sync-msg" class="room-status" aria-live="polite"></p>
         </div>
       </div>
 
@@ -533,7 +534,7 @@
     </section>
 
     <div class="error-row">
-      <p id="error-banner" class="error-banner" hidden></p>
+      <p id="error-banner" class="error-banner" role="alert" aria-live="assertive" hidden></p>
       <button id="retry-btn" type="button" class="btn-secondary" hidden>Retry</button>
     </div>
 

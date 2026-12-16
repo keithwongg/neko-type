@@ -91,7 +91,7 @@ export function createTypingView(els) {
           hasError = true;
         }
       } else {
-        span.className = 'ch';
+        span.className = isCompleted ? 'ch missed' : 'ch';
       }
     }
 
