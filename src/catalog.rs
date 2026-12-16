@@ -429,7 +429,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Milk-Tea Cafe Morning",
         subtitle: "A warm aroma wakes your cat for a big day ahead",
         theme: "cafe",
-        passage: "morning light spills across the milk tea cafe as steam curls from warm ceramic mugs your cat stretches on the oak counter spots a flaky butter croissant and trots through the open door into a bright quiet street ready to begin a gentle adventure",
+        passage: "Morning light spills across the milk-tea cafe as steam curls from warm ceramic mugs. Your cat stretches on the oak counter, spots a flaky butter croissant, and trots through the open door into a bright, quiet street - ready to begin a gentle adventure.",
         star2_wpm: 30,
         star2_acc: 88.0,
         star3_wpm: 45,
@@ -442,7 +442,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Sunlit Rooftop Dash",
         subtitle: "Leaping across warm terracotta tiles above the town",
         theme: "rooftop",
-        passage: "soft paws climb a narrow wooden ladder up to the sunlit rooftops warm orange tiles glow beneath the morning breeze while white chimney smoke drifts slowly across the blue sky your cat leaps cleanly from gable to gable chasing playful sparrows toward the garden hills",
+        passage: "Soft paws climb a narrow wooden ladder up to the sunlit rooftops. Warm orange tiles glow beneath the morning breeze, while white chimney smoke drifts slowly across the blue sky. Your cat leaps cleanly from gable to gable, chasing playful sparrows toward the garden hills.",
         star2_wpm: 35,
         star2_acc: 89.0,
         star3_wpm: 50,
@@ -455,7 +455,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Bamboo Tea Garden",
         subtitle: "Whispering emerald stalks and stepping stones over koi water",
         theme: "bamboo",
-        passage: "tall green bamboo sways softly in the cool hillside wind as leaves flutter down onto mossy garden stones your cat pauses beside a clear stone pond watches orange koi glide beneath rippling shadows and follows the fresh scent of roasted matcha along the winding trail",
+        passage: "Tall green bamboo sways softly in the cool hillside wind as leaves flutter down onto mossy garden stones. Your cat pauses beside a clear stone pond, watches orange koi glide beneath rippling shadows, and follows the fresh scent of roasted matcha along the winding trail.",
         star2_wpm: 40,
         star2_acc: 90.0,
         star3_wpm: 58,
@@ -468,7 +468,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Rainy Alley Fish Market",
         subtitle: "Silver raindrops tap tin awnings over cozy corner stalls",
         theme: "rain",
-        passage: "gentle silver rain begins to tap across the canvas awnings of the busy harbor market glowing shop windows reflect in dark stone puddles while friendly vendors toss fresh snacks near the dry steps your cat darts lightly between bright umbrellas without getting a single paw wet",
+        passage: "Gentle silver rain begins to tap across the canvas awnings of the busy harbor market. Glowing shop windows reflect in dark stone puddles, while friendly vendors toss fresh snacks near the dry steps. Your cat darts lightly between bright umbrellas without getting a single paw wet!",
         star2_wpm: 45,
         star2_acc: 91.0,
         star3_wpm: 65,
@@ -481,7 +481,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Sakura Riverbank Breeze",
         subtitle: "Pink blossoms swirl along the stone promenade at dusk",
         theme: "sakura",
-        passage: "clouds break open into soft peach light as pink sakura petals drift like snow along the quiet river path gentle ripples carry fallen blossoms past wooden footbridges while your cat races the playful wind catching stray petals in midair on the way toward the glowing town square",
+        passage: "Clouds break open into soft peach light as pink sakura petals drift like snow along the quiet river path. Gentle ripples carry fallen blossoms past wooden footbridges, while your cat races the playful wind - catching stray petals in midair on the way toward the glowing town square.",
         star2_wpm: 50,
         star2_acc: 92.0,
         star3_wpm: 72,
@@ -494,7 +494,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Lantern Night Market",
         subtitle: "Paper lanterns light the lively evening food stalls",
         theme: "lantern",
-        passage: "rows of warm red and gold paper lanterns swing above the lively night market filling every narrow lane with cheerful chatter and sweet roasted chestnuts music floats from small corner booths as your cat weaves effortlessly through bustling crowds toward the high hill station ahead",
+        passage: "Rows of warm red and gold paper lanterns swing above the lively night market, filling every narrow lane with cheerful chatter and sweet roasted chestnuts. Music floats from small corner booths as your cat weaves effortlessly through bustling crowds toward the high hill station ahead.",
         star2_wpm: 55,
         star2_acc: 92.0,
         star3_wpm: 78,
@@ -507,7 +507,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Cloud Express Station",
         subtitle: "Boarding the midnight sky train above silver mist",
         theme: "cloud",
-        passage: "golden rails curve out over a sea of soft glowing clouds where the silver express train whistles gently into the twilight breeze brass bells chime across the floating platform as your cat bounds briskly beside gleaming carriages climbing higher past drifting mist toward the starry summit",
+        passage: "Golden rails curve out over a sea of soft, glowing clouds where the Silver Express train whistles gently into the twilight breeze. Brass bells chime across the floating platform as your cat bounds briskly beside gleaming carriages, climbing higher past drifting mist toward the starry summit.",
         star2_wpm: 60,
         star2_acc: 93.0,
         star3_wpm: 85,
@@ -520,7 +520,7 @@ pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
         title: "Starlight Sky Castle",
         subtitle: "The final sprint across shimmering constellations",
         theme: "castle",
-        passage: "thousands of crisp pixel stars sparkle around the grand crystal towers of the sky castle a shimmering bridge of golden light stretches across the quiet cosmos as your brave cat sprints the final length with steady rhythm claiming the legendary explorer cap at the very top of the trail",
+        passage: "Thousands of crisp pixel stars sparkle around the grand crystal towers of the Starlight Sky Castle. A shimmering bridge of golden light stretches across the quiet cosmos as your brave cat sprints the final length with steady rhythm, claiming the legendary Explorer Cap at the very top of the trail!",
         star2_wpm: 68,
         star2_acc: 94.0,
         star3_wpm: 92,
@@ -691,7 +691,9 @@ mod tests {
         for (idx, ch) in STORY_CHAPTERS.iter().enumerate() {
             assert_eq!(ch.id as usize, idx + 1);
             assert!(ch.passage.split_whitespace().count() >= 35);
-            assert!(ch.passage.bytes().all(|b| b == b' ' || b.is_ascii_lowercase()));
+            assert!(ch.passage.bytes().all(|b| (0x20..=0x7e).contains(&b)));
+            assert!(ch.passage.bytes().any(|b| b.is_ascii_uppercase()));
+            assert!(ch.passage.bytes().any(|b| matches!(b, b'.' | b',' | b'!')));
         }
     }
 }

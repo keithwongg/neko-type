@@ -29,6 +29,8 @@ const journeyChaptersGrid = document.getElementById('journey-chapters-grid');
 const journeyTrackWrap = document.getElementById('journey-track-wrap');
 const quoteSourceLine = document.getElementById('quote-source-line');
 const resQuoteSource = document.getElementById('res-quote-source');
+const resGridEl = document.getElementById('res-grid');
+const resLapsBox = document.getElementById('res-laps-box');
 const resStoryBanner = document.getElementById('res-story-banner');
 const resStoryTitle = document.getElementById('res-story-title');
 const resStoryStars = document.getElementById('res-story-stars');
@@ -821,6 +823,9 @@ async function finishSoloRun() {
   if (!inStory && !inQuote) prefetchRun(durationSecs);
 
   const showQuoteMeta = (q) => {
+    const hideLaps = inStory || inQuote;
+    resLapsBox.hidden = hideLaps;
+    resGridEl.classList.toggle('no-laps', hideLaps);
     if (q) {
       resQuoteSource.textContent = `— ${q.source} · ${q.tier}`;
       resQuoteSource.hidden = false;

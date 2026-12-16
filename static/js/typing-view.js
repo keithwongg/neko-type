@@ -27,6 +27,64 @@ export function createTypingView(els) {
   let currentActiveIndex = 0;
   let currentTypedLen = 0;
 
+  // Frame-rate-independent rAF exponential glide (matches Monkeytype 60/120Hz smooth caret + line scroll)
+  let curX = 0;
+  let curY = 0;
+  let curScrollY = 0;
+  let targetX = 0;
+  let targetY = 0;
+  let targetScrollY = 0;
+  let caretRafId = null;
+  let caretLastMs = 0;
+
+  function prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function applyCaretTransforms() {
+    wordsInnerEl.style.transform = `translate3d(0, -${curScrollY.toFixed(2)}px, 0)`;
+    caretEl.style.transform = `translate3d(${curX.toFixed(2)}px, ${(curY - curScrollY + 3).toFixed(2)}px, 0)`;
+  }
+
+  function stopCaretRaf() {
+    if (caretRafId !== null) {
+      cancelAnimationFrame(caretRafId);
+      caretRafId = null;
+    }
+    caretLastMs = 0;
+  }
+
+  function stepCaret(nowMs) {
+    const dt = caretLastMs ? Math.min(0.05, (nowMs - caretLastMs) / 1000) : 0.016;
+    caretLastMs = nowMs;
+
+    const alphaX = 1 - Math.exp(-28 * dt);
+    const alphaY = 1 - Math.exp(-24 * dt);
+    const alphaScroll = 1 - Math.exp(-18 * dt);
+
+    curX += (targetX - curX) * alphaX;
+    curY += (targetY - curY) * alphaY;
+    curScrollY += (targetScrollY - curScrollY) * alphaScroll;
+
+    const settled =
+      Math.abs(targetX - curX) < 0.08
+      && Math.abs(targetY - curY) < 0.08
+      && Math.abs(targetScrollY - curScrollY) < 0.08;
+
+    if (settled) {
+      curX = targetX;
+      curY = targetY;
+      curScrollY = targetScrollY;
+      applyCaretTransforms();
+      caretRafId = null;
+      caretLastMs = 0;
+      return;
+    }
+
+    applyCaretTransforms();
+    caretRafId = requestAnimationFrame(stepCaret);
+  }
+
   function showError(msg) {
     errorBannerEl.textContent = msg;
     errorBannerEl.hidden = !msg;
@@ -144,22 +202,28 @@ export function createTypingView(els) {
       const lineIdx = Math.round(y / lineHeight);
       const shiftLines = lineIdx >= 2 ? lineIdx - 1 : 0;
       shiftPx = shiftLines * lineHeight;
-      wordsInnerEl.style.transform = `translate3d(0, -${shiftPx.toFixed(2)}px, 0)`;
     }
 
-    if (!activelyTyping) {
-      caretEl.classList.add('no-anim');
-      caretEl.style.transform = `translate3d(${x.toFixed(2)}px, ${(y - shiftPx + 3).toFixed(2)}px, 0)`;
-      // Force layout commit so subsequent keystrokes glide smoothly from this snapped origin
-      void caretEl.offsetWidth;
-      caretEl.classList.remove('no-anim');
+    targetX = x;
+    targetY = y;
+    targetScrollY = shiftPx;
+
+    if (!activelyTyping || prefersReducedMotion()) {
+      stopCaretRaf();
+      curX = targetX;
+      curY = targetY;
+      curScrollY = targetScrollY;
+      applyCaretTransforms();
       return;
     }
 
-    caretEl.style.transform = `translate3d(${x.toFixed(2)}px, ${(y - shiftPx + 3).toFixed(2)}px, 0)`;
     caretEl.classList.add('typing');
     clearTimeout(caretIdleTimer);
     caretIdleTimer = setTimeout(() => caretEl.classList.remove('typing'), 500);
+    if (caretRafId === null) {
+      caretLastMs = 0;
+      caretRafId = requestAnimationFrame(stepCaret);
+    }
   }
 
   function syncSnapshot(snap, touchedIndices) {
@@ -223,6 +287,7 @@ export function createTypingView(els) {
   }
 
   function showResults(result, samples, fallbackNote = '') {
+    stopCaretRaf();
     document.body.classList.remove('is-typing');
     typingSectionEl.hidden = true;
     resultsEl.hidden = false;
