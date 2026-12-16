@@ -1543,6 +1543,25 @@ body.is-typing .controls-row {
   color: #fffaf2;
 }
 
+#btn-house-share.active {
+  background: var(--accent-soft);
+}
+
+.house-share-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1.5px dashed var(--border-soft);
+  border-radius: 10px;
+}
+
+.house-share-msg {
+  margin: 0;
+}
+
 .house-subtabs {
   align-self: flex-start;
 }
