@@ -27,9 +27,12 @@ export function createStatsController({ onProfileRefresh }) {
   const profileSubEl = document.getElementById('profile-summary-sub');
 
   // Sync Code section inside Stats/Profile
+  const syncedBadgeEl = document.getElementById('stats-synced-badge');
   const genSyncBtn = document.getElementById('stats-gen-sync');
+  const logoutBtn = document.getElementById('stats-logout-btn');
   const syncCodeEl = document.getElementById('stats-sync-code');
   const copySyncBtn = document.getElementById('stats-copy-sync');
+  const linkRowEl = document.getElementById('stats-link-row');
   const linkInput = document.getElementById('stats-link-input');
   const linkBtn = document.getElementById('stats-link-btn');
   const syncMsgEl = document.getElementById('stats-sync-msg');
@@ -65,6 +68,14 @@ export function createStatsController({ onProfileRefresh }) {
       nameInput.value = profile.nickname || 'Neko';
     }
     profileSubEl.textContent = `${cat.name} equipped · 🔥 ${profile.streak_days}d streak (best ${profile.best_streak}d) · ${profile.cats.length} cats`;
+
+    const synced = Boolean(profile.is_synced);
+    const devCount = profile.linked_devices || 1;
+    syncedBadgeEl.hidden = !synced;
+    syncedBadgeEl.textContent = `✓ synced · ${devCount} device${devCount === 1 ? '' : 's'}`;
+    logoutBtn.hidden = !synced;
+    linkRowEl.hidden = synced;
+    genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';
   }
 
   function renderFilterPills() {
@@ -231,7 +242,23 @@ export function createStatsController({ onProfileRefresh }) {
       syncCodeEl.textContent = data.sync_code;
       syncCodeEl.hidden = false;
       copySyncBtn.hidden = false;
-      syncMsgEl.textContent = 'Keep this 16-char code private — enter it on another device to sync your cats, house & stats.';
+      syncMsgEl.textContent = 'Save this code — enter it on another device to sync your cats, house & stats.';
+      await onProfileRefresh();
+    } catch (err) {
+      syncMsgEl.textContent = err.message;
+    }
+  });
+
+  logoutBtn.addEventListener('click', async () => {
+    syncMsgEl.textContent = '';
+    try {
+      const res = await fetch('/api/profile/logout', { method: 'POST' });
+      if (!res.ok) throw new Error('logout failed');
+      syncCodeEl.hidden = true;
+      copySyncBtn.hidden = true;
+      await onProfileRefresh();
+      await fetchStats();
+      syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
     } catch (err) {
       syncMsgEl.textContent = err.message;
     }

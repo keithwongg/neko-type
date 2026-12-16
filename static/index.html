@@ -64,8 +64,8 @@
           <span class="room-badge">HOW SAVING WORKS (NO LOGIN NEEDED)</span>
           <p class="landing-callout-text">
             Your progress saves automatically to this browser via a private cookie — no email or password needed.
-            To move or back up your cats, house, and typing stats to another device, open <strong>Stats</strong> (or <strong>Gacha</strong>) and generate a secret 16-character <strong>Sync Code</strong> (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).
-            Treat your code like a private key: never share it publicly. Failed link attempts are rate-limited to block brute-force guessing.
+            To move or back up your cats, house, and typing stats to another device, open <strong>Stats</strong> (or <strong>Gacha</strong>) and generate a secret <strong>Sync Code</strong> (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).
+            Keep your code private so only your devices can link to your account.
           </p>
         </div>
 
@@ -234,12 +234,16 @@
         </div>
 
         <div id="sync-panel" class="sync-panel" hidden>
+          <div id="gacha-synced-row" class="sync-row" hidden>
+            <span id="gacha-synced-badge" class="synced-badge">✓ synced</span>
+            <button id="btn-gacha-logout" type="button" class="btn-secondary">log out</button>
+          </div>
           <div class="sync-row">
             <button id="btn-gen-sync" type="button" class="btn-secondary">generate sync code</button>
             <code id="sync-code-display" class="share-url sync-code" hidden></code>
             <button id="btn-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
           </div>
-          <div class="sync-row">
+          <div id="gacha-link-row" class="sync-row">
             <input id="sync-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
             <button id="btn-link-sync" type="button" class="btn-primary">link device</button>
           </div>
@@ -344,13 +348,17 @@
         </div>
 
         <div class="sync-panel">
-          <span class="field-label">device sync code (keep private · rate-limited against brute force)</span>
+          <div class="sync-header-row">
+            <span class="field-label">device sync</span>
+            <span id="stats-synced-badge" class="synced-badge" hidden>✓ synced</span>
+          </div>
           <div class="sync-row">
             <button id="stats-gen-sync" type="button" class="btn-secondary">generate sync code</button>
+            <button id="stats-logout-btn" type="button" class="btn-secondary" hidden>log out</button>
             <code id="stats-sync-code" class="share-url sync-code" hidden></code>
             <button id="stats-copy-sync" type="button" class="btn-ghost" hidden>copy</button>
           </div>
-          <div class="sync-row">
+          <div id="stats-link-row" class="sync-row">
             <input id="stats-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
             <button id="stats-link-btn" type="button" class="btn-secondary">link another device</button>
           </div>

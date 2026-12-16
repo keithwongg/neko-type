@@ -75,6 +75,7 @@ pub fn build_app(
         .route("/api/profile/update", post(profile::post_profile_update))
         .route("/api/profile/sync-code", post(profile::post_sync_code))
         .route("/api/profile/link", post(profile::post_link))
+        .route("/api/profile/logout", post(profile::post_logout))
         .route("/api/stats", get(profile::get_stats))
         .route("/api/gacha/pull", post(profile::post_gacha_pull))
         .route("/api/house/upgrade", post(profile::post_house_upgrade))

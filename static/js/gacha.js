@@ -9,9 +9,13 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   const streakSubEl = document.getElementById('gacha-streak-sub');
   const openSyncBtn = document.getElementById('btn-open-sync');
   const syncPanelEl = document.getElementById('sync-panel');
+  const syncedRowEl = document.getElementById('gacha-synced-row');
+  const syncedBadgeEl = document.getElementById('gacha-synced-badge');
+  const logoutBtn = document.getElementById('btn-gacha-logout');
   const genSyncBtn = document.getElementById('btn-gen-sync');
   const syncCodeDisplayEl = document.getElementById('sync-code-display');
   const copySyncBtn = document.getElementById('btn-copy-sync');
+  const linkRowEl = document.getElementById('gacha-link-row');
   const linkInputEl = document.getElementById('sync-link-input');
   const linkBtn = document.getElementById('btn-link-sync');
   const syncMsgEl = document.getElementById('sync-msg');
@@ -42,7 +46,15 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   function render() {
     if (!catalog || !profile) return;
 
-    // Daily streak bar
+    // Daily streak bar & sync status
+    const synced = Boolean(profile.is_synced);
+    const devCount = profile.linked_devices || 1;
+    openSyncBtn.textContent = synced ? '✓ synced' : 'sync device';
+    syncedRowEl.hidden = !synced;
+    syncedBadgeEl.textContent = `✓ synced · ${devCount} device${devCount === 1 ? '' : 's'}`;
+    linkRowEl.hidden = synced;
+    genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';
+
     streakCountEl.textContent = `🔥 ${profile.streak_days}d streak · best ${profile.best_streak}d`;
     if (profile.daily_claimed_today) {
       streakSubEl.textContent = `✓ Today's daily check-in claimed · come back tomorrow for +${nextDailyBonus(profile.streak_days)} bonus pts!`;
@@ -198,6 +210,21 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
       syncCodeDisplayEl.hidden = false;
       copySyncBtn.hidden = false;
       syncMsgEl.textContent = 'Save or copy this code — entering it on another device links it to your cats & house.';
+      await onProfileRefresh();
+    } catch (err) {
+      syncMsgEl.textContent = err.message;
+    }
+  });
+
+  logoutBtn.addEventListener('click', async () => {
+    syncMsgEl.textContent = '';
+    try {
+      const res = await fetch('/api/profile/logout', { method: 'POST' });
+      if (!res.ok) throw new Error('logout failed');
+      syncCodeDisplayEl.hidden = true;
+      copySyncBtn.hidden = true;
+      await onProfileRefresh();
+      syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
     } catch (err) {
       syncMsgEl.textContent = err.message;
     }

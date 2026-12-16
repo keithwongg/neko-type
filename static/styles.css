@@ -1271,6 +1271,33 @@ body.is-typing .controls-row {
   flex-wrap: wrap;
 }
 
+.sync-row[hidden] {
+  display: none;
+}
+
+.sync-header-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.synced-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--points);
+  background: var(--points-soft);
+  border: 1.5px solid var(--points);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.synced-badge[hidden] {
+  display: none;
+}
+
 .sync-code {
   font-weight: 800;
   letter-spacing: 0.08em;

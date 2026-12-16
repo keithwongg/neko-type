@@ -250,6 +250,25 @@ pub async fn post_link(
     Ok(with_optional_cookie(profile, Some(cookie)))
 }
 
+pub fn build_clear_session_cookie(headers: &HeaderMap) -> HeaderValue {
+    let is_https = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false);
+    let secure = if is_https { "; Secure" } else { "" };
+    let val = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}");
+    HeaderValue::from_str(&val).expect("valid cookie header")
+}
+
+pub async fn post_logout(State(db): State<Arc<Db>>, headers: HeaderMap) -> Response {
+    if let Some(tok) = extract_session_token(&headers) {
+        db.delete_session(&tok);
+    }
+    with_optional_cookie(OkResponse { ok: true }, Some(build_clear_session_cookie(&headers)))
+}
+
 #[derive(Deserialize)]
 pub struct GachaPullRequest {
     count: u8,
@@ -471,5 +490,50 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn logout_revokes_only_current_browser_session() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, tok1) = db.create_guest().unwrap();
+        assert!(!db.get_profile(&pid, db::utc_days_now()).unwrap().is_synced);
+
+        let code = db.generate_sync_code(&pid).unwrap();
+        let (_, tok2) = db.link_sync_code(&code).unwrap();
+        let p_before = db.get_profile(&pid, db::utc_days_now()).unwrap();
+        assert!(p_before.is_synced);
+        assert_eq!(p_before.linked_devices, 2);
+
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/logout")
+                    .header(COOKIE, format!("neko_session={tok2}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0"));
+
+        // Device 2 logged out, device 1 remains active!
+        assert!(db.resolve_session(&tok2).is_none());
+        assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
+        assert_eq!(db.get_profile(&pid, db::utc_days_now()).unwrap().linked_devices, 1);
     }
 }

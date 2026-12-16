@@ -115,6 +115,8 @@ pub struct ProfilePayload {
     pub house_bonus_pct: u32,
     pub total_runs: u32,
     pub best_wpm: u32,
+    pub is_synced: bool,
+    pub linked_devices: u32,
     pub cats: Vec<OwnedCat>,
     pub owned_decor: HashMap<String, u32>,
     pub owned_walls: Vec<String>,
@@ -305,6 +307,12 @@ impl Db {
         .flatten()
     }
 
+    pub fn delete_session(&self, raw_token: &str) {
+        let hash = sha256_hex(raw_token);
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = conn.execute("DELETE FROM sessions WHERE token_hash = ?1", params![hash]);
+    }
+
     pub fn create_guest(&self) -> Result<(String, String), &'static str> {
         let player_id = gen_hex_token(16);
         let raw_token = gen_hex_token(32);
@@ -390,12 +398,14 @@ impl Db {
             last_daily_date: Option<String>,
             total_runs: u32,
             best_wpm: u32,
+            has_sync: bool,
         }
 
         let row = conn
             .query_row(
                 "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
-                        streak_days, best_streak, last_daily_date, total_runs, best_wpm
+                        streak_days, best_streak, last_daily_date, total_runs, best_wpm,
+                        sync_hash IS NOT NULL
                  FROM players WHERE id = ?1",
                 params![player_id],
                 |r| {
@@ -411,10 +421,19 @@ impl Db {
                         last_daily_date: r.get(8)?,
                         total_runs: r.get(9)?,
                         best_wpm: r.get(10)?,
+                        has_sync: r.get::<_, i64>(11)? != 0,
                     })
                 },
             )
             .map_err(|_| "player not found")?;
+
+        let linked_devices: u32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE player_id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(1);
 
         let daily_claimed_today = row.last_daily_date.as_deref() == Some(today.as_str());
         let streak_days = match row.last_daily_date.as_deref() {
@@ -490,6 +509,8 @@ impl Db {
             house_bonus_pct,
             total_runs: row.total_runs,
             best_wpm: row.best_wpm,
+            is_synced: row.has_sync,
+            linked_devices,
             cats,
             owned_decor,
             owned_walls,
