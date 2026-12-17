@@ -1,8 +1,6 @@
 import { drawCat, getCat } from './cat-sprites.js';
 import { renderStylePreview } from './training-track.js';
 
-const HERO_W = 480;
-const HERO_H = 270;
 const CARD_W = 160;
 const CARD_H = 64;
 
@@ -28,14 +26,64 @@ const FRONT_CAT_GRID = [
   '....oo......oo....',
 ];
 
-const HERO_CATS = [
-  { id: 'sakura', angle: -2.42, dist: 146, phase: 0.0, scale: 3 },
-  { id: 'sora', angle: -0.72, dist: 146, phase: 1.05, scale: 3 },
-  { id: 'mochi', angle: 2.98, dist: 168, phase: 2.1, scale: 3 },
-  { id: 'matcha', angle: 0.16, dist: 168, phase: 3.15, scale: 3 },
-  { id: 'midnight', angle: 2.28, dist: 122, phase: 4.2, scale: 3 },
-  { id: 'latte', angle: 0.86, dist: 122, phase: 5.25, scale: 3 },
-];
+const HERO_PRESETS = {
+  desktop: {
+    w: 480,
+    h: 270,
+    cyFrac: 0.47,
+    catScale: 3,
+    hopAmp: 10,
+    halo: [[104, 48, 0.22], [84, 58, 0.22], [78, 36, 0.36], [62, 44, 0.36]],
+    cats: [
+      { id: 'sakura', dx: -110, dy: -66, phase: 0.0 },
+      { id: 'sora', dx: 110, dy: -66, phase: 1.05 },
+      { id: 'mochi', dx: -166, dy: 18, phase: 2.1 },
+      { id: 'matcha', dx: 166, dy: 18, phase: 3.15 },
+      { id: 'midnight', dx: -80, dy: 63, phase: 4.2 },
+      { id: 'latte', dx: 80, dy: 63, phase: 5.25 },
+    ],
+  },
+  tablet: {
+    w: 360,
+    h: 420,
+    cyFrac: 0.47,
+    catScale: 3,
+    hopAmp: 9,
+    halo: [[96, 44, 0.22], [78, 54, 0.22], [72, 34, 0.36], [56, 42, 0.36]],
+    cats: [
+      { id: 'sakura', dx: -102, dy: -104, phase: 0.0 },
+      { id: 'sora', dx: 0, dy: -124, phase: 1.05 },
+      { id: 'matcha', dx: 102, dy: -104, phase: 2.1 },
+      { id: 'mochi', dx: -102, dy: 88, phase: 3.15 },
+      { id: 'midnight', dx: 0, dy: 114, phase: 4.2 },
+      { id: 'latte', dx: 102, dy: 88, phase: 5.25 },
+    ],
+  },
+  mobile: {
+    w: 220,
+    h: 420,
+    cyFrac: 0.47,
+    catScale: 2,
+    hopAmp: 7,
+    halo: [[72, 36, 0.24], [58, 44, 0.24], [54, 28, 0.38], [44, 34, 0.38]],
+    cats: [
+      { id: 'sakura', dx: -62, dy: -98, phase: 0.0 },
+      { id: 'sora', dx: 0, dy: -118, phase: 1.05 },
+      { id: 'matcha', dx: 62, dy: -98, phase: 2.1 },
+      { id: 'mochi', dx: -62, dy: 84, phase: 3.15 },
+      { id: 'midnight', dx: 0, dy: 110, phase: 4.2 },
+      { id: 'latte', dx: 62, dy: 84, phase: 5.25 },
+    ],
+  },
+};
+
+export function pickHeroPreset(viewW, viewH) {
+  if (!viewW || !viewH) return HERO_PRESETS.desktop;
+  const aspect = viewW / viewH;
+  if (aspect < 0.72) return HERO_PRESETS.mobile;
+  if (aspect < 1.3) return HERO_PRESETS.tablet;
+  return HERO_PRESETS.desktop;
+}
 
 function drawCloud(ctx, x, y, w) {
   const ix = Math.round(x);
@@ -116,17 +164,19 @@ function drawBurstRibbon(ctx, cx, cy, tx, ty, colors, progress) {
   ctx.globalAlpha = 1;
 }
 
-export function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false) {
+export function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false, preset = HERO_PRESETS.desktop) {
+  const { w, h, cyFrac, catScale, hopAmp, halo, cats } = preset;
   const t = reducedMotion ? 1.4 : animTime;
-  const cx = HERO_W / 2;
-  const cy = 128;
+  const cx = Math.round(w / 2);
+  const cy = Math.round(h * cyFrac);
+  const maxRay = Math.ceil(Math.hypot(w, h) * 0.56);
 
   // Warm sunrise milk-tea pixel sky bands
   const sky = ['#f9dec1', '#fce7cf', '#fef0de', '#fff6ea', '#fde9d2', '#f7d8b5'];
-  const bandH = Math.ceil(HERO_H / sky.length);
+  const bandH = Math.ceil(h / sky.length);
   for (let i = 0; i < sky.length; i++) {
     ctx.fillStyle = sky[i];
-    ctx.fillRect(0, i * bandH, HERO_W, bandH);
+    ctx.fillRect(0, i * bandH, w, bandH);
   }
 
   // Soft pixel radial sunburst behind the center emblem
@@ -134,8 +184,8 @@ export function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false) {
   for (let i = 0; i < rays; i++) {
     const a = (i / rays) * Math.PI * 2 + t * 0.08;
     ctx.fillStyle = i % 2 === 0 ? 'rgba(240, 148, 60, 0.14)' : 'rgba(255, 255, 255, 0.24)';
-    for (let r = 28; r < 230; r += 12) {
-      const sz = Math.round(4 + r * 0.08);
+    for (let r = 24; r < maxRay; r += 12) {
+      const sz = Math.round(3 + r * 0.07);
       const rx = Math.round(cx + Math.cos(a) * r - sz / 2);
       const ry = Math.round(cy + Math.sin(a) * r - sz / 2);
       ctx.fillRect(rx, ry, sz, sz);
@@ -143,64 +193,84 @@ export function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false) {
   }
 
   // Soft rounded pixel glow halo behind the center emblem (no harsh rectangle edge)
-  for (const [rw, rh, alpha] of [[104, 48, 0.22], [84, 58, 0.22], [78, 36, 0.36], [62, 44, 0.36]]) {
+  for (const [rw, rh, alpha] of halo) {
     ctx.fillStyle = `rgba(255, 250, 240, ${alpha})`;
     ctx.fillRect(cx - rw, cy - rh, rw * 2, rh * 2);
   }
 
-  // Drifting fluffy pixel clouds
-  const shift = (t * 8) % (HERO_W + 80);
-  for (const [bx, by, bw] of [[42, 34, 48], [190, 22, 42], [358, 30, 54], [460, 58, 40], [16, 176, 38], [418, 182, 42]]) {
-    const x = ((bx - shift) % (HERO_W + 80) + (HERO_W + 80)) % (HERO_W + 80) - 48;
+  // Drifting fluffy pixel clouds scaled to viewport width
+  const span = w + 80;
+  const shift = (t * 7) % span;
+  const cloudDefs = w <= 240
+    ? [[28, 48, 34], [156, 56, 38], [18, 166, 30], [182, 232, 34], [92, 326, 32]]
+    : w <= 380
+      ? [[34, 48, 44], [248, 42, 48], [148, 142, 38], [22, 246, 40], [296, 254, 44]]
+      : [[42, 34, 48], [190, 22, 42], [358, 30, 54], [460, 58, 40], [16, 176, 38], [418, 182, 42]];
+  for (const [bx, by, bw] of cloudDefs) {
+    const x = ((bx - shift) % span + span) % span - 44;
     drawCloud(ctx, x, by, bw);
   }
 
-  // Gentle distant pixel hills & cozy tiny cat-house silhouettes
+  // Gentle distant pixel hills & cozy tiny cat-house silhouettes anchored to bottom
+  const hillTop = h - 42;
+  const sideW = Math.round(w * 0.31);
   ctx.fillStyle = '#d8e3c5';
-  ctx.fillRect(0, 228, HERO_W, 42);
-  ctx.fillRect(0, 220, 150, 14);
-  ctx.fillRect(330, 218, 150, 16);
+  ctx.fillRect(0, hillTop, w, 42);
+  ctx.fillRect(0, hillTop - 8, sideW, 14);
+  ctx.fillRect(w - sideW, hillTop - 10, sideW, 16);
   ctx.fillStyle = '#c5d6ac';
-  ctx.fillRect(0, 244, HERO_W, 26);
-  ctx.fillRect(0, 236, 110, 12);
-  ctx.fillRect(370, 234, 110, 14);
-  drawMiniHouse(ctx, 26, 200, '#d96b43', '#fff5e6');
-  drawMiniHouse(ctx, 424, 198, '#5a8fd6', '#fff5e6');
+  ctx.fillRect(0, hillTop + 16, w, 26);
+  const innerSideW = Math.round(w * 0.23);
+  ctx.fillRect(0, hillTop + 8, innerSideW, 12);
+  ctx.fillRect(w - innerSideW, hillTop + 6, innerSideW, 14);
+  const housePad = Math.max(16, Math.round(w * 0.06));
+  drawMiniHouse(ctx, housePad, hillTop - 28, '#d96b43', '#fff5e6');
+  drawMiniHouse(ctx, w - housePad - 28, hillTop - 30, '#5a8fd6', '#fff5e6');
 
-  // Twinkling sparkles
-  const sparkCoords = [
-    [92, 46, '#f59e0b', true], [386, 44, '#ff709d', true],
-    [186, 70, '#ffffff', false], [292, 68, '#ffffff', false],
-    [118, 184, '#56ccf2', false], [362, 184, '#f59e0b', false],
-    [54, 194, '#ff709d', false], [420, 168, '#56ccf2', true],
-    [206, 202, '#ffffff', true], [274, 200, '#ff709d', false],
+  // Twinkling sparkles placed proportionally across the canvas
+  const sparkFracs = [
+    [0.19, 0.17, '#f59e0b', true], [0.81, 0.16, '#ff709d', true],
+    [0.36, 0.27, '#ffffff', false], [0.64, 0.26, '#ffffff', false],
+    [0.22, 0.66, '#56ccf2', false], [0.78, 0.66, '#f59e0b', false],
+    [0.12, 0.74, '#ff709d', false], [0.88, 0.72, '#56ccf2', true],
+    [0.42, 0.78, '#ffffff', true], [0.58, 0.78, '#ff709d', false],
   ];
-  for (let i = 0; i < sparkCoords.length; i++) {
-    const [sx, sy, col, big] = sparkCoords[i];
+  for (let i = 0; i < sparkFracs.length; i++) {
+    const [fx, fy, col, big] = sparkFracs[i];
     const pulse = Math.sin(t * 3.8 + i * 1.1) > -0.2;
-    if (pulse || reducedMotion) drawSparkle(ctx, sx, sy, col, big);
+    if (pulse || reducedMotion) drawSparkle(ctx, w * fx, h * fy, col, big);
   }
 
   // 6 front-facing pixel cats bursting / jumping outward from behind the center
-  for (const item of HERO_CATS) {
+  for (const item of cats) {
     const cat = getCat(item.id);
-    // Smooth springy jump oscillation between 0.80 and 1.04 of target radial distance
     const wave = reducedMotion ? 0.5 : (Math.sin(t * 2.2 + item.phase) + 1) / 2;
-    const eased = 0.82 + wave * 0.22;
-    const hopY = reducedMotion ? 0 : -Math.abs(Math.sin(t * 2.2 + item.phase)) * 10;
-    const tx = cx + Math.cos(item.angle) * item.dist * eased;
-    const ty = cy + Math.sin(item.angle) * (item.dist * 0.68) * eased + hopY;
+    const eased = 0.84 + wave * 0.18;
+    const hopY = reducedMotion ? 0 : -Math.abs(Math.sin(t * 2.2 + item.phase)) * hopAmp;
+    const tx = cx + item.dx * eased;
+    const ty = cy + item.dy * eased + hopY;
 
     drawBurstRibbon(ctx, cx, cy, tx, ty, cat.trail || ['#f59e0b', '#ff709d', '#56ccf2'], eased);
-    drawFrontCat(ctx, cat, tx, ty, item.scale);
+    drawFrontCat(ctx, cat, tx, ty, catScale);
   }
 }
 
 export function createLandingHero(canvas) {
-  canvas.width = HERO_W;
-  canvas.height = HERO_H;
+  let preset = HERO_PRESETS.desktop;
   const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
+
+  function syncCanvasSize() {
+    const vw = canvas.clientWidth || window.innerWidth || 0;
+    const vh = canvas.clientHeight || window.innerHeight || 0;
+    preset = pickHeroPreset(vw, vh);
+    if (canvas.width !== preset.w || canvas.height !== preset.h) {
+      canvas.width = preset.w;
+      canvas.height = preset.h;
+    }
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  syncCanvasSize();
 
   const isReduced = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
@@ -210,7 +280,7 @@ export function createLandingHero(canvas) {
   let animTime = 0;
 
   function paint() {
-    drawLandingHeroFrame(ctx, animTime, isReduced());
+    drawLandingHeroFrame(ctx, animTime, isReduced(), preset);
   }
 
   function loop(nowMs) {
@@ -227,6 +297,7 @@ export function createLandingHero(canvas) {
 
   function start() {
     active = true;
+    syncCanvasSize();
     paint();
     if (!isReduced() && !document.hidden && rafId === null) {
       lastMs = 0;
@@ -243,8 +314,19 @@ export function createLandingHero(canvas) {
   }
 
   function refresh() {
+    syncCanvasSize();
     paint();
   }
+
+  let resizeTimer = null;
+  window.addEventListener?.('resize', () => {
+    if (!active) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      syncCanvasSize();
+      paint();
+    }, 100);
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (active && !document.hidden && !isReduced() && rafId === null) {

@@ -81,6 +81,7 @@ html {
 html, body {
   margin: 0;
   min-height: 100%;
+  overflow-x: clip;
   background-color: var(--bg);
   background-image: radial-gradient(var(--dot) 1.2px, transparent 1.2px);
   background-size: 18px 18px;
@@ -248,6 +249,8 @@ body.is-typing .topbar {
 
 .mode-toggle {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 3px;
   padding: 3px;
   background: var(--surface);
@@ -2316,7 +2319,8 @@ html.cb-mode .landing-topbar {
 .landing-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .landing-brand-name {
@@ -2324,12 +2328,14 @@ html.cb-mode .landing-topbar {
   font-weight: 800;
   letter-spacing: -0.02em;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .landing-topbar-actions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .landing-play-btn {
@@ -2338,11 +2344,18 @@ html.cb-mode .landing-topbar {
   gap: 7px;
   padding: 8px 18px;
   font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .landing-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 7px 12px;
   font-size: 0.82rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .landing-centerpiece {
@@ -3430,6 +3443,16 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   }
 }
 
+.journey-map-header {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.journey-progress-badge {
+  color: var(--accent);
+}
+
 @media (max-width: 720px) {
   .landing-cards,
   .sync-steps-grid,
@@ -3448,6 +3471,53 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
 }
 
 @media (max-width: 560px) {
+  body {
+    padding: 16px 12px 36px;
+  }
+  body.is-landing {
+    padding: 0;
+  }
+  .mode-pill {
+    padding: 5px 9px;
+    font-size: 0.78rem;
+  }
+  .meta-pill {
+    padding: 4px 8px;
+    font-size: 0.74rem;
+  }
+  .nav-play-btn {
+    padding: 6px 13px;
+    font-size: 0.8rem;
+  }
+  .landing-topbar {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .landing-brand-name {
+    font-size: 1rem;
+  }
+  .landing-topbar-actions {
+    gap: 6px;
+  }
+  .landing-back-btn {
+    padding: 6px 9px;
+    font-size: 0.76rem;
+  }
+  .landing-play-btn {
+    padding: 6px 12px;
+    font-size: 0.78rem;
+  }
+  .landing-centerpiece {
+    padding: 12px 20px;
+  }
+  .text-input {
+    min-width: 0;
+    width: 100%;
+  }
+  .battle-inline-field {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
   .landing-cards {
     grid-template-columns: 1fr;
   }

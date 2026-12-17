@@ -124,3 +124,30 @@ test('renderCardArt renders all 7 card banners at 160x64 without error', async (
     assert.ok(dom.getFillCalls() > before, `${kind} should paint pixels`);
   }
 });
+
+test('pickHeroPreset and createLandingHero adapt canvas resolution for mobile, tablet, and desktop', async () => {
+  const dom = setupMockDom(true);
+  const { createLandingHero, pickHeroPreset } = await import('../static/js/landing-hero.js');
+
+  assert.equal(pickHeroPreset(393, 852).w, 220);
+  assert.equal(pickHeroPreset(393, 852).h, 420);
+  assert.equal(pickHeroPreset(768, 1024).w, 360);
+  assert.equal(pickHeroPreset(768, 1024).h, 420);
+  assert.equal(pickHeroPreset(1440, 900).w, 480);
+  assert.equal(pickHeroPreset(1440, 900).h, 270);
+
+  const cv = dom.makeCanvas();
+  cv.clientWidth = 393;
+  cv.clientHeight = 852;
+  const hero = createLandingHero(cv);
+  hero.start();
+  assert.equal(cv.width, 220);
+  assert.equal(cv.height, 420);
+
+  cv.clientWidth = 768;
+  cv.clientHeight = 1024;
+  hero.refresh();
+  assert.equal(cv.width, 360);
+  assert.equal(cv.height, 420);
+  hero.stop();
+});
