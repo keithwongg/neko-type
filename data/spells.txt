@@ -1,6 +1,6 @@
 # Curated lowercase ASCII elemental spell words for Staff 1v1 duels.
-# Only highlighted spell slots draw from here; the other 8 slots use data/words.txt.
-# All words must be ASCII lowercase (a-z), >= 7 chars, unique, and disjoint from data/words.txt.
+# Each Staff round chains 4 shuffled elemental words (1 each of fire, ice, earth, air).
+# All words must be ASCII lowercase (a-z), >= 7 chars, and unique across sections.
 
 [fire]
 pyroclasm

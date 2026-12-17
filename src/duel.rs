@@ -5,7 +5,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 pub const DUEL_MAX_HP: u8 = 5;
-pub const SPELL_WORD_COUNT: usize = 12;
+pub const SPELL_WORD_COUNT: usize = 4;
 pub const PARRY_MIN_WPM: u32 = 30;
 pub const PARRY_MIN_OPPONENT_PCT: u32 = 50;
 
@@ -131,48 +131,21 @@ impl SpellPool {
 
     pub fn generate_prompt<R: Rng + ?Sized>(
         &self,
-        common_words: &[&str],
         rng: &mut R,
     ) -> (Vec<String>, Vec<SpellElementTag>) {
         let mut elements = [Element::Fire, Element::Ice, Element::Earth, Element::Air];
         elements.shuffle(rng);
-        let indices = [
-            rng.gen_range(1..=2),
-            rng.gen_range(4..=5),
-            rng.gen_range(7..=8),
-            10,
-        ];
-        let mut words = vec![String::new(); SPELL_WORD_COUNT];
-        let mut chosen_set = HashSet::with_capacity(SPELL_WORD_COUNT);
-        let mut tags = Vec::with_capacity(4);
-        for (slot, element) in indices.into_iter().zip(elements) {
+        let mut words = Vec::with_capacity(SPELL_WORD_COUNT);
+        let mut tags = Vec::with_capacity(SPELL_WORD_COUNT);
+        for (index, element) in elements.into_iter().enumerate() {
             let bucket = match element {
                 Element::Fire => &self.fire,
                 Element::Ice => &self.ice,
                 Element::Earth => &self.earth,
                 Element::Air => &self.air,
             };
-            let chosen = bucket[rng.gen_range(0..bucket.len())];
-            words[slot] = chosen.to_string();
-            chosen_set.insert(chosen);
-            tags.push(SpellElementTag { index: slot, element });
-        }
-
-        let mut candidates: Vec<&str> = Vec::with_capacity(common_words.len());
-        let mut seen_cand = HashSet::with_capacity(common_words.len());
-        for &w in common_words {
-            if !chosen_set.contains(w) && seen_cand.insert(w) {
-                candidates.push(w);
-            }
-        }
-        let filler_needed = SPELL_WORD_COUNT - tags.len();
-        assert!(candidates.len() >= filler_needed, "need >= {filler_needed} distinct common words");
-        candidates.shuffle(rng);
-        let mut cand_iter = candidates.into_iter();
-        for w in &mut words {
-            if w.is_empty() {
-                *w = cand_iter.next().expect("checked filler_needed").to_string();
-            }
+            words.push(bucket[rng.gen_range(0..bucket.len())].to_string());
+            tags.push(SpellElementTag { index, element });
         }
         (words, tags)
     }
@@ -412,10 +385,9 @@ mod tests {
     }
 
     #[test]
-    fn spell_pool_loads_valid_unique_words_and_generates_non_adjacent_prompt() {
+    fn spell_pool_loads_valid_unique_words_and_chains_four_elements() {
         let pool = SpellPool::load();
-        let common = crate::words::load_words();
-        let common_set: HashSet<&str> = common.iter().copied().collect();
+        assert_eq!(SPELL_WORD_COUNT, 4);
         assert!(pool.fire.len() >= 16);
         assert!(pool.ice.len() >= 16);
         assert!(pool.earth.len() >= 16);
@@ -431,51 +403,28 @@ mod tests {
         {
             assert!(w.bytes().all(|b| b.is_ascii_lowercase()));
             assert!(w.len() >= 7, "spell word too short: {w}");
-            assert!(!common_set.contains(w), "spell word overlaps common pool: {w}");
             assert!(all.insert(*w));
         }
 
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..50 {
-            let (words, tags) = pool.generate_prompt(&common, &mut rng);
-            assert_eq!(words.len(), SPELL_WORD_COUNT);
+            let (words, tags) = pool.generate_prompt(&mut rng);
+            assert_eq!(words.len(), 4);
             assert_eq!(tags.len(), 4);
-            assert!((1..=2).contains(&tags[0].index));
-            assert!((4..=5).contains(&tags[1].index));
-            assert!((7..=8).contains(&tags[2].index));
-            assert_eq!(tags[3].index, 10);
-            for pair in tags.windows(2) {
-                assert!(pair[1].index - pair[0].index >= 2);
-            }
-            let elems: HashSet<Element> = tags.iter().map(|t| t.element).collect();
-            assert_eq!(elems.len(), 4);
-            let tag_indices: HashSet<usize> = tags.iter().map(|t| t.index).collect();
-            for tag in &tags {
+            for (i, tag) in tags.iter().enumerate() {
+                assert_eq!(tag.index, i);
                 let bucket = match tag.element {
                     Element::Fire => &pool.fire,
                     Element::Ice => &pool.ice,
                     Element::Earth => &pool.earth,
                     Element::Air => &pool.air,
                 };
-                assert!(bucket.contains(&words[tag.index].as_str()));
+                assert!(bucket.contains(&words[i].as_str()));
             }
-            for (idx, w) in words.iter().enumerate() {
-                if !tag_indices.contains(&idx) {
-                    assert!(common_set.contains(w.as_str()), "untagged word not common: {w}");
-                }
-            }
+            let elems: HashSet<Element> = tags.iter().map(|t| t.element).collect();
+            assert_eq!(elems.len(), 4);
             let uniq_words: HashSet<&str> = words.iter().map(String::as_str).collect();
-            assert_eq!(uniq_words.len(), SPELL_WORD_COUNT);
-        }
-
-        // Collision check: common_words contains pool.fire[0]
-        let colliding: Vec<&str> = std::iter::once(pool.fire[0])
-            .chain(common.iter().copied().take(15))
-            .collect();
-        for _ in 0..30 {
-            let (words, _) = pool.generate_prompt(&colliding, &mut rng);
-            let uniq: HashSet<&str> = words.iter().map(String::as_str).collect();
-            assert_eq!(uniq.len(), SPELL_WORD_COUNT);
+            assert_eq!(uniq_words.len(), 4);
         }
     }
 

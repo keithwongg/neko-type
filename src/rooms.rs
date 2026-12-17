@@ -577,7 +577,7 @@ fn start_countdown_locked(
             .iter()
             .any(|r| !r.spectating && r.weapon == Weapon::Staff);
         if has_staff {
-            let (sw, tags) = spell_pool.generate_prompt(word_pool, &mut rng);
+            let (sw, tags) = spell_pool.generate_prompt(&mut rng);
             inner.spell_max_chars = sw.iter().map(|w| w.len() + 1).sum();
             inner.spell_words = sw;
             inner.spell_elements = tags;
@@ -2991,7 +2991,7 @@ mod tests {
             ClientMsg::Submit {
                 completed_words: sw,
                 current_word: String::new(),
-                elapsed_ms: 4_000,
+                elapsed_ms: 2_500,
                 keystrokes: Keystrokes { correct: sw_chars, incorrect: 0 },
             },
         );
