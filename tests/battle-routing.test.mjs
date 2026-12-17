@@ -41,7 +41,11 @@ function makeMockEl(id = '') {
     click() {
       for (const fn of listeners.get('click') || []) fn({ stopPropagation() {} });
     },
+    dispatch(ev, payload = {}) {
+      for (const fn of listeners.get(ev) || []) fn(payload);
+    },
     remove() {},
+    insertAdjacentHTML() {},
     replaceChildren() { this.children = []; this.childElementCount = 0; },
     append(...xs) { this.children.push(...xs); this.childElementCount = this.children.length; },
     appendChild(x) { this.children.push(x); this.childElementCount = this.children.length; return x; },
@@ -97,15 +101,22 @@ function setupBattleEnv(initialPath) {
     history: { replaceState: (_s, _t, url) => { location.pathname = url; } },
     matchMedia: () => ({ matches: false }),
   };
+  const docListeners = new Map();
   globalThis.document = {
     hidden: false,
     activeElement: null,
     getElementById: getEl,
     querySelectorAll: () => [],
-    addEventListener() {},
+    addEventListener(ev, fn) {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    },
     createElement: () => makeMockEl(),
   };
-  return { getEl, location, getSocket: () => lastSocket };
+  const dispatchDocKey = (event) => {
+    for (const fn of docListeners.get('keydown') || []) fn(event);
+  };
+  return { getEl, location, getSocket: () => lastSocket, dispatchDocKey };
 }
 
 test('failed /room/CODE invite returns user to 1v1/Many mode hub with room-code input and resets URL', async () => {
@@ -395,4 +406,167 @@ test('duel HP bar uses 5 columns and roster tags wrap beside ping button', () =>
   assert.match(tagsBlock, /flex-wrap:\s*wrap/);
   const metaBlock = css.match(/\.roster-meta\s*\{[^}]*\}/)?.[0] || '';
   assert.match(metaBlock, /flex:\s*1/);
+});
+
+test('duel_parry_qte ignores repeat and <250ms stray space, sends once, and clears on result', async () => {
+  const env = setupBattleEnv('/');
+  const origNow = performance.now.bind(performance);
+  let fakeNow = 1000;
+  performance.now = () => fakeNow;
+  const { createBattleController } = await import('../static/js/battle.js');
+  let lockCalls = 0;
+  const battle = createBattleController({
+    typingHost: {
+      clearBattleTyping() {},
+      lockBattleTyping() { lockCalls += 1; },
+      prepareBattleWords() {},
+      startBattleTyping() {},
+    },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  try {
+    battle.enter({ durationSecs: 30, roomCode: 'QTE123' });
+    const sock = env.getSocket();
+    sock.emit('open');
+    sock.sent.length = 0;
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'duel_parry_qte',
+        round: 2,
+        attacker_id: 'p2',
+        defender_id: 'p1',
+        attacker_weapon: 'sword',
+        lit_elements: [],
+        delay_ms: 800,
+        window_ms: 500,
+      }),
+    });
+    assert.equal(lockCalls, 1);
+
+    const fireSpace = (extra = {}) => {
+      let prevented = false;
+      env.dispatchDocKey({ key: ' ', code: 'Space', repeat: false, preventDefault() { prevented = true; }, ...extra });
+      return prevented;
+    };
+    const presses = () => sock.sent.filter((m) => m.type === 'parry_press');
+
+    fakeNow = 1050;
+    fireSpace({ repeat: true });
+    assert.equal(presses().length, 0);
+
+    fakeNow = 1100; // < 250ms stray grace
+    assert.equal(fireSpace(), true);
+    assert.equal(presses().length, 0);
+
+    fakeNow = 1350; // follow-up press after grace
+    assert.equal(fireSpace(), true);
+    assert.deepEqual(presses(), [{ type: 'parry_press', round: 2 }]);
+
+    fakeNow = 1900; // duplicate ignored
+    fireSpace();
+    assert.equal(presses().length, 1);
+
+    // Attacker view does not send parry_press
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'duel_parry_qte', round: 3, attacker_id: 'p1', defender_id: 'p2',
+        attacker_weapon: 'sword', lit_elements: [], delay_ms: 700, window_ms: 500,
+      }),
+    });
+    fakeNow = 2500;
+    fireSpace();
+    assert.equal(presses().length, 1);
+
+    // Cleared on duel_round_result
+    fakeNow = 3000;
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'duel_parry_qte', round: 4, attacker_id: 'p2', defender_id: 'p1',
+        attacker_weapon: 'sword', lit_elements: [], delay_ms: 700, window_ms: 500,
+      }),
+    });
+    sock.emit('message', {
+      data: JSON.stringify({ type: 'duel_round_result', round: 4, attack_kind: 'slash', damage: 1, fighters: [] }),
+    });
+    fakeNow = 3400;
+    fireSpace();
+    assert.equal(presses().length, 1);
+  } finally {
+    battle.exit();
+    performance.now = origNow;
+  }
+});
+
+test('enterPractice sends start_practice, preserves URL, shows practice results, and solo tabs/labels match', async () => {
+  const env = setupBattleEnv('/');
+  const { createBattleController } = await import('../static/js/battle.js');
+  let exitPracticeCalls = 0;
+  const battle = createBattleController({
+    typingHost: { clearBattleTyping() {}, lockBattleTyping() {}, prepareBattleWords() {}, startBattleTyping() {} },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+    onExitPractice() { exitPracticeCalls += 1; },
+  });
+  try {
+    battle.enterPractice({ weapon: 'katana', dummyWpm: 95 });
+    const sock = env.getSocket();
+    sock.emit('open');
+    const startMsg = sock.sent.find((m) => m.type === 'start_practice');
+    assert.ok(startMsg, 'should send start_practice');
+    assert.equal(startMsg.weapon, 'katana');
+    assert.equal(startMsg.dummy_wpm, 95);
+    assert.equal(battle.isPracticeActive(), true);
+
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'room_state', code: 'PRAC01', is_public: false, is_practice: true,
+        duration_secs: 10, race_style: 'duel', phase: 'countdown', countdown_secs: 3, round: 1,
+        words: ['the', 'cat'], racers: [
+          { id: 'p1', name: 'You', cat_id: 'mochi', is_bot: false, weapon: 'katana', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+          { id: 'b2', name: 'DummyBot', cat_id: 'tuxedo', is_bot: true, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        ],
+      }),
+    });
+    assert.equal(env.location.pathname, '/');
+
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'race_results',
+        standings: [{ rank: 1, id: 'p1', name: 'You', cat_id: 'mochi', is_bot: false, net_wpm: 80, raw_wpm: 80, accuracy: 100, laps: 0, points_preview: 100, connected: true, hp: 5, rounds_won: 5 }],
+      }),
+    });
+    assert.match(env.getEl('btn-play-again-public').textContent, /practice again/i);
+    assert.match(env.getEl('btn-back-lobby').textContent, /training setup/i);
+    assert.equal(env.getEl('btn-rematch').hidden, true);
+    assert.match(env.getEl('battle-results-sub').textContent, /no win bonus/i);
+
+    env.getEl('btn-back-lobby').click();
+    assert.ok(sock.sent.some((m) => m.type === 'leave'));
+    assert.equal(env.getEl('battle-root').hidden, true);
+    assert.equal(exitPracticeCalls, 1);
+    assert.equal(battle.isPracticeActive(), false);
+  } finally {
+    battle.exit();
+  }
+
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  const tabs = [...html.matchAll(/data-solo-submode="([^"]+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2].trim()]);
+  assert.deepEqual(tabs, [['free', 'speed'], ['quotes', 'chat'], ['train', 'train'], ['journey', 'journey']]);
+  for (const id of ['solo-train-panel', 'train-weapon-grid', 'train-dummy-wpm', 'btn-start-practice']) {
+    assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
+  }
+  const statsJs = fs.readFileSync(new URL('../static/js/stats.js', import.meta.url), 'utf8');
+  assert.match(statsJs, /r\.mode === 'train' \? 'train'/);
+  assert.match(statsJs, /r\.mode === 'quote' \? 'chat'/);
+  const appJs = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.match(appJs, /function isBattleTypingMode/);
+  assert.match(appJs, /soloTrainPanel\.hidden = true/);
+  assert.match(appJs, /battle\.exit\(\)/);
 });

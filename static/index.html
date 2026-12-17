@@ -95,7 +95,7 @@
                 <button type="button" class="card-info-btn" aria-label="More about Train and Battle" aria-expanded="false" aria-controls="landing-tip-battle" aria-describedby="landing-tip-battle">
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
                 </button>
-                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Free tests, literary Quotes, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 5 HP 1v1 Cat Duels with 4 weapons.</p>
+                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Speed tests, cozy Chat quotes, 1v1 Train vs a dummy, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 5 HP 1v1 Cat Duels with 4 weapons.</p>
               </div>
             </div>
             <canvas class="landing-card-canvas" data-card-art="battle" aria-hidden="true"></canvas>
@@ -215,7 +215,7 @@
         <button id="btn-play-solo" type="button" class="mode-hub-card">
           <canvas class="mode-hub-canvas" data-card-art="solo" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Solo</span>
-          <span class="mode-hub-sub">Free typing (30s / 1m), literary quotes &amp; 8-chapter Journey</span>
+          <span class="mode-hub-sub">Speed (30s / 1m), Chat quotes, 1v1 Train &amp; 8-chapter Journey</span>
         </button>
         <button id="btn-play-multi" type="button" class="mode-hub-card">
           <canvas class="mode-hub-canvas" data-card-art="multi" aria-hidden="true"></canvas>
@@ -230,8 +230,9 @@
       <div class="solo-submode-left">
         <button id="btn-solo-back-modes" type="button" class="btn-ghost solo-back-btn">← modes</button>
         <nav class="mode-toggle" aria-label="Solo mode">
-          <button type="button" class="mode-pill active" data-solo-submode="free" aria-pressed="true">free</button>
-          <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">quotes</button>
+          <button type="button" class="mode-pill active" data-solo-submode="free" aria-pressed="true">speed</button>
+          <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">chat</button>
+          <button type="button" class="mode-pill" data-solo-submode="train" aria-pressed="false">train</button>
           <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
         </nav>
       </div>
@@ -260,6 +261,28 @@
     <section id="coffee-stage-wrap" class="track-wrap" aria-label="Two cats having coffee chat" hidden>
       <canvas id="coffee-canvas" class="track-canvas"></canvas>
       <div id="coffee-badge" class="track-badge">MOCHI &amp; LATTE · COFFEE CHAT</div>
+    </section>
+
+    <!-- Solo Train: 1v1 Practice Dojo -->
+    <section id="solo-train-panel" class="battle-panel train-panel" hidden>
+      <div class="waiting-header">
+        <div>
+          <span class="room-badge">TRAINING DOJO · 1V1 PRACTICE</span>
+          <p class="room-status">Practice all 4 weapons &amp; Katana parry QTE against a dummy. Earns base typing points (no win bonus).</p>
+        </div>
+      </div>
+      <div class="weapon-picker-section">
+        <span class="field-label">choose weapon</span>
+        <div id="train-weapon-grid" class="weapon-picker-grid" role="group" aria-label="Choose training weapon"></div>
+      </div>
+      <div class="train-wpm-row">
+        <label class="field-label" for="train-dummy-wpm">dummy speed</label>
+        <input id="train-dummy-wpm" class="train-wpm-slider" type="range" min="20" max="160" step="5" value="60" />
+        <output id="train-dummy-wpm-val" class="train-wpm-val" for="train-dummy-wpm">60 WPM</output>
+      </div>
+      <div class="train-actions">
+        <button id="btn-start-practice" type="button" class="btn-primary">start practice</button>
+      </div>
     </section>
 
     <!-- Solo Journey: Winding Serpentine Chapter Trail Map -->

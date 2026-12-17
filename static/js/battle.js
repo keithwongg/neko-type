@@ -10,6 +10,7 @@ const STORAGE_CAT = 'neko_type_cat';
 const STORAGE_STYLE = 'neko_type_battle_style';
 const STORAGE_MULTI_STYLE = 'neko_type_multi_style';
 const STORAGE_WEAPON = 'neko_battle_weapon';
+const PARRY_QTE_STRAY_GRACE_MS = 250;
 
 const MULTI_STYLES = new Set(['space', 'track', 'beach', 'city']);
 
@@ -61,7 +62,7 @@ function saveProfile(name, catId, style, multiStyle, weapon = 'sword') {
   } catch { /* ignore */ }
 }
 
-export function createBattleController({ typingHost, onDurationLock, onCatChange, onProfileRefresh, onBackToPlay }) {
+export function createBattleController({ typingHost, onDurationLock, onCatChange, onProfileRefresh, onBackToPlay, onExitPractice }) {
   const rootEl = document.getElementById('battle-root');
   const errorEl = document.getElementById('battle-error');
 
@@ -175,6 +176,8 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   let lastLoadedWordsKey = '';
   let lastStartedRaceKey = '';
   let ownedCatIds = ['mochi'];
+  let activeParryQte = null; // { round, receivedAt, isDefender, sent }
+  let practiceConfig = null; // { weapon, dummyWpm } | null
   const pingCooldownUntil = new Map();
   const pingCooldownTimers = new Map();
   const weaponButtons = [];
@@ -266,6 +269,27 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     if (roomState && roomState.phase === 'waiting' && roomState.race_style === 'duel') {
       sendMsg({ type: 'set_weapon', weapon: profile.weapon });
     }
+  }
+
+  function clearParryQte() {
+    activeParryQte = null;
+    duelArena.clearParryQte();
+  }
+
+  function trySendParryPress() {
+    if (!activeParryQte || !activeParryQte.isDefender || activeParryQte.sent) return;
+    if (performance.now() - activeParryQte.receivedAt < PARRY_QTE_STRAY_GRACE_MS) return;
+    activeParryQte.sent = true;
+    sendMsg({ type: 'parry_press', round: activeParryQte.round });
+  }
+
+  function onParryKeydown(e) {
+    if (!activeParryQte || !activeParryQte.isDefender) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== 'Space' && e.key !== ' ') return;
+    e.preventDefault();
+    if (e.repeat) return;
+    trySendParryPress();
   }
 
   function showBattleError(msg) {
@@ -500,12 +524,20 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       clearProgressTimer();
       clearPingCooldowns();
       hidePingBanner();
+      clearParryQte();
       if (spectateBannerEl) spectateBannerEl.hidden = true;
       if (active && (roomState || hadPendingJoin)) {
         const wasInRoom = Boolean(roomState);
+        const wasPractice = Boolean(practiceConfig || roomState?.is_practice);
         roomState = null;
+        practiceConfig = null;
         onDurationLock(false, preferredDuration);
-        showSubView('mode');
+        if (wasPractice) {
+          showSubView('none');
+          onExitPractice?.();
+        } else {
+          showSubView('mode');
+        }
         setUrlPath('/');
         showBattleError(wasInRoom
           ? 'Disconnected from battle server. Try rejoining.'
@@ -592,7 +624,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       roomBadgeEl.textContent = isDuel
         ? `PRIVATE · ${state.code} · ${stLabel}`
         : `PRIVATE · ${state.code} · ${stLabel} · ${durLabel}`;
-      setUrlPath(`/room/${state.code}`);
+      if (!state.is_practice) setUrlPath(`/room/${state.code}`);
 
       if (shareInviteLabelEl) {
         shareInviteLabelEl.textContent = isDuel
@@ -880,10 +912,13 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     showSubView('results');
 
     const isDuel = roomState && roomState.race_style === 'duel';
+    const isPractice = Boolean(practiceConfig || roomState?.is_practice);
     if (resultsSubEl) {
-      resultsSubEl.textContent = isDuel
-        ? '1v1 Cat Duel · Ranked by remaining HP & rounds won · Winner bonus +30 pts · saved automatically'
-        : 'Ranked by canonical Net WPM · Neko Points & daily streaks saved automatically';
+      resultsSubEl.textContent = isPractice
+        ? '1v1 Training · Base typing points earned (no win bonus) · saved automatically'
+        : isDuel
+          ? '1v1 Cat Duel · Ranked by remaining HP & rounds won · Winner bonus +30 pts · saved automatically'
+          : 'Ranked by canonical Net WPM · Neko Points & daily streaks saved automatically';
     }
 
     standingsEl.replaceChildren();
@@ -937,12 +972,22 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function syncResultsActionButtons() {
     const isDuel = activeRaceStyle === 'duel' || roomState?.race_style === 'duel';
+    const isPractice = Boolean(practiceConfig || roomState?.is_practice);
+    if (isPractice) {
+      rematchBtn.hidden = true;
+      rematchWaitEl.hidden = true;
+      playAgainBtn.hidden = false;
+      playAgainBtn.textContent = 'practice again ↻';
+      backLobbyBtn.textContent = '← training setup';
+      return;
+    }
     const isPublic = !roomState || roomState.is_public;
     const isHost = Boolean(roomState && roomState.host_id === youId);
     rematchBtn.hidden = isPublic || !isHost;
     rematchWaitEl.hidden = isPublic || isHost;
     playAgainBtn.hidden = !isPublic;
     playAgainBtn.textContent = isDuel ? 'play again (1v1 public) ↻' : 'play again (public) ↻';
+    backLobbyBtn.textContent = 'exit room';
   }
 
   function handleServerMsg(msg) {
@@ -953,13 +998,18 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       case 'room_state':
         roomState = msg;
         showBattleError('');
-        if (msg.phase === 'waiting') renderWaitingRoom(msg);
-        else if (msg.phase === 'countdown') renderCountdown(msg);
-        else if (msg.phase === 'racing') renderRacing(msg);
+        if (msg.phase === 'waiting') {
+          clearParryQte();
+          renderWaitingRoom(msg);
+        } else if (msg.phase === 'countdown') {
+          clearParryQte();
+          renderCountdown(msg);
+        } else if (msg.phase === 'racing') renderRacing(msg);
         else if (msg.phase === 'duel_intermission') renderDuelIntermission(msg);
         else if (msg.phase === 'finished') {
+          clearParryQte();
           onDurationLock(true, msg.duration_secs);
-          if (!msg.is_public) setUrlPath(`/room/${msg.code}`);
+          if (!msg.is_public && !msg.is_practice) setUrlPath(`/room/${msg.code}`);
           syncResultsActionButtons();
         }
         break;
@@ -971,7 +1021,18 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       case 'race_ending':
         submitFinalWords(true);
         break;
+      case 'duel_parry_qte':
+        if (!isLocalSpectating()) typingHost.lockBattleTyping();
+        activeParryQte = {
+          round: msg.round,
+          receivedAt: performance.now(),
+          isDefender: Boolean(youId && msg.defender_id === youId),
+          sent: false,
+        };
+        duelArena.triggerParryQte(msg);
+        break;
       case 'duel_round_result':
+        clearParryQte();
         duelArena.triggerRoundResult(msg);
         break;
       case 'ready_ping': {
@@ -990,13 +1051,20 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         break;
       }
       case 'race_results':
+        clearParryQte();
         if (roomState) roomState.phase = 'finished';
         renderResults(msg.standings);
         if (onProfileRefresh) onProfileRefresh();
         break;
       case 'error':
         if (!roomState) {
-          showSubView('mode');
+          if (practiceConfig) {
+            practiceConfig = null;
+            showSubView('none');
+            onExitPractice?.();
+          } else {
+            showSubView('mode');
+          }
           setUrlPath('/');
           onDurationLock(false, preferredDuration);
         }
@@ -1010,21 +1078,33 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     clearProgressTimer();
     clearPingCooldowns();
     hidePingBanner();
+    clearParryQte();
     if (spectateBannerEl) spectateBannerEl.hidden = true;
     lastLoadedWordsKey = '';
     lastStartedRaceKey = '';
     submittedThisRace = false;
     duelArena.reset();
+    const wasPractice = Boolean(practiceConfig || roomState?.is_practice);
+    practiceConfig = null;
     if (roomState) {
       sendMsg({ type: 'leave' });
       roomState = null;
     }
     onDurationLock(false, preferredDuration);
     setUrlPath('/');
-    showSubView('mode');
+    if (wasPractice) {
+      stopRaceRenderers();
+      typingHost.clearBattleTyping();
+      rootEl.hidden = true;
+      onExitPractice?.();
+    } else {
+      showSubView('mode');
+    }
   }
 
   function enter({ durationSecs, roomCode = null }) {
+    practiceConfig = null;
+    clearParryQte();
     active = true;
     preferredDuration = durationSecs;
     rootEl.hidden = false;
@@ -1047,12 +1127,49 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
   }
 
+  function enterPractice({ weapon, dummyWpm } = {}) {
+    const safeWeapon = weapon ? sanitizeWeapon(weapon) : profile.weapon;
+    if (weapon) selectWeapon(safeWeapon);
+    const safeWpm = Math.max(20, Math.min(160, Math.round(Number(dummyWpm) || 60)));
+    practiceConfig = { weapon: safeWeapon, dummyWpm: safeWpm };
+    active = true;
+    rootEl.hidden = false;
+    clearWaitTimer();
+    clearProgressTimer();
+    clearParryQte();
+    showBattleError('');
+    roomState = null;
+    lastLoadedWordsKey = '';
+    lastStartedRaceKey = '';
+    submittedThisRace = false;
+    duelArena.reset();
+    showSubView('race', 'duel');
+    ensureSocket({
+      type: 'start_practice',
+      name: profile.name,
+      cat_id: profile.catId,
+      weapon: safeWeapon,
+      dummy_wpm: safeWpm,
+    });
+  }
+
+  function renderWeaponPicker(container) {
+    buildWeaponCards(container);
+    syncWeaponSelectionUI();
+  }
+
+  function isPracticeActive() {
+    return Boolean(practiceConfig || roomState?.is_practice);
+  }
+
   function exit() {
     active = false;
+    practiceConfig = null;
     clearWaitTimer();
     clearProgressTimer();
     clearPingCooldowns();
     hidePingBanner();
+    clearParryQte();
     if (spectateBannerEl) spectateBannerEl.hidden = true;
     lastLoadedWordsKey = '';
     lastStartedRaceKey = '';
@@ -1203,6 +1320,10 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   backLobbyBtn.addEventListener('click', leaveCurrentRoom);
   rematchBtn.addEventListener('click', () => sendMsg({ type: 'rematch' }));
   playAgainBtn.addEventListener('click', () => {
+    if (practiceConfig || roomState?.is_practice) {
+      enterPractice(practiceConfig || { weapon: profile.weapon, dummyWpm: 60 });
+      return;
+    }
     const dur = roomState ? roomState.duration_secs : preferredDuration;
     const style = roomState ? roomState.race_style : profile.style;
     roomState = null;
@@ -1225,5 +1346,12 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   syncWeaponSelectionUI();
   syncStyleSelectionUI();
 
-  return { enter, exit, setDuration, syncFromProfile };
+  document.addEventListener('keydown', onParryKeydown);
+  if (duelStageEl) {
+    duelStageEl.addEventListener('pointerdown', () => {
+      if (activeParryQte?.isDefender) trySendParryPress();
+    });
+  }
+
+  return { enter, enterPractice, exit, setDuration, syncFromProfile, renderWeaponPicker, isPracticeActive };
 }

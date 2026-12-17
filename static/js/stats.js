@@ -308,7 +308,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
 
       const cat = getCat(r.cat_id);
       const dur = r.duration_secs === 0
-        ? (r.mode === 'duel' ? 'duel' : r.mode === 'quote' ? 'quote' : 'story')
+        ? (r.mode === 'duel' ? 'duel' : r.mode === 'train' ? 'train' : r.mode === 'quote' ? 'chat' : 'story')
         : r.duration_secs === 60 ? '1m' : '30s';
       chartReadoutEl.textContent = `${formatRunDate(r.created_at)} · ${r.net_wpm} wpm (raw ${r.raw_wpm}) · ${r.accuracy.toFixed(1)}% acc · ${r.source} ${dur} · ${cat.name}`;
     };
@@ -348,7 +348,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       const tr = document.createElement('tr');
       const cat = getCat(r.cat_id);
       const dur = r.duration_secs === 0
-        ? (r.mode === 'duel' ? 'duel' : r.mode === 'quote' ? 'quote' : 'story')
+        ? (r.mode === 'duel' ? 'duel' : r.mode === 'train' ? 'train' : r.mode === 'quote' ? 'chat' : 'story')
         : r.duration_secs === 60 ? '1m' : '30s';
       tr.innerHTML = `
         <td>${formatRunDate(r.created_at)}</td>

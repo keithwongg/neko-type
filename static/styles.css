@@ -4046,3 +4046,35 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
     padding: 4px 6px;
   }
 }
+
+.train-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.train-wpm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.train-wpm-slider {
+  flex: 1 1 180px;
+  max-width: 320px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.train-wpm-val {
+  font-weight: 800;
+  font-size: 0.9rem;
+  min-width: 68px;
+  color: var(--accent);
+}
+
+.train-actions {
+  display: flex;
+  justify-content: flex-start;
+}

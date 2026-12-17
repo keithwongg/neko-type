@@ -21,6 +21,12 @@ const soloTrackWrap = document.getElementById('solo-track-wrap');
 const coffeeStageWrap = document.getElementById('coffee-stage-wrap');
 const soloSubmodeBar = document.getElementById('solo-submode-bar');
 const soloSubmodeButtons = Array.from(document.querySelectorAll('[data-solo-submode]'));
+const soloTrainPanel = document.getElementById('solo-train-panel');
+const trainWeaponGridEl = document.getElementById('train-weapon-grid');
+const trainDummyWpmInput = document.getElementById('train-dummy-wpm');
+const trainDummyWpmVal = document.getElementById('train-dummy-wpm-val');
+const startPracticeBtn = document.getElementById('btn-start-practice');
+const STORAGE_TRAIN_DUMMY_WPM = 'neko_train_dummy_wpm';
 const journeyBackBtn = document.getElementById('btn-journey-back');
 const journeyMapPanel = document.getElementById('journey-map-panel');
 const journeyProgressBadge = document.getElementById('journey-progress-badge');
@@ -128,7 +134,7 @@ let catalogData = null;
 let profileData = null;
 let navMode = 'guide'; // 'guide' | 'play' | 'solo' | 'battle' | 'leaderboard' | 'gacha' | 'cats' | 'house' | 'stats'
 let lastAppNav = 'house';
-let soloSubMode = 'free'; // 'free' | 'quotes' | 'journey'
+let soloSubMode = 'free'; // 'free' (speed) | 'quotes' (chat) | 'train' | 'journey'
 let quoteLength = 'all'; // 'all' | 'short' | 'medium' | 'long'
 let lastQuoteId = null;
 let activeQuoteMeta = null;
@@ -327,6 +333,10 @@ function isJourneyRun() {
 
 function isQuoteRun() {
   return navMode === 'solo' && soloSubMode === 'quotes';
+}
+
+function isBattleTypingMode() {
+  return navMode === 'battle' || (navMode === 'solo' && soloSubMode === 'train');
 }
 
 function updateQuoteLengthButtons() {
@@ -664,6 +674,7 @@ function openJourneyMap() {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soloTrainPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
   quoteSourceLine.hidden = true;
@@ -694,6 +705,7 @@ async function startJourneyChapter(chapterId) {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = false;
   journeyBackBtn.hidden = false;
@@ -749,6 +761,7 @@ async function loadQuoteRun(len = quoteLength) {
   durationNavEl.hidden = true;
   quoteLengthNavEl.hidden = false;
   soloTrackWrap.hidden = true;
+  soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -816,7 +829,7 @@ function startTickLoop() {
       });
     } else if (isQuoteRun()) {
       // Coffee-chat talking state is driven directly by keystrokes (coffeeScene.hit)
-    } else if (navMode === 'solo') {
+    } else if (navMode === 'solo' && !isBattleTypingMode()) {
       track.updateTelemetry({
         trackChars: snap.trackChars,
         liveWpm: snap.liveWpm,
@@ -833,7 +846,7 @@ function startTickLoop() {
     if (justFinished) {
       stopTickLoop();
       bongoCat.reset();
-      if (navMode === 'solo') {
+      if (navMode === 'solo' && !isBattleTypingMode()) {
         finishSoloRun();
       } else {
         battleTypingLocked = true;
@@ -922,6 +935,7 @@ async function loadSoloRun(dur = durationSecs) {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = false;
   coffeeStageWrap.hidden = true;
+  soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -1021,7 +1035,7 @@ const typingHost = {
     bongoCat.reset();
     quoteSourceLine.hidden = true;
     view.clearSpellOrbs();
-    if (navMode === 'battle') {
+    if (isBattleTypingMode()) {
       engine = null;
       document.getElementById('typing-section').hidden = true;
       document.body.classList.remove('is-typing');
@@ -1033,7 +1047,7 @@ const typingHost = {
 const battle = createBattleController({
   typingHost,
   onDurationLock(locked, activeDur) {
-    if (navMode === 'battle') {
+    if (isBattleTypingMode()) {
       updateDurationButtons(activeDur, locked);
     }
   },
@@ -1044,7 +1058,71 @@ const battle = createBattleController({
   onBackToPlay() {
     switchNav('play');
   },
+  onExitPractice() {
+    if (navMode === 'solo' && soloSubMode === 'train') {
+      soloTrainPanel.hidden = false;
+    }
+  },
 });
+
+function loadTrainDummyWpm() {
+  try {
+    const n = Number(localStorage.getItem(STORAGE_TRAIN_DUMMY_WPM));
+    if (Number.isFinite(n)) return Math.max(20, Math.min(160, Math.round(n / 5) * 5));
+  } catch { /* ignore */ }
+  return 60;
+}
+
+if (trainWeaponGridEl) battle.renderWeaponPicker(trainWeaponGridEl);
+if (trainDummyWpmInput && trainDummyWpmVal) {
+  const initWpm = loadTrainDummyWpm();
+  trainDummyWpmInput.value = String(initWpm);
+  trainDummyWpmVal.textContent = `${initWpm} WPM`;
+  trainDummyWpmInput.addEventListener('input', () => {
+    const v = Math.max(20, Math.min(160, Math.round(Number(trainDummyWpmInput.value) || 60)));
+    trainDummyWpmVal.textContent = `${v} WPM`;
+    try { localStorage.setItem(STORAGE_TRAIN_DUMMY_WPM, String(v)); } catch { /* ignore */ }
+  });
+}
+if (startPracticeBtn) {
+  startPracticeBtn.addEventListener('click', () => {
+    const dummyWpm = Math.max(20, Math.min(160, Math.round(Number(trainDummyWpmInput?.value) || 60)));
+    soloTrainPanel.hidden = true;
+    battle.enterPractice({ dummyWpm });
+  });
+}
+
+function openTrainPanel() {
+  stopTickLoop();
+  track.stop();
+  journeyScene.stop();
+  coffeeScene.stop();
+  battle.exit();
+  bongoCat.reset();
+  finishing = false;
+  activeStoryChapter = null;
+  activeQuoteMeta = null;
+  nextUnlockedChapterId = null;
+  engine = null;
+  currentRun = null;
+
+  durationNavEl.hidden = true;
+  quoteLengthNavEl.hidden = true;
+  soloTrackWrap.hidden = true;
+  coffeeStageWrap.hidden = true;
+  journeyMapPanel.hidden = true;
+  journeyTrackWrap.hidden = true;
+  journeyBackBtn.hidden = true;
+  quoteSourceLine.hidden = true;
+  resQuoteSource.hidden = true;
+  soloTrainPanel.hidden = false;
+  document.getElementById('typing-section').hidden = true;
+  document.getElementById('results-card').hidden = true;
+  document.body.classList.remove('is-typing');
+  view.showError('');
+  retryBtn.hidden = true;
+  inputEl.blur();
+}
 
 const leaderboard = createLeaderboardController();
 
@@ -1095,7 +1173,7 @@ function switchNav(target, roomCode = null) {
   view.showError('');
   retryBtn.hidden = true;
 
-  if (target !== 'battle') battle.exit();
+  if (target !== 'battle' && !(target === 'solo' && soloSubMode === 'train')) battle.exit();
   if (target !== 'leaderboard') leaderboard.hide();
   if (target !== 'gacha') gacha.hide();
   if (target !== 'cats') cats.hide();
@@ -1109,9 +1187,12 @@ function switchNav(target, roomCode = null) {
     updateSoloSubmodeButtons();
     if (soloSubMode === 'journey') {
       openJourneyMap();
+    } else if (soloSubMode === 'train') {
+      openTrainPanel();
     } else if (soloSubMode === 'quotes') {
       loadQuoteRun(quoteLength);
     } else {
+      soloTrainPanel.hidden = true;
       journeyMapPanel.hidden = true;
       journeyTrackWrap.hidden = true;
       coffeeStageWrap.hidden = true;
@@ -1134,6 +1215,7 @@ function switchNav(target, roomCode = null) {
   activeQuoteMeta = null;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -1186,7 +1268,7 @@ function switchNav(target, roomCode = null) {
 function isInputAllowed() {
   if (navMode !== 'solo' && navMode !== 'battle') return false;
   if (!engine || finishing) return false;
-  if (navMode === 'battle' && battleTypingLocked) return false;
+  if (isBattleTypingMode() && battleTypingLocked) return false;
   return true;
 }
 
@@ -1215,7 +1297,7 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
     } else if (snap.status === 'running') {
       startTickLoop();
     }
-  } else if (navMode === 'solo') {
+  } else if (navMode === 'solo' && !isBattleTypingMode()) {
     track.updateTelemetry({
       trackChars: snap.trackChars,
       liveWpm: snap.liveWpm,
@@ -1347,7 +1429,7 @@ for (const btn of modeButtons) {
   btn.addEventListener('click', () => {
     const dur = Number(btn.dataset.duration);
     durationSecs = dur;
-    if (navMode === 'solo') {
+    if (navMode === 'solo' && soloSubMode === 'free') {
       loadSoloRun(dur);
     } else if (navMode === 'battle') {
       updateDurationButtons(dur, false);
@@ -1574,12 +1656,19 @@ for (const btn of quoteLengthButtons) {
 for (const btn of soloSubmodeButtons) {
   btn.addEventListener('click', () => {
     const next = btn.dataset.soloSubmode;
-    if (next === soloSubMode && (next !== 'journey' || !journeyMapPanel.hidden)) return;
+    if (
+      next === soloSubMode
+      && (next !== 'journey' || !journeyMapPanel.hidden)
+      && (next !== 'train' || !battle.isPracticeActive())
+    ) return;
+    if (soloSubMode === 'train') battle.exit();
     soloSubMode = next;
     updateSoloSubmodeButtons();
     if (navMode !== 'solo') return;
     if (soloSubMode === 'journey') {
       openJourneyMap();
+    } else if (soloSubMode === 'train') {
+      openTrainPanel();
     } else if (soloSubMode === 'quotes') {
       loadQuoteRun(quoteLength);
     } else {
