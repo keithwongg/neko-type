@@ -70,6 +70,11 @@ const landingPlayTopBtn = document.getElementById('btn-landing-play-top');
 const landingScrollBtn = document.getElementById('btn-landing-scroll');
 const landingFeaturesEl = document.getElementById('landing-features');
 const landingNameInput = document.getElementById('landing-name-input');
+const landingGenSyncBtn = document.getElementById('btn-landing-gen-sync');
+const landingCodeRow = document.getElementById('landing-code-row');
+const landingSyncCodeEl = document.getElementById('landing-sync-code');
+const landingCopySyncBtn = document.getElementById('btn-landing-copy-sync');
+const landingGenMsg = document.getElementById('landing-gen-msg');
 const landingStartBtn = document.getElementById('btn-landing-start');
 const landingSyncInput = document.getElementById('landing-sync-input');
 const landingSyncBtn = document.getElementById('btn-landing-sync');
@@ -205,6 +210,12 @@ function applyProfileEverywhere(prof) {
   }
   if (document.activeElement !== landingNameInput && prof.nickname) {
     landingNameInput.value = prof.nickname;
+  }
+  const isSynced = Boolean(prof.is_synced);
+  landingGenSyncBtn.hidden = isSynced;
+  if (!isSynced) {
+    landingCodeRow.hidden = true;
+    landingSyncCodeEl.textContent = '';
   }
   battle.syncFromProfile(prof);
   gacha.setData(catalogData, prof);
@@ -1133,6 +1144,11 @@ function switchNav(target, roomCode = null) {
 
   if (target === 'guide') {
     landingSyncMsg.textContent = '';
+    landingGenMsg.textContent = '';
+    landingGenMsg.hidden = true;
+    landingCodeRow.hidden = true;
+    landingSyncCodeEl.textContent = '';
+    landingGenSyncBtn.hidden = Boolean(profileData?.is_synced);
     landingBackBtn.hidden = !hasSeenWelcome();
     refreshCardArt();
     landingHero.start();
@@ -1397,7 +1413,34 @@ landingScrollBtn.addEventListener('click', () => {
   landingFeaturesEl.scrollIntoView({ behavior: 'smooth' });
 });
 
-async function enterPlayFromLanding() {
+const landingCardInfos = [...landingRootEl.querySelectorAll('.landing-card-info')];
+function closeLandingCardInfos(except = null) {
+  for (const el of landingCardInfos) {
+    if (el === except) continue;
+    el.classList.remove('is-open');
+    el.querySelector('.card-info-btn').setAttribute('aria-expanded', 'false');
+  }
+}
+for (const el of landingCardInfos) {
+  const btn = el.querySelector('.card-info-btn');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const next = !el.classList.contains('is-open');
+    closeLandingCardInfos(el);
+    el.classList.toggle('is-open', next);
+    btn.setAttribute('aria-expanded', String(next));
+  });
+}
+document.addEventListener('click', (e) => {
+  if (!landingRootEl.hidden && !e.target.closest('.landing-card-info')) closeLandingCardInfos();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || landingRootEl.hidden) return;
+  closeLandingCardInfos();
+  if (document.activeElement?.classList.contains('card-info-btn')) document.activeElement.blur();
+});
+
+async function saveLandingNameIfChanged() {
   const nick = landingNameInput.value.trim().slice(0, 16);
   if (nick && (!profileData || nick !== profileData.nickname)) {
     try {
@@ -1407,11 +1450,45 @@ async function enterPlayFromLanding() {
         body: JSON.stringify({ nickname: nick }),
       });
       if (res.ok) applyProfileEverywhere(await res.json());
-    } catch { /* continue into play hub */ }
+    } catch { /* continue with current profile */ }
   }
+}
+
+async function enterPlayFromLanding() {
+  await saveLandingNameIfChanged();
   markWelcomeSeen();
   switchNav('play');
 }
+
+landingGenSyncBtn.addEventListener('click', async () => {
+  landingGenSyncBtn.disabled = true;
+  landingGenMsg.textContent = '';
+  landingGenMsg.hidden = true;
+  try {
+    await saveLandingNameIfChanged();
+    const res = await fetch('/api/profile/sync-code', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'failed');
+    landingSyncCodeEl.textContent = data.sync_code;
+    landingCodeRow.hidden = false;
+    landingGenMsg.textContent = 'Save this code — enter it on another device to sync your cats, house & stats.';
+    landingGenMsg.hidden = false;
+    await refreshProfile();
+  } catch (err) {
+    landingGenMsg.textContent = err.message;
+    landingGenMsg.hidden = false;
+  } finally {
+    landingGenSyncBtn.disabled = false;
+  }
+});
+
+landingCopySyncBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(landingSyncCodeEl.textContent);
+    landingCopySyncBtn.textContent = 'copied!';
+    setTimeout(() => { landingCopySyncBtn.textContent = 'copy'; }, 1400);
+  } catch { /* ignore */ }
+});
 
 landingPlayTopBtn.addEventListener('click', enterPlayFromLanding);
 landingStartBtn.addEventListener('click', enterPlayFromLanding);

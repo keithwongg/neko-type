@@ -41,7 +41,7 @@ function loadProfile() {
     multiStyle = sanitizeMultiStyle(localStorage.getItem(STORAGE_MULTI_STYLE) || (style === 'duel' ? 'space' : style));
   } catch { /* ignore private browsing storage blocks */ }
   if (!name) {
-    name = `Neko-${Math.floor(10 + Math.random() * 90)}`;
+    name = `Guest-Neko-${Math.floor(1000 + Math.random() * 9000)}`;
     try { localStorage.setItem(STORAGE_NAME, name); } catch { /* ignore */ }
   }
   return { name, catId: getCat(catId).id, style, multiStyle };

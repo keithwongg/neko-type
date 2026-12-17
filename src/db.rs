@@ -626,7 +626,7 @@ impl Db {
         let raw_token = gen_hex_token(32);
         let token_hash = sha256_hex(&raw_token);
         let now = unix_secs_now();
-        let nick = format!("Neko-{}", rand::thread_rng().gen_range(10..100));
+        let nick = format!("Guest-Neko-{}", rand::thread_rng().gen_range(1000..10000));
 
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn
@@ -2521,6 +2521,8 @@ mod tests {
         assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
 
         let prof = db.get_profile(&pid, 20_803).unwrap();
+        assert!(prof.nickname.starts_with("Guest-Neko-"));
+        assert!(prof.nickname.len() <= 16);
         assert_eq!(prof.points, 150);
         assert_eq!(prof.cats.len(), 1);
         assert_eq!(prof.cats[0].cat_id, "mochi");

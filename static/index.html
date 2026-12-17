@@ -84,37 +84,57 @@
 
         <div class="landing-cards">
           <article class="landing-card">
-            <canvas class="landing-card-canvas" data-card-art="battle" aria-hidden="true"></canvas>
             <div class="landing-card-head">
               <span class="card-icon-badge" aria-hidden="true">
                 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
               </span>
-              <strong>Train and Battle</strong>
+              <div class="landing-card-title">
+                <strong>Train and Battle</strong>
+              </div>
+              <div class="landing-card-info">
+                <button type="button" class="card-info-btn" aria-label="More about Train and Battle" aria-expanded="false" aria-controls="landing-tip-battle" aria-describedby="landing-tip-battle">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+                </button>
+                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Free tests, literary Quotes, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 10 HP 1v1 Cat Duels with 2× CRIT hits.</p>
+              </div>
             </div>
-            <p>Practice Solo Free tests, literary Quotes, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 10 HP 1v1 Cat Duels with 2× CRIT hits.</p>
+            <canvas class="landing-card-canvas" data-card-art="battle" aria-hidden="true"></canvas>
           </article>
 
           <article class="landing-card">
-            <canvas class="landing-card-canvas" data-card-art="gacha" aria-hidden="true"></canvas>
             <div class="landing-card-head">
               <span class="card-icon-badge card-icon-gold" aria-hidden="true">
                 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.9L12 16.4 6.8 19.2l1-5.9-4.3-4.1 5.9-.9L12 3z"/></svg>
               </span>
-              <strong>Gacha New Cats</strong>
+              <div class="landing-card-title">
+                <strong>Gacha New Cats</strong>
+              </div>
+              <div class="landing-card-info">
+                <button type="button" class="card-info-btn" aria-label="More about Gacha New Cats" aria-expanded="false" aria-controls="landing-tip-gacha" aria-describedby="landing-tip-gacha">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+                </button>
+                <p id="landing-tip-gacha" class="landing-card-tip" role="tooltip">Earn Neko Points &amp; daily streaks from every test, roll 28 pixel cats across 4 rarities, track per-cat stats, and dress your favorites in hats &amp; necklaces.</p>
+              </div>
             </div>
-            <p>Earn Neko Points &amp; daily streaks from every test, roll 28 pixel cats across 4 rarities, track per-cat stats, and dress your favorites in hats &amp; necklaces.</p>
+            <canvas class="landing-card-canvas" data-card-art="gacha" aria-hidden="true"></canvas>
           </article>
 
           <article class="landing-card">
-            <canvas class="landing-card-canvas" data-card-art="house" aria-hidden="true"></canvas>
             <div class="landing-card-head">
               <span class="card-icon-badge card-icon-sage" aria-hidden="true">
                 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z"/></svg>
               </span>
-              <strong>Decorate and Visit Houses</strong>
-              <span class="coming-soon-pill">Visit Coming soon</span>
+              <div class="landing-card-title">
+                <strong>Decorate and Visit Houses</strong>
+              </div>
+              <div class="landing-card-info">
+                <button type="button" class="card-info-btn" aria-label="More about Decorate and Visit Houses" aria-expanded="false" aria-controls="landing-tip-house" aria-describedby="landing-tip-house">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+                </button>
+                <p id="landing-tip-house" class="landing-card-tip" role="tooltip">Upgrade house tiers to fit more cats for passive bonus points, decorate walls &amp; floors freely, share as a crisp 4× PNG, and visit friends' houses soon.</p>
+              </div>
             </div>
-            <p>Upgrade house tiers to fit more cats for passive bonus points, decorate walls &amp; floors freely, share as a crisp 4× PNG, and visit friends' houses soon.</p>
+            <canvas class="landing-card-canvas" data-card-art="house" aria-hidden="true"></canvas>
           </article>
         </div>
 
@@ -122,7 +142,6 @@
           <div class="landing-sync-head">
             <span class="room-badge">LOCAL-FIRST · SYNC &amp; BACKUP</span>
             <h2 class="landing-sync-title">Keep your cats safe — no email or password needed.</h2>
-            <p class="landing-sub">Progress saves automatically to this browser via a private cookie. Move devices or keep an offline backup in three quick steps:</p>
           </div>
 
           <div class="sync-steps-grid">
@@ -131,7 +150,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.9 12.1L19 4m0 0l2 2m-2-2l-2 2m-1.5 1.5l1.5 1.5"/></svg>
               </span>
               <strong>1. Generate Sync Code</strong>
-              <p>Open <strong>Profile</strong> and click <strong>Generate sync code</strong> to create your private key (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).</p>
+              <p>Click <strong>Generate sync code</strong> below or in <strong>Profile</strong> to create your private key (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).</p>
             </div>
             <div class="sync-step-card">
               <span class="sync-step-icon" aria-hidden="true">
@@ -149,15 +168,25 @@
             </div>
           </div>
 
-          <div class="landing-start-row">
-            <div class="landing-name-group">
-              <label class="field-label" for="landing-name-input">display name (optional)</label>
-              <input id="landing-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
+          <div class="landing-start-block">
+            <div class="landing-start-row">
+              <div class="landing-name-group">
+                <label class="field-label" for="landing-name-input">display name (optional)</label>
+                <input id="landing-name-input" class="text-input" type="text" maxlength="16" placeholder="Guest-Neko-1234" />
+              </div>
+              <div class="landing-start-actions">
+                <button id="btn-landing-gen-sync" type="button" class="btn-secondary" hidden>generate sync code</button>
+                <button id="btn-landing-start" type="button" class="btn-primary landing-play-btn">
+                  <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
+                  <span>Play now</span>
+                </button>
+              </div>
             </div>
-            <button id="btn-landing-start" type="button" class="btn-primary landing-play-btn">
-              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
-              <span>Play now</span>
-            </button>
+            <div id="landing-code-row" class="sync-row" hidden>
+              <code id="landing-sync-code" class="share-url sync-code"></code>
+              <button id="btn-landing-copy-sync" type="button" class="btn-secondary">copy</button>
+            </div>
+            <p id="landing-gen-msg" class="room-status" aria-live="polite" hidden></p>
           </div>
 
           <div class="landing-restore-block">
