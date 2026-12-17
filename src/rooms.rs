@@ -12,6 +12,10 @@ use tokio::sync::broadcast;
 
 use crate::bots::{self, BotState};
 use crate::db::{self, Db};
+use crate::duel::{
+    count_lit_elements, estimate_bot_lit_elements, resolve_exchange, AttackKind, Element,
+    FighterState, SpellElementTag, SpellPool, Weapon, DUEL_MAX_HP,
+};
 use crate::profile;
 use crate::quotes::{self, QuoteDef};
 use crate::runs::{self, FinishRunRequest, Keystrokes};
@@ -22,10 +26,10 @@ const CODE_LEN: usize = 6;
 const PUBLIC_MAX_RACERS: usize = 4;
 const DUEL_MAX_RACERS: usize = 2;
 const PRIVATE_MAX_BOTS: usize = 3;
-const DUEL_MAX_HP: u8 = 10;
 const DUEL_ROUND_SECS: u16 = 10;
 const DUEL_INTERMISSION_MS: u64 = 2_400;
 const DUEL_NEXT_COUNTDOWN_SECS: u64 = 2;
+const PING_COOLDOWN_SECS: u64 = 5;
 const MAX_ACTIVE_ROOMS: usize = 500;
 const MAX_WS_MSG_BYTES: usize = 64 * 1024;
 const EMPTY_GRACE_SECS: u64 = 15;
@@ -78,6 +82,7 @@ struct SubmittedScore {
     accuracy: f64,
     laps: f64,
     points_preview: u32,
+    lit_elements: Vec<Element>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +95,13 @@ struct Racer {
     necklace_id: Option<String>,
     is_bot: bool,
     connected: bool,
+    weapon: Weapon,
+    iai_armed: bool,
+    hammer_streak: u8,
+    ready: bool,
+    spectating: bool,
+    temp_bot: bool,
+    last_pinged_at: Option<Instant>,
     chars: u32,
     wpm: u32,
     bot: Option<BotState>,
@@ -112,6 +124,9 @@ struct RoomInner {
     host_id: Option<String>,
     words: Vec<String>,
     max_chars: usize,
+    spell_words: Vec<String>,
+    spell_elements: Vec<SpellElementTag>,
+    spell_max_chars: usize,
     round: u32,
     last_quote_id: Option<u32>,
     quote_source: Option<String>,
@@ -149,6 +164,7 @@ pub struct RoomHub {
     db: Arc<Db>,
     word_pool: Vec<&'static str>,
     quote_pool: Vec<QuoteDef>,
+    spell_pool: SpellPool,
     inner: Mutex<HubInner>,
     public_wait_secs: u64,
     countdown_secs: u64,
@@ -164,6 +180,8 @@ enum ClientMsg {
         cat_id: String,
         #[serde(default)]
         race_style: Option<String>,
+        #[serde(default)]
+        weapon: Option<String>,
     },
     CreatePrivate {
         duration_secs: u16,
@@ -171,11 +189,15 @@ enum ClientMsg {
         cat_id: String,
         #[serde(default)]
         race_style: Option<String>,
+        #[serde(default)]
+        weapon: Option<String>,
     },
     JoinPrivate {
         code: String,
         name: String,
         cat_id: String,
+        #[serde(default)]
+        weapon: Option<String>,
     },
     UpdateProfile {
         name: String,
@@ -183,6 +205,15 @@ enum ClientMsg {
     },
     SetStyle {
         race_style: String,
+    },
+    SetWeapon {
+        weapon: String,
+    },
+    SetReady {
+        ready: bool,
+    },
+    PingPlayer {
+        target_id: String,
     },
     AddBot,
     StartRace,
@@ -208,6 +239,11 @@ struct RacerSummary {
     hat_id: Option<String>,
     necklace_id: Option<String>,
     is_bot: bool,
+    weapon: Weapon,
+    iai_armed: bool,
+    hammer_streak: u8,
+    ready: bool,
+    spectating: bool,
     chars: u32,
     wpm: u32,
     hp: u8,
@@ -227,6 +263,9 @@ pub struct DuelFighterResult {
     pub id: String,
     pub name: String,
     pub cat_id: String,
+    pub weapon: Weapon,
+    pub iai_armed: bool,
+    pub hammer_streak: u8,
     pub hp: u8,
     pub max_hp: u8,
     pub net_wpm: u32,
@@ -273,6 +312,10 @@ enum ServerMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         quote_source: Option<String>,
         words: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        spell_words: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        spell_elements: Option<Vec<SpellElementTag>>,
         racers: Vec<RacerSummary>,
     },
     RaceTick {
@@ -287,7 +330,17 @@ enum ServerMsg {
         damage: u8,
         crit: bool,
         ko: bool,
+        attack_kind: AttackKind,
+        attacker_weapon: Option<Weapon>,
+        defender_weapon: Option<Weapon>,
+        parried: bool,
+        amplified: bool,
+        lit_elements: Vec<Element>,
         fighters: Vec<DuelFighterResult>,
+    },
+    ReadyPing {
+        target_id: String,
+        from_name: String,
     },
     RaceResults {
         standings: Vec<Standing>,
@@ -359,11 +412,22 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
         }
         _ => 0,
     };
-    let words = match inner.phase {
-        Phase::Countdown { .. } | Phase::Racing { .. } | Phase::Collecting { .. } => {
-            Some(inner.words.clone())
-        }
-        _ => None,
+    let show_words = matches!(
+        inner.phase,
+        Phase::Countdown { .. } | Phase::Racing { .. } | Phase::Collecting { .. }
+    );
+    let words = if show_words {
+        Some(inner.words.clone())
+    } else {
+        None
+    };
+    let (spell_words, spell_elements) = if show_words && !inner.spell_words.is_empty() {
+        (
+            Some(inner.spell_words.clone()),
+            Some(inner.spell_elements.clone()),
+        )
+    } else {
+        (None, None)
     };
     let racers = inner
         .racers
@@ -375,6 +439,11 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
             hat_id: r.hat_id.clone(),
             necklace_id: r.necklace_id.clone(),
             is_bot: r.is_bot,
+            weapon: r.weapon,
+            iai_armed: r.iai_armed,
+            hammer_streak: r.hammer_streak,
+            ready: r.ready,
+            spectating: r.spectating,
             chars: r.chars,
             wpm: r.wpm,
             hp: r.hp,
@@ -395,8 +464,18 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
         round: inner.round,
         quote_source: inner.quote_source.clone(),
         words,
+        spell_words,
+        spell_elements,
         racers,
     })
+}
+
+fn racer_max_chars(inner: &RoomInner, r: &Racer) -> usize {
+    if inner.is_duel() && r.weapon == Weapon::Staff && inner.spell_max_chars > 0 {
+        inner.spell_max_chars
+    } else {
+        inner.max_chars
+    }
 }
 
 fn start_countdown_locked(
@@ -404,6 +483,7 @@ fn start_countdown_locked(
     now: Instant,
     word_pool: &[&str],
     quote_pool: &[QuoteDef],
+    spell_pool: &SpellPool,
     countdown_total: u64,
 ) -> String {
     let mut rng = rand::thread_rng();
@@ -412,6 +492,8 @@ fn start_countdown_locked(
             inner.round = 1;
             for r in inner.racers.iter_mut() {
                 r.hp = DUEL_MAX_HP;
+                r.iai_armed = false;
+                r.hammer_streak = 0;
                 r.rounds_won = 0;
                 r.total_damage = 0;
                 r.best_round_wpm = 0;
@@ -427,13 +509,27 @@ fn start_countdown_locked(
         let batch: Vec<String> = q.text.split_whitespace().map(str::to_string).collect();
         inner.max_chars = batch.iter().map(|w| w.len() + 1).sum();
         inner.words = batch;
+        let has_staff = inner
+            .racers
+            .iter()
+            .any(|r| !r.spectating && r.weapon == Weapon::Staff);
+        if has_staff {
+            let (sw, tags) = spell_pool.generate_prompt(&mut rng);
+            inner.spell_max_chars = sw.iter().map(|w| w.len() + 1).sum();
+            inner.spell_words = sw;
+            inner.spell_elements = tags;
+        } else {
+            inner.spell_words.clear();
+            inner.spell_elements.clear();
+            inner.spell_max_chars = 0;
+        }
         inner.last_results = None;
 
         for r in inner.racers.iter_mut() {
             r.chars = 0;
             r.wpm = 0;
             r.submitted = None;
-            if r.is_bot {
+            if r.is_bot && !r.spectating {
                 r.bot = Some(bots::new_duel_bot_state(&mut rng));
             }
         }
@@ -447,6 +543,9 @@ fn start_countdown_locked(
         let batch = words::generate_batch(word_pool, count, &mut rng);
         inner.max_chars = batch.iter().map(|w| w.len() + 1).sum();
         inner.words = batch;
+        inner.spell_words.clear();
+        inner.spell_elements.clear();
+        inner.spell_max_chars = 0;
         inner.quote_source = None;
         inner.last_results = None;
 
@@ -454,7 +553,7 @@ fn start_countdown_locked(
             r.chars = 0;
             r.wpm = 0;
             r.submitted = None;
-            if r.is_bot {
+            if r.is_bot && !r.spectating {
                 r.bot = Some(bots::new_bot_state(idx, &mut rng));
             }
         }
@@ -469,7 +568,7 @@ fn start_countdown_locked(
     room_state_json(inner, now)
 }
 
-fn spawn_bot_locked(inner: &mut RoomInner) {
+fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
     let mut rng = rand::thread_rng();
     let existing_names: Vec<&str> = inner.racers.iter().map(|r| r.name.as_str()).collect();
     let existing_cats: Vec<&str> = inner.racers.iter().map(|r| r.cat_id.as_str()).collect();
@@ -482,6 +581,11 @@ fn spawn_bot_locked(inner: &mut RoomInner) {
     } else {
         bots::new_bot_state(slot_idx, &mut rng)
     };
+    let weapon = if inner.is_duel() {
+        Weapon::random(&mut rng)
+    } else {
+        Weapon::Sword
+    };
     inner.racers.push(Racer {
         id,
         player_id: None,
@@ -491,6 +595,13 @@ fn spawn_bot_locked(inner: &mut RoomInner) {
         necklace_id: None,
         is_bot: true,
         connected: true,
+        weapon,
+        iai_armed: false,
+        hammer_streak: 0,
+        ready: true,
+        spectating: false,
+        temp_bot,
+        last_pinged_at: None,
         chars: 0,
         wpm: 0,
         bot: Some(bot),
@@ -510,6 +621,7 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
     let mut standings: Vec<Standing> = inner
         .racers
         .iter()
+        .filter(|r| !r.spectating)
         .map(|r| {
             if let Some(ref bot) = r.bot {
                 let s = bots::finalize_bot_score(bot, inner.duration_secs);
@@ -628,72 +740,128 @@ fn finalize_race_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> String 
 }
 
 fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_secs: f64) -> String {
-    let mut scores: Vec<(u32, f64)> = Vec::with_capacity(inner.racers.len());
-    for r in inner.racers.iter_mut() {
-        let (wpm, acc) = if let Some(ref sub) = r.submitted {
-            (sub.net_wpm, sub.accuracy)
-        } else if let Some(ref bot) = r.bot {
-            let s = bots::finalize_bot_score_with_elapsed(
-                bot,
-                round_elapsed_secs.min(f64::from(inner.duration_secs)),
-                inner.duration_secs,
-            );
-            (s.net_wpm, s.accuracy)
-        } else {
-            let mins = round_elapsed_secs.max(1.0) / 60.0;
-            let est = ((f64::from(r.chars) / 5.0) / mins).round() as u32;
-            (est.min(350), 0.0)
+    let active_indices: Vec<usize> = inner
+        .racers
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.spectating)
+        .map(|(i, _)| i)
+        .collect();
+    let dur_secs = inner.duration_secs;
+    let mut scores: Vec<(u32, f64, Vec<Element>)> = Vec::with_capacity(active_indices.len());
+    for &idx in &active_indices {
+        let (wpm, acc, lit) = {
+            let r = &inner.racers[idx];
+            if let Some(ref sub) = r.submitted {
+                (sub.net_wpm, sub.accuracy, sub.lit_elements.clone())
+            } else if let Some(ref bot) = r.bot {
+                let s = bots::finalize_bot_score_with_elapsed(
+                    bot,
+                    round_elapsed_secs.min(f64::from(dur_secs)),
+                    dur_secs,
+                );
+                let lit = if r.weapon == Weapon::Staff && !inner.spell_words.is_empty() {
+                    estimate_bot_lit_elements(
+                        &inner.spell_words,
+                        &inner.spell_elements,
+                        usize::try_from(r.chars).unwrap_or(0),
+                        s.accuracy,
+                    )
+                } else {
+                    Vec::new()
+                };
+                (s.net_wpm, s.accuracy, lit)
+            } else {
+                let mins = round_elapsed_secs.max(1.0) / 60.0;
+                let est = ((f64::from(r.chars) / 5.0) / mins).round() as u32;
+                (est.min(350), 0.0, Vec::new())
+            }
         };
+        let r = &mut inner.racers[idx];
         r.rounds_scored += 1;
         r.total_wpm_sum = r.total_wpm_sum.saturating_add(wpm);
         r.total_acc_sum += acc;
         r.best_round_wpm = r.best_round_wpm.max(wpm);
-        scores.push((wpm, acc));
+        scores.push((wpm, acc, lit));
     }
 
     let mut winner_id: Option<String> = None;
     let mut loser_id: Option<String> = None;
     let mut damage: u8 = 0;
     let mut crit = false;
+    let mut attack_kind = AttackKind::Clash;
+    let mut attacker_weapon: Option<Weapon> = None;
+    let mut defender_weapon: Option<Weapon> = None;
+    let mut parried = false;
+    let mut amplified = false;
+    let mut lit_elements: Vec<Element> = Vec::new();
 
-    if inner.racers.len() >= 2 {
-        let (w0, a0) = scores[0];
-        let (w1, a1) = scores[1];
-        let outcome = if w0 == 0 && w1 == 0 {
-            None
-        } else if w0 != w1 {
-            if w0 > w1 { Some((0usize, 1usize)) } else { Some((1usize, 0usize)) }
-        } else if (a0 - a1).abs() >= 0.05 {
-            if a0 > a1 { Some((0usize, 1usize)) } else { Some((1usize, 0usize)) }
-        } else {
-            None
+    if active_indices.len() >= 2 {
+        let i0 = active_indices[0];
+        let i1 = active_indices[1];
+        let f0 = FighterState {
+            weapon: inner.racers[i0].weapon,
+            hp: inner.racers[i0].hp,
+            iai_armed: inner.racers[i0].iai_armed,
+            hammer_streak: inner.racers[i0].hammer_streak,
+            wpm: scores[0].0,
+            accuracy: scores[0].1,
+            lit_elements: scores[0].2.clone(),
         };
+        let f1 = FighterState {
+            weapon: inner.racers[i1].weapon,
+            hp: inner.racers[i1].hp,
+            iai_armed: inner.racers[i1].iai_armed,
+            hammer_streak: inner.racers[i1].hammer_streak,
+            wpm: scores[1].0,
+            accuracy: scores[1].1,
+            lit_elements: scores[1].2.clone(),
+        };
+        let out = resolve_exchange(&f0, &f1);
+        attack_kind = out.attack_kind;
+        damage = out.damage;
+        crit = out.crit;
+        parried = out.parried;
+        amplified = out.amplified;
+        lit_elements = out.lit_elements;
 
-        if let Some((wi, li)) = outcome {
-            let (win_wpm, win_acc) = scores[wi];
-            crit = win_acc >= 100.0 && win_wpm > 0;
-            damage = if crit { 2 } else { 1 };
-            inner.racers[wi].rounds_won += 1;
-            inner.racers[wi].total_damage += u32::from(damage);
-            inner.racers[li].hp = inner.racers[li].hp.saturating_sub(damage);
-            winner_id = Some(inner.racers[wi].id.clone());
-            loser_id = Some(inner.racers[li].id.clone());
+        if let (Some(wi), Some(li)) = (out.winner_idx, out.loser_idx) {
+            let ai = active_indices[wi];
+            let di = active_indices[li];
+            attacker_weapon = Some(inner.racers[ai].weapon);
+            defender_weapon = Some(inner.racers[di].weapon);
+            winner_id = Some(inner.racers[ai].id.clone());
+            loser_id = Some(inner.racers[di].id.clone());
+            inner.racers[ai].iai_armed = out.updated_attacker_iai;
+            inner.racers[ai].hammer_streak = out.updated_attacker_streak;
+            if !out.parried {
+                inner.racers[ai].rounds_won += 1;
+                inner.racers[ai].total_damage += u32::from(out.damage);
+            }
+            inner.racers[di].hp = out.updated_defender_hp;
+            inner.racers[di].iai_armed = out.updated_defender_iai;
+            inner.racers[di].hammer_streak = out.updated_defender_streak;
         }
     }
 
-    let ko = inner.racers.iter().any(|r| r.hp == 0);
-    let fighters: Vec<DuelFighterResult> = inner
-        .racers
+    let ko = active_indices.iter().any(|&i| inner.racers[i].hp == 0);
+    let fighters: Vec<DuelFighterResult> = active_indices
         .iter()
         .zip(scores.iter())
-        .map(|(r, (wpm, acc))| DuelFighterResult {
-            id: r.id.clone(),
-            name: r.name.clone(),
-            cat_id: r.cat_id.clone(),
-            hp: r.hp,
-            max_hp: DUEL_MAX_HP,
-            net_wpm: *wpm,
-            accuracy: (*acc * 10.0).round() / 10.0,
+        .map(|(&idx, (wpm, acc, _))| {
+            let r = &inner.racers[idx];
+            DuelFighterResult {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                cat_id: r.cat_id.clone(),
+                weapon: r.weapon,
+                iai_armed: r.iai_armed,
+                hammer_streak: r.hammer_streak,
+                hp: r.hp,
+                max_hp: DUEL_MAX_HP,
+                net_wpm: *wpm,
+                accuracy: (*acc * 10.0).round() / 10.0,
+            }
         })
         .collect();
 
@@ -705,6 +873,12 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
         damage,
         crit,
         ko,
+        attack_kind,
+        attacker_weapon,
+        defender_weapon,
+        parried,
+        amplified,
+        lit_elements,
         fighters,
     })
 }
@@ -713,6 +887,7 @@ fn finalize_duel_match_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> S
     let mut standings: Vec<Standing> = inner
         .racers
         .iter()
+        .filter(|r| !r.spectating)
         .map(|r| {
             let avg_wpm = if r.rounds_scored > 0 {
                 (f64::from(r.total_wpm_sum) / f64::from(r.rounds_scored)).round() as u32
@@ -810,6 +985,7 @@ impl Room {
         now: Instant,
         word_pool: &[&str],
         quote_pool: &[QuoteDef],
+        spell_pool: &SpellPool,
         countdown_total: u64,
         collect_grace_ms: u64,
         db: &Db,
@@ -846,7 +1022,7 @@ impl Room {
                     if now >= deadline {
                         let cap = inner.public_cap();
                         while inner.racers.len() < cap {
-                            spawn_bot_locked(&mut inner);
+                            spawn_bot_locked(&mut inner, false);
                         }
                         action.clear_public_key =
                             Some((inner.duration_secs, inner.race_style.clone()));
@@ -855,6 +1031,7 @@ impl Room {
                             now,
                             word_pool,
                             quote_pool,
+                            spell_pool,
                             countdown_total,
                         ));
                     }
@@ -900,23 +1077,45 @@ impl Room {
                 let dt = now.saturating_duration_since(last_tick_at).as_secs_f64();
                 let elapsed_secs = elapsed.as_secs_f64();
                 let max_chars = inner.max_chars;
+                let spell_max_chars = inner.spell_max_chars;
                 let is_duel = inner.is_duel();
                 let dur_secs = inner.duration_secs;
+                let spell_words = inner.spell_words.clone();
+                let spell_elements = inner.spell_elements.clone();
 
                 for r in inner.racers.iter_mut() {
+                    if r.spectating {
+                        continue;
+                    }
+                    let cap = if is_duel && r.weapon == Weapon::Staff && spell_max_chars > 0 {
+                        spell_max_chars
+                    } else {
+                        max_chars
+                    };
                     if let Some(ref mut bot) = r.bot {
                         if r.submitted.is_none() {
-                            let (chars, wpm) = bots::step_bot(bot, elapsed_secs, dt, max_chars);
+                            let (chars, wpm) = bots::step_bot(bot, elapsed_secs, dt, cap);
                             r.chars = chars;
                             r.wpm = wpm;
-                            if is_duel && max_chars > 0 && usize::try_from(chars).unwrap_or(0) >= max_chars {
+                            if is_duel && cap > 0 && usize::try_from(chars).unwrap_or(0) >= cap {
                                 let s = bots::finalize_bot_score_with_elapsed(bot, elapsed_secs, dur_secs);
+                                let lit_elements = if r.weapon == Weapon::Staff && !spell_words.is_empty() {
+                                    estimate_bot_lit_elements(
+                                        &spell_words,
+                                        &spell_elements,
+                                        usize::try_from(chars).unwrap_or(0),
+                                        s.accuracy,
+                                    )
+                                } else {
+                                    Vec::new()
+                                };
                                 r.submitted = Some(SubmittedScore {
                                     net_wpm: s.net_wpm,
                                     raw_wpm: s.raw_wpm,
                                     accuracy: s.accuracy,
                                     laps: s.laps,
                                     points_preview: s.points_preview,
+                                    lit_elements,
                                 });
                             }
                         }
@@ -927,7 +1126,7 @@ impl Room {
                     && inner
                         .racers
                         .iter()
-                        .filter(|r| r.is_bot || r.connected)
+                        .filter(|r| !r.spectating && (r.is_bot || r.connected))
                         .all(|r| r.submitted.is_some());
 
                 let dur_ms = u64::from(inner.duration_secs) * 1000;
@@ -951,6 +1150,7 @@ impl Room {
                         racers: inner
                             .racers
                             .iter()
+                            .filter(|r| !r.spectating)
                             .map(|r| TickRacer {
                                 id: r.id.clone(),
                                 chars: r.chars,
@@ -965,7 +1165,7 @@ impl Room {
                 let all_submitted = inner
                     .racers
                     .iter()
-                    .filter(|r| !r.is_bot && r.connected)
+                    .filter(|r| !r.spectating && !r.is_bot && r.connected)
                     .all(|r| r.submitted.is_some());
                 let timed_out =
                     now.saturating_duration_since(started_at).as_millis() as u64 >= collect_grace_ms;
@@ -997,6 +1197,7 @@ impl Room {
                             now,
                             word_pool,
                             quote_pool,
+                            spell_pool,
                             countdown_total,
                         ));
                     }
@@ -1034,6 +1235,7 @@ impl RoomHub {
             db,
             word_pool: words::load_words(),
             quote_pool: quotes::load_quotes(),
+            spell_pool: SpellPool::load(),
             inner: Mutex::new(HubInner {
                 rooms: HashMap::new(),
                 public_waiting: HashMap::new(),
@@ -1086,6 +1288,7 @@ impl RoomHub {
                     Instant::now(),
                     &hub.word_pool,
                     &hub.quote_pool,
+                    &hub.spell_pool,
                     hub.countdown_secs,
                     hub.collect_grace_ms,
                     &hub.db,
@@ -1144,6 +1347,9 @@ impl RoomHub {
                 host_id: None,
                 words: Vec::new(),
                 max_chars: 0,
+                spell_words: Vec::new(),
+                spell_elements: Vec::new(),
+                spell_max_chars: 0,
                 round: 0,
                 last_quote_id: None,
                 quote_source: None,
@@ -1168,6 +1374,7 @@ impl RoomHub {
         name: &str,
         cat_id: &str,
         race_style: Option<&str>,
+        weapon: Option<&str>,
         spawn_ticker: bool,
     ) -> JoinResult {
         let style = sanitize_style(race_style);
@@ -1197,7 +1404,16 @@ impl RoomHub {
             let cap = inner.public_cap();
             if matches!(inner.phase, Phase::Waiting { .. }) && inner.racers.len() < cap {
                 let rx = room.tx.subscribe();
-                let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
+                let racer_id = add_human_locked(
+                    &mut inner,
+                    player_id,
+                    name,
+                    &safe_cat,
+                    hat_id,
+                    necklace_id,
+                    Weapon::from_opt(weapon),
+                    true,
+                );
                 let full = inner.racers.len() >= cap;
                 let state_msg = if full {
                     start_countdown_locked(
@@ -1205,6 +1421,7 @@ impl RoomHub {
                         now,
                         &self.word_pool,
                         &self.quote_pool,
+                        &self.spell_pool,
                         self.countdown_secs,
                     )
                 } else {
@@ -1239,7 +1456,16 @@ impl RoomHub {
         let rx = room.tx.subscribe();
         let (racer_id, state_msg) = {
             let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
+            let id = add_human_locked(
+                &mut inner,
+                player_id,
+                name,
+                &safe_cat,
+                hat_id,
+                necklace_id,
+                Weapon::from_opt(weapon),
+                true,
+            );
             let msg = room_state_json(&inner, now);
             (id, msg)
         };
@@ -1261,6 +1487,7 @@ impl RoomHub {
         name: &str,
         cat_id: &str,
         race_style: Option<&str>,
+        weapon: Option<&str>,
         spawn_ticker: bool,
     ) -> JoinResult {
         let style = sanitize_style(race_style);
@@ -1281,7 +1508,16 @@ impl RoomHub {
         let rx = room.tx.subscribe();
         let (racer_id, state_msg) = {
             let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
+            let id = add_human_locked(
+                &mut inner,
+                player_id,
+                name,
+                &safe_cat,
+                hat_id,
+                necklace_id,
+                Weapon::from_opt(weapon),
+                true,
+            );
             inner.host_id = Some(id.clone());
             let msg = room_state_json(&inner, now);
             (id, msg)
@@ -1303,6 +1539,7 @@ impl RoomHub {
         player_id: Option<String>,
         name: &str,
         cat_id: &str,
+        weapon: Option<&str>,
     ) -> JoinResult {
         let code = raw_code.trim().to_ascii_uppercase();
         let (safe_cat, hat_id, necklace_id) = self.resolve_human_cat(player_id.as_deref(), cat_id);
@@ -1329,13 +1566,25 @@ impl RoomHub {
             }
             _ => return Err("room is currently mid-race — wait for the next round"),
         }
-        if inner.is_duel() && inner.racers.len() >= DUEL_MAX_RACERS {
+        if inner.is_duel()
+            && inner.racers.iter().filter(|r| !r.temp_bot).count() >= DUEL_MAX_RACERS
+        {
             return Err("1v1 duel room is full (2/2)");
         }
 
         let rx = room.tx.subscribe();
-        let racer_id = add_human_locked(&mut inner, player_id, name, &safe_cat, hat_id, necklace_id);
-        if inner.host_id.is_none() {
+        let becomes_host = inner.host_id.is_none();
+        let racer_id = add_human_locked(
+            &mut inner,
+            player_id,
+            name,
+            &safe_cat,
+            hat_id,
+            necklace_id,
+            Weapon::from_opt(weapon),
+            becomes_host,
+        );
+        if becomes_host {
             inner.host_id = Some(racer_id.clone());
         }
         let state_msg = room_state_json(&inner, now);
@@ -1357,6 +1606,12 @@ impl RoomHub {
         let now = Instant::now();
         let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
 
+        let was_spectator = inner
+            .racers
+            .iter()
+            .find(|r| r.id == racer_id)
+            .is_some_and(|r| r.spectating);
+
         match inner.phase {
             Phase::Waiting { .. } => {
                 inner.racers.retain(|r| r.id != racer_id);
@@ -1369,11 +1624,18 @@ impl RoomHub {
         }
 
         if inner.host_id.as_deref() == Some(racer_id) {
-            inner.host_id = inner
+            let next_host = inner
                 .racers
                 .iter()
                 .find(|r| !r.is_bot && r.connected)
                 .map(|r| r.id.clone());
+            if let (Some(ref nh), true) = (&next_host, matches!(inner.phase, Phase::Waiting { .. }))
+            {
+                if let Some(r) = inner.racers.iter_mut().find(|r| &r.id == nh) {
+                    r.ready = true;
+                }
+            }
+            inner.host_id = next_host;
         }
 
         let remaining_humans = inner.racers.iter().filter(|r| !r.is_bot && r.connected).count();
@@ -1407,6 +1669,7 @@ impl RoomHub {
                 }
             }
         } else if inner.is_duel()
+            && !was_spectator
             && matches!(
                 inner.phase,
                 Phase::Countdown { .. }
@@ -1423,7 +1686,7 @@ impl RoomHub {
             let all_submitted = inner
                 .racers
                 .iter()
-                .filter(|r| !r.is_bot && r.connected)
+                .filter(|r| !r.spectating && !r.is_bot && r.connected)
                 .all(|r| r.submitted.is_some());
             if all_submitted {
                 bcast = Some(finalize_race_locked(&mut inner, now, &self.db));
@@ -1493,6 +1756,71 @@ impl RoomHub {
                     bcast = Some(room_state_json(&inner, now));
                 }
             }
+            ClientMsg::SetWeapon { weapon } => {
+                if !inner.is_duel() {
+                    direct_err = Some("weapons can only be chosen in 1v1 duel rooms".into());
+                } else if !matches!(inner.phase, Phase::Waiting { .. }) {
+                    direct_err = Some("can only change weapon while waiting".into());
+                } else if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
+                    r.weapon = Weapon::from_opt(Some(&weapon));
+                    bcast = Some(room_state_json(&inner, now));
+                }
+            }
+            ClientMsg::SetReady { ready } => {
+                if inner.is_public {
+                    direct_err = Some("public rooms auto-ready all players".into());
+                } else if !matches!(inner.phase, Phase::Waiting { .. }) {
+                    direct_err = Some("can only toggle ready while waiting".into());
+                } else if inner.host_id.as_deref() == Some(racer_id) {
+                    direct_err = Some("the room host is always ready".into());
+                } else if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
+                    r.ready = ready;
+                    if ready {
+                        r.last_pinged_at = None;
+                    }
+                    bcast = Some(room_state_json(&inner, now));
+                }
+            }
+            ClientMsg::PingPlayer { target_id } => {
+                if inner.is_public || inner.host_id.as_deref() != Some(racer_id) {
+                    direct_err = Some("only the private room host can ping players".into());
+                } else if !matches!(inner.phase, Phase::Waiting { .. }) {
+                    direct_err = Some("can only ping players while waiting".into());
+                } else if inner.host_id.as_deref() == Some(target_id.as_str()) {
+                    direct_err = Some("cannot ping the host".into());
+                } else {
+                    let from_name = inner
+                        .racers
+                        .iter()
+                        .find(|r| r.id == racer_id)
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| "Host".into());
+                    match inner.racers.iter_mut().find(|r| r.id == target_id) {
+                        None => direct_err = Some("player not found".into()),
+                        Some(t) if t.is_bot || !t.connected => {
+                            direct_err = Some("cannot ping that player".into());
+                        }
+                        Some(t) if t.ready => {
+                            direct_err = Some("player is already ready".into());
+                        }
+                        Some(t)
+                            if t.last_pinged_at.is_some_and(|prev| {
+                                now.saturating_duration_since(prev)
+                                    < Duration::from_secs(PING_COOLDOWN_SECS)
+                            }) =>
+                        {
+                            direct_err = Some("Wait a few seconds before pinging again.".into());
+                        }
+                        Some(t) => {
+                            t.last_pinged_at = Some(now);
+                            bcast = Some(to_json(&ServerMsg::ReadyPing {
+                                target_id,
+                                from_name,
+                            }));
+                        }
+                    }
+                }
+            }
             ClientMsg::AddBot => {
                 if inner.is_public || inner.host_id.as_deref() != Some(racer_id) {
                     direct_err = Some("only the private room host can add bots".into());
@@ -1505,7 +1833,7 @@ impl RoomHub {
                 {
                     direct_err = Some("maximum of 3 bots per private room".into());
                 } else {
-                    spawn_bot_locked(&mut inner);
+                    spawn_bot_locked(&mut inner, false);
                     bcast = Some(room_state_json(&inner, now));
                 }
             }
@@ -1517,13 +1845,48 @@ impl RoomHub {
                 } else if inner.racers.len() < 2 {
                     direct_err = Some("need at least 2 racers (invite a friend or add a bot)".into());
                 } else {
-                    bcast = Some(start_countdown_locked(
-                        &mut inner,
-                        now,
-                        &self.word_pool,
-                        &self.quote_pool,
-                        self.countdown_secs,
-                    ));
+                    let ready_count = inner
+                        .racers
+                        .iter()
+                        .filter(|r| r.ready && (r.is_bot || r.connected))
+                        .count();
+                    if inner.is_duel() {
+                        if ready_count < 1 {
+                            direct_err = Some("need at least 1 ready fighter".into());
+                        } else {
+                            if ready_count == 1 {
+                                spawn_bot_locked(&mut inner, true);
+                            }
+                            for r in inner.racers.iter_mut() {
+                                r.spectating = !r.ready;
+                            }
+                            bcast = Some(start_countdown_locked(
+                                &mut inner,
+                                now,
+                                &self.word_pool,
+                                &self.quote_pool,
+                                &self.spell_pool,
+                                self.countdown_secs,
+                            ));
+                        }
+                    } else if ready_count < 2 {
+                        direct_err = Some(
+                            "need at least 2 ready racers (wait for players to ready up or add a bot)"
+                                .into(),
+                        );
+                    } else {
+                        for r in inner.racers.iter_mut() {
+                            r.spectating = !r.ready;
+                        }
+                        bcast = Some(start_countdown_locked(
+                            &mut inner,
+                            now,
+                            &self.word_pool,
+                            &self.quote_pool,
+                            &self.spell_pool,
+                            self.countdown_secs,
+                        ));
+                    }
                 }
             }
             ClientMsg::Rematch => {
@@ -1532,12 +1895,20 @@ impl RoomHub {
                 } else if !matches!(inner.phase, Phase::Finished { .. }) {
                     direct_err = Some("battle is not finished yet".into());
                 } else {
-                    inner.racers.retain(|r| r.is_bot || r.connected);
+                    let host_id_snap = inner.host_id.clone();
+                    inner
+                        .racers
+                        .retain(|r| (r.is_bot && !r.temp_bot) || (!r.is_bot && r.connected));
                     for r in inner.racers.iter_mut() {
                         r.chars = 0;
                         r.wpm = 0;
                         r.submitted = None;
                         r.hp = DUEL_MAX_HP;
+                        r.iai_armed = false;
+                        r.hammer_streak = 0;
+                        r.spectating = false;
+                        r.last_pinged_at = None;
+                        r.ready = r.is_bot || host_id_snap.as_deref() == Some(r.id.as_str());
                         r.rounds_won = 0;
                         r.total_damage = 0;
                         r.best_round_wpm = 0;
@@ -1547,6 +1918,9 @@ impl RoomHub {
                     }
                     inner.round = 0;
                     inner.quote_source = None;
+                    inner.spell_words.clear();
+                    inner.spell_elements.clear();
+                    inner.spell_max_chars = 0;
                     inner.last_results = None;
                     inner.phase = Phase::Waiting {
                         wait_deadline: None,
@@ -1557,10 +1931,16 @@ impl RoomHub {
             }
             ClientMsg::Progress { chars, wpm } => {
                 if matches!(inner.phase, Phase::Racing { .. }) {
-                    let cap = inner.max_chars as u32;
-                    if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
-                        r.chars = chars.min(cap);
-                        r.wpm = wpm.min(350);
+                    let cap_opt = inner
+                        .racers
+                        .iter()
+                        .find(|r| r.id == racer_id && !r.spectating)
+                        .map(|r| racer_max_chars(&inner, r) as u32);
+                    if let Some(cap) = cap_opt {
+                        if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
+                            r.chars = chars.min(cap);
+                            r.wpm = wpm.min(350);
+                        }
                     }
                 }
             }
@@ -1571,65 +1951,91 @@ impl RoomHub {
                 keystrokes,
             } => {
                 if matches!(inner.phase, Phase::Racing { .. } | Phase::Collecting { .. }) {
-                    let req = FinishRunRequest {
-                        run_id: String::new(),
-                        completed_words,
-                        current_word,
-                        elapsed_ms,
-                        keystrokes,
-                    };
-                    let scored = match runs::score_run(&inner.words, inner.duration_secs, &req) {
-                        Ok(res) => SubmittedScore {
-                            net_wpm: res.net_wpm,
-                            raw_wpm: res.raw_wpm,
-                            accuracy: res.accuracy,
-                            laps: res.laps,
-                            points_preview: res.points_preview,
-                        },
-                        Err(err_msg) => {
-                            direct_err = Some(err_msg.to_string());
-                            SubmittedScore {
-                                net_wpm: 0,
-                                raw_wpm: 0,
-                                accuracy: 0.0,
-                                laps: 0.0,
-                                points_preview: 0,
+                    let sender_weapon = inner
+                        .racers
+                        .iter()
+                        .find(|r| r.id == racer_id && !r.spectating)
+                        .map(|r| r.weapon);
+                    if let Some(weapon) = sender_weapon {
+                        let is_staff_spell =
+                            inner.is_duel() && weapon == Weapon::Staff && !inner.spell_words.is_empty();
+                        let lit_elements = if is_staff_spell {
+                            count_lit_elements(
+                                &inner.spell_words,
+                                &inner.spell_elements,
+                                &completed_words,
+                                &current_word,
+                            )
+                        } else {
+                            Vec::new()
+                        };
+                        let req = FinishRunRequest {
+                            run_id: String::new(),
+                            completed_words,
+                            current_word,
+                            elapsed_ms,
+                            keystrokes,
+                        };
+                        let target_words = if is_staff_spell {
+                            &inner.spell_words
+                        } else {
+                            &inner.words
+                        };
+                        let scored = match runs::score_run(target_words, inner.duration_secs, &req) {
+                            Ok(res) => SubmittedScore {
+                                net_wpm: res.net_wpm,
+                                raw_wpm: res.raw_wpm,
+                                accuracy: res.accuracy,
+                                laps: res.laps,
+                                points_preview: res.points_preview,
+                                lit_elements,
+                            },
+                            Err(err_msg) => {
+                                direct_err = Some(err_msg.to_string());
+                                SubmittedScore {
+                                    net_wpm: 0,
+                                    raw_wpm: 0,
+                                    accuracy: 0.0,
+                                    laps: 0.0,
+                                    points_preview: 0,
+                                    lit_elements: Vec::new(),
+                                }
                             }
+                        };
+                        if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
+                            r.submitted = Some(scored);
                         }
-                    };
-                    if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
-                        r.submitted = Some(scored);
-                    }
-                    if inner.is_duel() {
-                        if let Phase::Racing { started_at, .. } = inner.phase {
-                            let all_done = inner
-                                .racers
-                                .iter()
-                                .filter(|r| r.is_bot || r.connected)
-                                .all(|r| r.submitted.is_some());
-                            if all_done {
-                                let elapsed = now.saturating_duration_since(started_at).as_secs_f64();
-                                bcast = Some(resolve_duel_round_locked(&mut inner, now, elapsed));
+                        if inner.is_duel() {
+                            if let Phase::Racing { started_at, .. } = inner.phase {
+                                let all_done = inner
+                                    .racers
+                                    .iter()
+                                    .filter(|r| !r.spectating && (r.is_bot || r.connected))
+                                    .all(|r| r.submitted.is_some());
+                                if all_done {
+                                    let elapsed = now.saturating_duration_since(started_at).as_secs_f64();
+                                    bcast = Some(resolve_duel_round_locked(&mut inner, now, elapsed));
+                                }
+                            } else if matches!(inner.phase, Phase::Collecting { .. }) {
+                                let all_done = inner
+                                    .racers
+                                    .iter()
+                                    .filter(|r| !r.spectating && !r.is_bot && r.connected)
+                                    .all(|r| r.submitted.is_some());
+                                if all_done {
+                                    let dur = f64::from(inner.duration_secs);
+                                    bcast = Some(resolve_duel_round_locked(&mut inner, now, dur));
+                                }
                             }
                         } else if matches!(inner.phase, Phase::Collecting { .. }) {
                             let all_done = inner
                                 .racers
                                 .iter()
-                                .filter(|r| !r.is_bot && r.connected)
+                                .filter(|r| !r.spectating && !r.is_bot && r.connected)
                                 .all(|r| r.submitted.is_some());
                             if all_done {
-                                let dur = f64::from(inner.duration_secs);
-                                bcast = Some(resolve_duel_round_locked(&mut inner, now, dur));
+                                bcast = Some(finalize_race_locked(&mut inner, now, &self.db));
                             }
-                        }
-                    } else if matches!(inner.phase, Phase::Collecting { .. }) {
-                        let all_done = inner
-                            .racers
-                            .iter()
-                            .filter(|r| !r.is_bot && r.connected)
-                            .all(|r| r.submitted.is_some());
-                        if all_done {
-                            bcast = Some(finalize_race_locked(&mut inner, now, &self.db));
                         }
                     }
                 }
@@ -1645,6 +2051,7 @@ impl RoomHub {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_human_locked(
     inner: &mut RoomInner,
     player_id: Option<String>,
@@ -1652,6 +2059,8 @@ fn add_human_locked(
     cat_id: &str,
     hat_id: Option<String>,
     necklace_id: Option<String>,
+    weapon: Weapon,
+    ready: bool,
 ) -> String {
     inner.next_racer_num += 1;
     let id = format!("p{}", inner.next_racer_num);
@@ -1664,6 +2073,13 @@ fn add_human_locked(
         necklace_id,
         is_bot: false,
         connected: true,
+        weapon,
+        iai_armed: false,
+        hammer_streak: 0,
+        ready,
+        spectating: false,
+        temp_bot: false,
+        last_pinged_at: None,
         chars: 0,
         wpm: 0,
         bot: None,
@@ -1712,10 +2128,10 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Opti
                                     hub.leave_room(room, racer_id);
                                     current = None;
                                 }
-                                ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style } => {
+                                ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style, weapon } => {
                                     hub.leave_room(room, racer_id);
                                     current = None;
-                                    match hub.join_public(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true) {
+                                    match hub.join_public(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), weapon.as_deref(), true) {
                                         Ok((r, id, new_rx, init)) => {
                                             for m in init { let _ = socket.send(Message::Text(m.into())).await; }
                                             current = Some((r, id, new_rx));
@@ -1725,10 +2141,10 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Opti
                                         }
                                     }
                                 }
-                                ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style } => {
+                                ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style, weapon } => {
                                     hub.leave_room(room, racer_id);
                                     current = None;
-                                    match hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true) {
+                                    match hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), weapon.as_deref(), true) {
                                         Ok((r, id, new_rx, init)) => {
                                             for m in init { let _ = socket.send(Message::Text(m.into())).await; }
                                             current = Some((r, id, new_rx));
@@ -1738,10 +2154,10 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Opti
                                         }
                                     }
                                 }
-                                ClientMsg::JoinPrivate { code, name, cat_id } => {
+                                ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
                                     hub.leave_room(room, racer_id);
                                     current = None;
-                                    match hub.join_private(&code, player_id.clone(), &name, &cat_id) {
+                                    match hub.join_private(&code, player_id.clone(), &name, &cat_id, weapon.as_deref()) {
                                         Ok((r, id, new_rx, init)) => {
                                             for m in init { let _ = socket.send(Message::Text(m.into())).await; }
                                             current = Some((r, id, new_rx));
@@ -1803,15 +2219,17 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Opti
                             name,
                             cat_id,
                             race_style,
-                        } => hub.join_public(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true),
+                            weapon,
+                        } => hub.join_public(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), weapon.as_deref(), true),
                         ClientMsg::CreatePrivate {
                             duration_secs,
                             name,
                             cat_id,
                             race_style,
-                        } => hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), true),
-                        ClientMsg::JoinPrivate { code, name, cat_id } => {
-                            hub.join_private(&code, player_id.clone(), &name, &cat_id)
+                            weapon,
+                        } => hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), weapon.as_deref(), true),
+                        ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
+                            hub.join_private(&code, player_id.clone(), &name, &cat_id, weapon.as_deref())
                         }
                         ClientMsg::Leave => continue,
                         _ => Err("join or create a room first"),
@@ -1859,10 +2277,10 @@ mod tests {
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
 
         // 4 players join -> starts countdown immediately on 4th
-        let (r1, _, _, _) = hub.join_public(30, None, "A", "mochi", Some("nyan"), false).unwrap();
-        let (r2, _, _, _) = hub.join_public(30, None, "B", "mochi", Some("nyan"), false).unwrap();
-        let (r3, _, _, _) = hub.join_public(30, None, "C", "mochi", Some("nyan"), false).unwrap();
-        let (r4, _, _, _) = hub.join_public(30, None, "D", "mochi", Some("nyan"), false).unwrap();
+        let (r1, _, _, _) = hub.join_public(30, None, "A", "mochi", Some("nyan"), None, false).unwrap();
+        let (r2, _, _, _) = hub.join_public(30, None, "B", "mochi", Some("nyan"), None, false).unwrap();
+        let (r3, _, _, _) = hub.join_public(30, None, "C", "mochi", Some("nyan"), None, false).unwrap();
+        let (r4, _, _, _) = hub.join_public(30, None, "D", "mochi", Some("nyan"), None, false).unwrap();
         assert!(Arc::ptr_eq(&r1, &r2) && Arc::ptr_eq(&r2, &r3) && Arc::ptr_eq(&r3, &r4));
         {
             let inner = r1.inner.lock().unwrap();
@@ -1872,10 +2290,10 @@ mod tests {
         }
 
         // Track, Beach, City styles match in their own public buckets separate from Space (nyan alias -> space)
-        let (rt, _, _, _) = hub.join_public(30, None, "TrackCat", "mochi", Some("track"), false).unwrap();
-        let (rb, _, _, _) = hub.join_public(30, None, "BeachCat", "mochi", Some("beach"), false).unwrap();
-        let (rc, _, _, _) = hub.join_public(30, None, "CityCat", "mochi", Some("city"), false).unwrap();
-        let (r5, _, _, _) = hub.join_public(30, None, "SoloWaiter", "mochi", Some("nyan"), false).unwrap();
+        let (rt, _, _, _) = hub.join_public(30, None, "TrackCat", "mochi", Some("track"), None, false).unwrap();
+        let (rb, _, _, _) = hub.join_public(30, None, "BeachCat", "mochi", Some("beach"), None, false).unwrap();
+        let (rc, _, _, _) = hub.join_public(30, None, "CityCat", "mochi", Some("city"), None, false).unwrap();
+        let (r5, _, _, _) = hub.join_public(30, None, "SoloWaiter", "mochi", Some("nyan"), None, false).unwrap();
         assert!(!Arc::ptr_eq(&rt, &r5) && !Arc::ptr_eq(&rb, &rc));
         assert_eq!(rt.inner.lock().unwrap().race_style, "track");
         assert_eq!(rb.inner.lock().unwrap().race_style, "beach");
@@ -1883,7 +2301,7 @@ mod tests {
         assert_eq!(r5.inner.lock().unwrap().race_style, "space");
         assert!(!Arc::ptr_eq(&r1, &r5));
         let future = Instant::now() + Duration::from_secs(16);
-        let action = r5.tick(future, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        let action = r5.tick(future, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert_eq!(action.clear_public_key, Some((30, "space".to_string())));
         let inner = r5.inner.lock().unwrap();
         assert_eq!(inner.phase.as_str(), "countdown");
@@ -1897,7 +2315,7 @@ mod tests {
         let (pid, _) = db.create_guest().unwrap();
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, host_id, _, _) = hub
-            .create_private(30, None, "HostCat", "mochi", Some("nyan"), false)
+            .create_private(30, None, "HostCat", "mochi", Some("nyan"), None, false)
             .unwrap();
         // Host can toggle battle style to track before start
         assert!(hub
@@ -1917,7 +2335,7 @@ mod tests {
         for i in 0..7 {
             let p = if i == 0 { Some(pid.clone()) } else { None };
             let (_, id, _, _) = hub
-                .join_private(&code, p, &format!("Friend{i}"), "mochi")
+                .join_private(&code, p, &format!("Friend{i}"), "mochi", None)
                 .unwrap();
             ids.push(id);
         }
@@ -1937,7 +2355,7 @@ mod tests {
         // Start race -> advance past countdown -> advance past 30s -> submit & finalize -> rematch
         assert!(hub.handle_room_action(&room, &new_host, ClientMsg::StartRace).is_none());
         let t_go = Instant::now() + Duration::from_secs(4);
-        room.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t_go, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "racing");
 
         let words_snap = room.inner.lock().unwrap().words.clone();
@@ -1954,9 +2372,9 @@ mod tests {
 
         // Trigger Collecting -> grace timeout finalizes all racers & credits SQLite player
         let t_end = t_go + Duration::from_secs(31);
-        room.tick(t_end, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t_end, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         let t_final = t_end + Duration::from_secs(3);
-        let action = room.tick(t_final, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        let action = room.tick(t_final, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert!(!action.broadcasts.is_empty());
         {
             let inner = room.inner.lock().unwrap();
@@ -1979,7 +2397,7 @@ mod tests {
     async fn qr_and_room_spa_routes_work() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
-        let (room, _, _, _) = hub.create_private(30, None, "Host", "mochi", None, false).unwrap();
+        let (room, _, _, _) = hub.create_private(30, None, "Host", "mochi", None, None, false).unwrap();
         let code = room.inner.lock().unwrap().code.clone();
 
         let app = crate::build_app(Arc::new(crate::runs::RunStore::new()), hub, db, "static");
@@ -2033,19 +2451,22 @@ mod tests {
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
 
         let (room, p1_id, mut rx, _) = hub
-            .create_private(30, Some(pid1.clone()), "FighterA", "mochi", Some("duel"), false)
+            .create_private(30, Some(pid1.clone()), "FighterA", "mochi", Some("duel"), None, false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
         assert_eq!(room.inner.lock().unwrap().duration_secs, DUEL_ROUND_SECS);
 
         // 2nd player joins cleanly, 3rd player is rejected (2/2 cap)
-        let (_, p2_id, _, _) = hub.join_private(&code, None, "FighterB", "mochi").unwrap();
-        assert!(hub.join_private(&code, None, "ThirdCat", "mochi").is_err());
+        let (_, p2_id, _, _) = hub.join_private(&code, None, "FighterB", "mochi", None).unwrap();
+        assert!(hub.join_private(&code, None, "ThirdCat", "mochi", None).is_err());
 
-        // Start duel -> round 1 countdown -> racing
+        // p2 readies up, then start duel -> round 1 countdown -> racing
+        assert!(hub
+            .handle_room_action(&room, &p2_id, ClientMsg::SetReady { ready: true })
+            .is_none());
         assert!(hub.handle_room_action(&room, &p1_id, ClientMsg::StartRace).is_none());
         let mut t = Instant::now() + Duration::from_secs(4);
-        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "racing");
         assert_eq!(room.inner.lock().unwrap().round, 1);
 
@@ -2076,10 +2497,10 @@ mod tests {
                 }
             )
             .is_none());
-        // Both submitted early -> immediate duel_intermission with P2 down to 8 HP (2 dmg CRIT)!
+        // Both submitted early -> immediate duel_intermission with P2 down to 3 HP (5 - 2 dmg CRIT)!
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "duel_intermission");
-        assert_eq!(room.inner.lock().unwrap().racers[0].hp, 10);
-        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 8);
+        assert_eq!(room.inner.lock().unwrap().racers[0].hp, DUEL_MAX_HP);
+        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 3);
 
         // Drain channel and verify duel_round_result crit=true, damage=2
         let mut saw_crit = false;
@@ -2092,13 +2513,13 @@ mod tests {
 
         // Advance past intermission -> Round 2 countdown -> racing
         t += Duration::from_secs(3);
-        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert_eq!(room.inner.lock().unwrap().round, 2);
         t += Duration::from_secs(3);
-        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "racing");
 
-        // Round 2: P1 wins with < 100% accuracy -> 1 dmg (P2 HP 8 -> 7)
+        // Round 2: P1 wins with < 100% accuracy -> 1 dmg (P2 HP 3 -> 2)
         let words2 = room.inner.lock().unwrap().words.clone();
         let chars2: u32 = words2.iter().map(|w| w.len() as u32).sum::<u32>() + (words2.len() as u32 - 1);
         hub.handle_room_action(
@@ -2121,14 +2542,14 @@ mod tests {
                 keystrokes: Keystrokes { correct: chars2, incorrect: 3 },
             },
         );
-        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 7);
+        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 2);
 
         // Fast-forward P2 to 1 HP and finish with KO -> match finishes & credits SQLite points!
         room.inner.lock().unwrap().racers[1].hp = 1;
         t += Duration::from_secs(3);
-        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         t += Duration::from_secs(3);
-        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         let words3 = room.inner.lock().unwrap().words.clone();
         let chars3: u32 = words3.iter().map(|w| w.len() as u32).sum::<u32>() + (words3.len() as u32 - 1);
         hub.handle_room_action(
@@ -2153,9 +2574,236 @@ mod tests {
         );
         assert_eq!(room.inner.lock().unwrap().racers[1].hp, 0);
         t += Duration::from_secs(3);
-        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "finished");
         let prof = db.get_profile(&pid1, db::utc_days_now()).unwrap();
         assert!(prof.points > 150);
+    }
+
+    #[test]
+    fn duel_weapon_selection_and_staff_spell_scoring() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, p1, mut rx, _) = hub
+            .create_private(10, None, "Mage", "mochi", Some("duel"), None, false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Blade", "mochi", None).unwrap();
+
+        assert!(hub
+            .handle_room_action(&room, &p1, ClientMsg::SetWeapon { weapon: "staff".into() })
+            .is_none());
+        assert!(hub
+            .handle_room_action(&room, &p2, ClientMsg::SetWeapon { weapon: "katana".into() })
+            .is_none());
+        assert!(hub
+            .handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true })
+            .is_none());
+        while rx.try_recv().is_ok() {}
+        assert!(hub.handle_room_action(&room, &p1, ClientMsg::StartRace).is_none());
+
+        let state_msg = rx.try_recv().unwrap();
+        assert!(state_msg.contains("\"spell_words\""));
+        assert!(state_msg.contains("\"spell_elements\""));
+        assert_eq!(room.inner.lock().unwrap().spell_words.len(), crate::duel::SPELL_WORD_COUNT);
+        assert_eq!(room.inner.lock().unwrap().spell_elements.len(), 4);
+
+        let t = Instant::now() + Duration::from_secs(4);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
+        // SetWeapon rejected during Racing
+        assert!(hub
+            .handle_room_action(&room, &p1, ClientMsg::SetWeapon { weapon: "sword".into() })
+            .is_some());
+
+        let sw = room.inner.lock().unwrap().spell_words.clone();
+        let sw_chars: u32 = sw.iter().map(|w| w.len() as u32).sum::<u32>() + (sw.len() as u32 - 1);
+        let qw = room.inner.lock().unwrap().words.clone();
+        let qw_chars: u32 = qw.iter().map(|w| w.len() as u32).sum::<u32>() + (qw.len() as u32 - 1);
+        while rx.try_recv().is_ok() {}
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: sw,
+                current_word: String::new(),
+                elapsed_ms: 4_000,
+                keystrokes: Keystrokes { correct: sw_chars, incorrect: 0 },
+            },
+        );
+        hub.handle_room_action(
+            &room,
+            &p2,
+            ClientMsg::Submit {
+                completed_words: qw,
+                current_word: String::new(),
+                elapsed_ms: 9_000,
+                keystrokes: Keystrokes { correct: qw_chars * 9 / 10, incorrect: qw_chars / 10 + 1 },
+            },
+        );
+        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 2);
+        let mut saw_beam = false;
+        while let Ok(msg) = rx.try_recv() {
+            if msg.contains("\"attack_kind\":\"beam\"")
+                && msg.contains("\"amplified\":true")
+                && msg.contains("\"damage\":3")
+            {
+                saw_beam = true;
+            }
+        }
+        assert!(saw_beam);
+    }
+
+    #[test]
+    fn private_room_ready_ping_and_host_transfer() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, p1, mut rx, _) = hub
+            .create_private(30, None, "Host", "mochi", Some("space"), None, false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Two", "mochi", None).unwrap();
+        let (_, p3, _, _) = hub.join_private(&code, None, "Three", "mochi", None).unwrap();
+        {
+            let inner = room.inner.lock().unwrap();
+            assert!(inner.racers[0].ready);
+            assert!(!inner.racers[1].ready);
+            assert!(!inner.racers[2].ready);
+        }
+        // Non-host ping fails
+        assert!(hub
+            .handle_room_action(&room, &p2, ClientMsg::PingPlayer { target_id: p3.clone() })
+            .is_some());
+        while rx.try_recv().is_ok() {}
+        // Host pings p2 -> broadcasts ready_ping
+        assert!(hub
+            .handle_room_action(&room, &p1, ClientMsg::PingPlayer { target_id: p2.clone() })
+            .is_none());
+        let ping_msg = rx.try_recv().unwrap();
+        assert!(ping_msg.contains("\"type\":\"ready_ping\""));
+        assert!(ping_msg.contains(&format!("\"target_id\":\"{p2}\"")));
+        // Immediate repeat fails cooldown
+        assert!(hub
+            .handle_room_action(&room, &p1, ClientMsg::PingPlayer { target_id: p2.clone() })
+            .is_some());
+        // p2 readies up -> ping fails
+        assert!(hub
+            .handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true })
+            .is_none());
+        assert!(hub
+            .handle_room_action(&room, &p1, ClientMsg::PingPlayer { target_id: p2.clone() })
+            .is_some());
+        // Host transfer to p2, then to unready p3 (auto-readies p3)
+        hub.leave_room(&room, &p1);
+        assert_eq!(room.inner.lock().unwrap().host_id.as_deref(), Some(p2.as_str()));
+        hub.leave_room(&room, &p2);
+        let inner = room.inner.lock().unwrap();
+        assert_eq!(inner.host_id.as_deref(), Some(p3.as_str()));
+        assert!(inner.racers.iter().find(|r| r.id == p3).unwrap().ready);
+    }
+
+    #[test]
+    fn private_many_start_without_unready_spectates_and_excludes_from_rewards() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid3, _) = db.create_guest().unwrap();
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, p1, _, _) = hub
+            .create_private(30, None, "Host", "mochi", Some("space"), None, false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Two", "mochi", None).unwrap();
+        let (_, p3, _, _) = hub.join_private(&code, Some(pid3.clone()), "Spec", "mochi", None).unwrap();
+
+        // Only host ready -> error
+        assert!(hub.handle_room_action(&room, &p1, ClientMsg::StartRace).is_some());
+        assert!(hub
+            .handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true })
+            .is_none());
+        assert!(hub.handle_room_action(&room, &p1, ClientMsg::StartRace).is_none());
+        assert!(room.inner.lock().unwrap().racers.iter().find(|r| r.id == p3).unwrap().spectating);
+
+        let t_go = Instant::now() + Duration::from_secs(4);
+        room.tick(t_go, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
+        // Spectator progress & submit ignored
+        hub.handle_room_action(&room, &p3, ClientMsg::Progress { chars: 99, wpm: 120 });
+        assert_eq!(room.inner.lock().unwrap().racers.iter().find(|r| r.id == p3).unwrap().chars, 0);
+        let words_snap = room.inner.lock().unwrap().words.clone();
+        let make_sub = || ClientMsg::Submit {
+            completed_words: words_snap[0..10].to_vec(),
+            current_word: String::new(),
+            elapsed_ms: 30_000,
+            keystrokes: Keystrokes { correct: 50, incorrect: 0 },
+        };
+        hub.handle_room_action(&room, &p3, make_sub());
+        assert!(room.inner.lock().unwrap().racers.iter().find(|r| r.id == p3).unwrap().submitted.is_none());
+
+        // Enter Collecting -> submitting p1 & p2 finalizes immediately without p3
+        let t_end = t_go + Duration::from_secs(31);
+        room.tick(t_end, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
+        assert_eq!(room.inner.lock().unwrap().phase.as_str(), "racing"); // Collecting reports "racing"
+        hub.handle_room_action(&room, &p1, make_sub());
+        hub.handle_room_action(&room, &p2, make_sub());
+        {
+            let inner = room.inner.lock().unwrap();
+            assert_eq!(inner.phase.as_str(), "finished");
+            let standings = inner.last_results.as_ref().unwrap();
+            assert_eq!(standings.len(), 2);
+            assert!(standings.iter().all(|s| s.id != p3));
+        }
+        assert_eq!(db.get_profile(&pid3, db::utc_days_now()).unwrap().points, 150);
+
+        // Rematch restores p3 & resets non-host ready
+        assert!(hub.handle_room_action(&room, &p1, ClientMsg::Rematch).is_none());
+        let inner = room.inner.lock().unwrap();
+        assert!(inner.racers.iter().find(|r| r.id == p1).unwrap().ready);
+        assert!(!inner.racers.iter().find(|r| r.id == p2).unwrap().ready);
+        let r3 = inner.racers.iter().find(|r| r.id == p3).unwrap();
+        assert!(!r3.spectating && !r3.ready);
+    }
+
+    #[test]
+    fn duel_private_start_with_unready_spawns_temp_bot_and_cleans_up_on_rematch() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+
+        // Room 1: spectator leaves mid-duel -> duel does NOT forfeit
+        let (room1, p1, _, _) = hub
+            .create_private(10, None, "Host", "mochi", Some("duel"), None, false)
+            .unwrap();
+        let code1 = room1.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code1, None, "AFK", "mochi", None).unwrap();
+        assert!(hub.handle_room_action(&room1, &p1, ClientMsg::StartRace).is_none());
+        {
+            let inner = room1.inner.lock().unwrap();
+            assert_eq!(inner.racers.len(), 3);
+            assert!(inner.racers.iter().find(|r| r.id == p2).unwrap().spectating);
+            assert_eq!(inner.racers.iter().filter(|r| r.temp_bot).count(), 1);
+        }
+        hub.leave_room(&room1, &p2);
+        assert_eq!(room1.inner.lock().unwrap().phase.as_str(), "countdown");
+
+        // Room 2: host wins vs temp_bot -> standings exclude spectator, rematch removes temp_bot
+        let (room2, h1, _, _) = hub
+            .create_private(10, None, "Host2", "mochi", Some("duel"), None, false)
+            .unwrap();
+        let code2 = room2.inner.lock().unwrap().code.clone();
+        let (_, s2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi", None).unwrap();
+        assert!(hub.handle_room_action(&room2, &h1, ClientMsg::StartRace).is_none());
+        let t = Instant::now() + Duration::from_secs(4);
+        room2.tick(t, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
+        {
+            let mut inner = room2.inner.lock().unwrap();
+            let bot = inner.racers.iter_mut().find(|r| r.temp_bot).unwrap();
+            bot.hp = 0;
+            let _ = finalize_duel_match_locked(&mut inner, t, &db);
+            let standings = inner.last_results.as_ref().unwrap();
+            assert_eq!(standings.len(), 2);
+            assert!(standings.iter().all(|s| s.id != s2));
+        }
+        assert!(hub.handle_room_action(&room2, &h1, ClientMsg::Rematch).is_none());
+        let inner = room2.inner.lock().unwrap();
+        assert_eq!(inner.racers.len(), 2);
+        assert_eq!(inner.racers.iter().filter(|r| r.temp_bot).count(), 0);
+        let spec = inner.racers.iter().find(|r| r.id == s2).unwrap();
+        assert!(!spec.spectating && !spec.ready && spec.hp == DUEL_MAX_HP);
     }
 }
