@@ -696,6 +696,7 @@ pub fn roll_gacha_batch_with_event<R: Rng + ?Sized>(
     out
 }
 
+#[cfg(test)]
 pub fn roll_gacha_batch<R: Rng + ?Sized>(count: u8, rng: &mut R) -> Vec<&'static CatDef> {
     roll_gacha_batch_with_event(count, None, rng)
 }
