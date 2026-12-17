@@ -83,6 +83,8 @@ struct SubmittedScore {
     laps: f64,
     points_preview: u32,
     lit_elements: Vec<Element>,
+    clean_chars: bool,
+    finished_prompt: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -514,7 +516,7 @@ fn start_countdown_locked(
             .iter()
             .any(|r| !r.spectating && r.weapon == Weapon::Staff);
         if has_staff {
-            let (sw, tags) = spell_pool.generate_prompt(&mut rng);
+            let (sw, tags) = spell_pool.generate_prompt(word_pool, &mut rng);
             inner.spell_max_chars = sw.iter().map(|w| w.len() + 1).sum();
             inner.spell_words = sw;
             inner.spell_elements = tags;
@@ -747,17 +749,19 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
         .map(|(i, _)| i)
         .collect();
     let dur_secs = inner.duration_secs;
-    let mut scores: Vec<(u32, f64, Vec<Element>)> = Vec::with_capacity(active_indices.len());
+    let mut scores: Vec<(u32, f64, Vec<Element>, bool, bool)> = Vec::with_capacity(active_indices.len());
     for &idx in &active_indices {
-        let (wpm, acc, lit) = {
+        let (wpm, acc, lit, clean_chars, finished_prompt) = {
             let r = &inner.racers[idx];
             if let Some(ref sub) = r.submitted {
-                (sub.net_wpm, sub.accuracy, sub.lit_elements.clone())
+                (sub.net_wpm, sub.accuracy, sub.lit_elements.clone(), sub.clean_chars, sub.finished_prompt)
             } else if let Some(ref bot) = r.bot {
                 let s = bots::finalize_bot_score_with_elapsed(
                     bot,
                     round_elapsed_secs.min(f64::from(dur_secs)),
                 );
+                let cap = racer_max_chars(inner, r);
+                let finished = cap > 0 && usize::try_from(r.chars).unwrap_or(0) >= cap;
                 let lit = if r.weapon == Weapon::Staff && !inner.spell_words.is_empty() {
                     estimate_bot_lit_elements(
                         &inner.spell_words,
@@ -768,11 +772,11 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 } else {
                     Vec::new()
                 };
-                (s.net_wpm, s.accuracy, lit)
+                (s.net_wpm, s.accuracy, lit, s.accuracy >= 100.0, finished)
             } else {
                 let mins = round_elapsed_secs.max(1.0) / 60.0;
                 let est = ((f64::from(r.chars) / 5.0) / mins).round() as u32;
-                (est.min(350), 0.0, Vec::new())
+                (est.min(350), 0.0, Vec::new(), false, false)
             }
         };
         let r = &mut inner.racers[idx];
@@ -780,7 +784,7 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
         r.total_wpm_sum = r.total_wpm_sum.saturating_add(wpm);
         r.total_acc_sum += acc;
         r.best_round_wpm = r.best_round_wpm.max(wpm);
-        scores.push((wpm, acc, lit));
+        scores.push((wpm, acc, lit, clean_chars, finished_prompt));
     }
 
     let mut winner_id: Option<String> = None;
@@ -805,6 +809,9 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
             wpm: scores[0].0,
             accuracy: scores[0].1,
             lit_elements: scores[0].2.clone(),
+            clean_chars: scores[0].3,
+            finished_prompt: scores[0].4,
+            parry_success: true,
         };
         let f1 = FighterState {
             weapon: inner.racers[i1].weapon,
@@ -814,6 +821,9 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
             wpm: scores[1].0,
             accuracy: scores[1].1,
             lit_elements: scores[1].2.clone(),
+            clean_chars: scores[1].3,
+            finished_prompt: scores[1].4,
+            parry_success: true,
         };
         let out = resolve_exchange(&f0, &f1);
         attack_kind = out.attack_kind;
@@ -846,7 +856,7 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
     let fighters: Vec<DuelFighterResult> = active_indices
         .iter()
         .zip(scores.iter())
-        .map(|(&idx, (wpm, acc, _))| {
+        .map(|(&idx, (wpm, acc, _, _, _))| {
             let r = &inner.racers[idx];
             DuelFighterResult {
                 id: r.id.clone(),
@@ -1113,6 +1123,8 @@ impl Room {
                                     laps: s.laps,
                                     points_preview: s.points_preview,
                                     lit_elements,
+                                    clean_chars: s.accuracy >= 100.0,
+                                    finished_prompt: true,
                                 });
                             }
                         }
@@ -1993,6 +2005,10 @@ impl RoomHub {
                         };
                         match runs::score_run(target_words, inner.duration_secs, &req) {
                             Ok(res) => {
+                                let clean_chars = res.chars.incorrect == 0
+                                    && res.chars.extra == 0
+                                    && res.chars.missed == 0;
+                                let finished_prompt = req.completed_words.len() == target_words.len();
                                 let scored = SubmittedScore {
                                     net_wpm: res.net_wpm,
                                     raw_wpm: res.raw_wpm,
@@ -2000,6 +2016,8 @@ impl RoomHub {
                                     laps: res.laps,
                                     points_preview: res.points_preview,
                                     lit_elements,
+                                    clean_chars,
+                                    finished_prompt,
                                 };
                                 if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
                                     r.submitted = Some(scored);

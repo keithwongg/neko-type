@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const DUEL_MAX_HP: u8 = 5;
 pub const SPELL_WORD_COUNT: usize = 12;
+pub const PARRY_MIN_WPM: u32 = 30;
+pub const PARRY_MIN_OPPONENT_PCT: u32 = 50;
 
 static RAW_SPELLS: &str = include_str!("../data/spells.txt");
 
@@ -77,7 +79,6 @@ pub struct SpellElementTag {
 
 #[derive(Clone, Debug)]
 pub struct SpellPool {
-    filler: Vec<&'static str>,
     fire: Vec<&'static str>,
     ice: Vec<&'static str>,
     earth: Vec<&'static str>,
@@ -86,7 +87,6 @@ pub struct SpellPool {
 
 impl SpellPool {
     pub fn load() -> Self {
-        let mut filler = Vec::new();
         let mut fire = Vec::new();
         let mut ice = Vec::new();
         let mut earth = Vec::new();
@@ -104,12 +104,11 @@ impl SpellPool {
                 continue;
             }
             assert!(
-                line.bytes().all(|b| b.is_ascii_lowercase()),
-                "spell word must be ASCII lowercase: {line}"
+                line.bytes().all(|b| b.is_ascii_lowercase()) && line.len() >= 7,
+                "spell word must be ASCII lowercase >= 7 chars: {line}"
             );
             assert!(seen.insert(line), "duplicate spell word: {line}");
             match section {
-                "filler" => filler.push(line),
                 "fire" => fire.push(line),
                 "ice" => ice.push(line),
                 "earth" => earth.push(line),
@@ -117,14 +116,12 @@ impl SpellPool {
                 other => panic!("unknown spells.txt section: {other}"),
             }
         }
-        assert!(filler.len() >= 150, "need >= 150 filler spell words");
-        assert!(fire.len() >= 12, "need >= 12 fire spell words");
-        assert!(ice.len() >= 12, "need >= 12 ice spell words");
-        assert!(earth.len() >= 12, "need >= 12 earth spell words");
-        assert!(air.len() >= 12, "need >= 12 air spell words");
+        assert!(fire.len() >= 16, "need >= 16 fire spell words");
+        assert!(ice.len() >= 16, "need >= 16 ice spell words");
+        assert!(earth.len() >= 16, "need >= 16 earth spell words");
+        assert!(air.len() >= 16, "need >= 16 air spell words");
 
         Self {
-            filler,
             fire,
             ice,
             earth,
@@ -134,6 +131,7 @@ impl SpellPool {
 
     pub fn generate_prompt<R: Rng + ?Sized>(
         &self,
+        common_words: &[&str],
         rng: &mut R,
     ) -> (Vec<String>, Vec<SpellElementTag>) {
         let mut elements = [Element::Fire, Element::Ice, Element::Earth, Element::Air];
@@ -144,14 +142,8 @@ impl SpellPool {
             rng.gen_range(7..=8),
             10,
         ];
-        let mut filler_idx: Vec<usize> = (0..self.filler.len()).collect();
-        filler_idx.shuffle(rng);
-        let mut words: Vec<String> = filler_idx
-            .into_iter()
-            .take(SPELL_WORD_COUNT)
-            .map(|i| self.filler[i].to_string())
-            .collect();
-
+        let mut words = vec![String::new(); SPELL_WORD_COUNT];
+        let mut chosen_set = HashSet::with_capacity(SPELL_WORD_COUNT);
         let mut tags = Vec::with_capacity(4);
         for (slot, element) in indices.into_iter().zip(elements) {
             let bucket = match element {
@@ -162,7 +154,25 @@ impl SpellPool {
             };
             let chosen = bucket[rng.gen_range(0..bucket.len())];
             words[slot] = chosen.to_string();
+            chosen_set.insert(chosen);
             tags.push(SpellElementTag { index: slot, element });
+        }
+
+        let mut candidates: Vec<&str> = Vec::with_capacity(common_words.len());
+        let mut seen_cand = HashSet::with_capacity(common_words.len());
+        for &w in common_words {
+            if !chosen_set.contains(w) && seen_cand.insert(w) {
+                candidates.push(w);
+            }
+        }
+        let filler_needed = SPELL_WORD_COUNT - tags.len();
+        assert!(candidates.len() >= filler_needed, "need >= {filler_needed} distinct common words");
+        candidates.shuffle(rng);
+        let mut cand_iter = candidates.into_iter();
+        for w in &mut words {
+            if w.is_empty() {
+                *w = cand_iter.next().expect("checked filler_needed").to_string();
+            }
         }
         (words, tags)
     }
@@ -234,6 +244,9 @@ pub struct FighterState {
     pub wpm: u32,
     pub accuracy: f64,
     pub lit_elements: Vec<Element>,
+    pub clean_chars: bool,
+    pub finished_prompt: bool,
+    pub parry_success: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -253,16 +266,29 @@ pub struct ExchangeOutcome {
     pub updated_defender_streak: u8,
 }
 
-pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
-    let outcome = if a.wpm == 0 && b.wpm == 0 {
+pub fn pick_duel_winner(a: &FighterState, b: &FighterState) -> Option<(usize, usize)> {
+    if a.wpm == 0 && b.wpm == 0 {
         None
     } else if a.wpm != b.wpm {
-        Some(if a.wpm > b.wpm { (0usize, 1usize) } else { (1usize, 0usize) })
+        Some(if a.wpm > b.wpm { (0, 1) } else { (1, 0) })
     } else if (a.accuracy - b.accuracy).abs() >= 0.05 {
-        Some(if a.accuracy > b.accuracy { (0usize, 1usize) } else { (1usize, 0usize) })
+        Some(if a.accuracy > b.accuracy { (0, 1) } else { (1, 0) })
     } else {
         None
-    };
+    }
+}
+
+pub fn can_attempt_parry(atk: &FighterState, def: &FighterState) -> bool {
+    def.weapon == Weapon::Katana
+        && def.accuracy >= 100.0
+        && def.clean_chars
+        && (def.finished_prompt
+            || (def.wpm >= PARRY_MIN_WPM
+                && def.wpm.saturating_mul(100) >= atk.wpm.saturating_mul(PARRY_MIN_OPPONENT_PCT)))
+}
+
+pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
+    let outcome = pick_duel_winner(a, b);
 
     let Some((wi, li)) = outcome else {
         return ExchangeOutcome {
@@ -284,7 +310,7 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
 
     let (atk, def) = if wi == 0 { (a, b) } else { (b, a) };
 
-    if def.weapon == Weapon::Katana && def.accuracy >= 100.0 && def.wpm > 0 {
+    if can_attempt_parry(atk, def) && def.parry_success {
         return ExchangeOutcome {
             attack_kind: AttackKind::Parry,
             winner_idx: Some(wi),
@@ -379,34 +405,39 @@ mod tests {
             wpm,
             accuracy,
             lit_elements: Vec::new(),
+            clean_chars: true,
+            finished_prompt: false,
+            parry_success: true,
         }
     }
 
     #[test]
     fn spell_pool_loads_valid_unique_words_and_generates_non_adjacent_prompt() {
         let pool = SpellPool::load();
-        assert!(pool.filler.len() >= 150);
-        assert!(pool.fire.len() >= 12);
-        assert!(pool.ice.len() >= 12);
-        assert!(pool.earth.len() >= 12);
-        assert!(pool.air.len() >= 12);
+        let common = crate::words::load_words();
+        let common_set: HashSet<&str> = common.iter().copied().collect();
+        assert!(pool.fire.len() >= 16);
+        assert!(pool.ice.len() >= 16);
+        assert!(pool.earth.len() >= 16);
+        assert!(pool.air.len() >= 16);
 
         let mut all = HashSet::new();
         for w in pool
-            .filler
+            .fire
             .iter()
-            .chain(&pool.fire)
             .chain(&pool.ice)
             .chain(&pool.earth)
             .chain(&pool.air)
         {
             assert!(w.bytes().all(|b| b.is_ascii_lowercase()));
+            assert!(w.len() >= 7, "spell word too short: {w}");
+            assert!(!common_set.contains(w), "spell word overlaps common pool: {w}");
             assert!(all.insert(*w));
         }
 
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..50 {
-            let (words, tags) = pool.generate_prompt(&mut rng);
+            let (words, tags) = pool.generate_prompt(&common, &mut rng);
             assert_eq!(words.len(), SPELL_WORD_COUNT);
             assert_eq!(tags.len(), 4);
             assert!((1..=2).contains(&tags[0].index));
@@ -418,9 +449,64 @@ mod tests {
             }
             let elems: HashSet<Element> = tags.iter().map(|t| t.element).collect();
             assert_eq!(elems.len(), 4);
+            let tag_indices: HashSet<usize> = tags.iter().map(|t| t.index).collect();
+            for tag in &tags {
+                let bucket = match tag.element {
+                    Element::Fire => &pool.fire,
+                    Element::Ice => &pool.ice,
+                    Element::Earth => &pool.earth,
+                    Element::Air => &pool.air,
+                };
+                assert!(bucket.contains(&words[tag.index].as_str()));
+            }
+            for (idx, w) in words.iter().enumerate() {
+                if !tag_indices.contains(&idx) {
+                    assert!(common_set.contains(w.as_str()), "untagged word not common: {w}");
+                }
+            }
             let uniq_words: HashSet<&str> = words.iter().map(String::as_str).collect();
             assert_eq!(uniq_words.len(), SPELL_WORD_COUNT);
         }
+
+        // Collision check: common_words contains pool.fire[0]
+        let colliding: Vec<&str> = std::iter::once(pool.fire[0])
+            .chain(common.iter().copied().take(15))
+            .collect();
+        for _ in 0..30 {
+            let (words, _) = pool.generate_prompt(&colliding, &mut rng);
+            let uniq: HashSet<&str> = words.iter().map(String::as_str).collect();
+            assert_eq!(uniq.len(), SPELL_WORD_COUNT);
+        }
+    }
+
+    #[test]
+    fn katana_parry_anti_cheat_and_qte_flag() {
+        let atk = fighter(Weapon::Sword, 80, 95.0);
+        let mut def = fighter(Weapon::Katana, 10, 100.0);
+        assert!(!can_attempt_parry(&atk, &def));
+        def.wpm = 29;
+        assert!(!can_attempt_parry(&fighter(Weapon::Sword, 50, 95.0), &def));
+        def.wpm = 30;
+        assert!(can_attempt_parry(&fighter(Weapon::Sword, 50, 95.0), &def));
+        def.wpm = 39;
+        assert!(!can_attempt_parry(&atk, &def));
+        def.wpm = 40;
+        assert!(can_attempt_parry(&atk, &def));
+        def.clean_chars = false;
+        assert!(!can_attempt_parry(&atk, &def));
+        def.clean_chars = true;
+        def.wpm = 20;
+        def.finished_prompt = true;
+        assert!(can_attempt_parry(&atk, &def));
+
+        def.wpm = 40;
+        def.finished_prompt = false;
+        def.parry_success = false;
+        let miss = resolve_exchange(&atk, &def);
+        assert!(!miss.parried);
+        assert_eq!(miss.damage, 1);
+        def.parry_success = true;
+        assert!(resolve_exchange(&atk, &def).parried);
     }
 
     #[test]
@@ -511,7 +597,7 @@ mod tests {
         let mut katana_iai = fighter(Weapon::Katana, 90, 100.0);
         katana_iai.iai_armed = true;
         for atk in [fighter(Weapon::Sword, 90, 100.0), staff4, hammer2, katana_iai] {
-            let r = resolve_exchange(&atk, &fighter(Weapon::Katana, 40, 100.0));
+            let r = resolve_exchange(&atk, &fighter(Weapon::Katana, 45, 100.0));
             assert_eq!(r.attack_kind, AttackKind::Parry);
             assert!(r.parried);
             assert_eq!(r.damage, 0);
