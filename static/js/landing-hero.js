@@ -37,13 +37,6 @@ const HERO_CATS = [
   { id: 'latte', angle: 0.86, dist: 122, phase: 5.25, scale: 3 },
 ];
 
-const KEY_GLYPHS = {
-  N: ['1001', '1101', '1011', '1001'],
-  E: ['111', '110', '100', '111'],
-  K: ['101', '110', '110', '101'],
-  O: ['010', '101', '101', '010'],
-};
-
 function drawCloud(ctx, x, y, w) {
   const ix = Math.round(x);
   const iy = Math.round(y);
@@ -73,27 +66,6 @@ function drawMiniHouse(ctx, x, y, roofCol, wallCol) {
   ctx.fillRect(x + 16, y + 15, 5, 5);
   ctx.fillStyle = '#6b4730';
   ctx.fillRect(x + 11, y + 19, 4, 8);
-}
-
-function drawKeycap(ctx, x, y, ch) {
-  const ix = Math.round(x);
-  const iy = Math.round(y);
-  ctx.fillStyle = '#3b2b20';
-  ctx.fillRect(ix, iy, 12, 13);
-  ctx.fillStyle = '#d9c5ae';
-  ctx.fillRect(ix + 1, iy + 9, 10, 3);
-  ctx.fillStyle = '#fff9f0';
-  ctx.fillRect(ix + 1, iy + 1, 10, 8);
-  const g = KEY_GLYPHS[ch];
-  if (!g) return;
-  const ox = ix + Math.floor((12 - g[0].length) / 2);
-  const oy = iy + 3;
-  ctx.fillStyle = '#4a3728';
-  for (let r = 0; r < g.length; r++) {
-    for (let c = 0; c < g[r].length; c++) {
-      if (g[r][c] === '1') ctx.fillRect(ox + c, oy + r, 1, 1);
-    }
-  }
 }
 
 function drawSparkle(ctx, x, y, color, big = false) {
@@ -195,17 +167,7 @@ export function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false) {
   drawMiniHouse(ctx, 26, 200, '#d96b43', '#fff5e6');
   drawMiniHouse(ctx, 424, 198, '#5a8fd6', '#fff5e6');
 
-  // Floating pixel keycaps & twinkling sparkles
-  const keyItems = [
-    ['N', 206, 26, 0.2],
-    ['E', 262, 26, 1.4],
-    ['K', 26, 98, 2.5],
-    ['O', 442, 100, 3.6],
-  ];
-  for (const [ch, kx, ky, ph] of keyItems) {
-    const bob = Math.sin(t * 2.4 + ph) * 4;
-    drawKeycap(ctx, kx, ky + bob, ch);
-  }
+  // Twinkling sparkles
   const sparkCoords = [
     [92, 46, '#f59e0b', true], [386, 44, '#ff709d', true],
     [186, 70, '#ffffff', false], [292, 68, '#ffffff', false],
