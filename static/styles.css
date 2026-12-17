@@ -1492,15 +1492,21 @@ body.is-typing .controls-row {
 }
 
 .results-hero {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px 20px;
 }
 
 .metric-big {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.results-hero .metric-big:last-child {
+  align-items: flex-end;
+  text-align: right;
 }
 
 .metric-label {
@@ -1628,14 +1634,12 @@ body.is-typing .controls-row {
   .standing-pts {
     display: none;
   }
-  .results-hero {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 14px 20px;
-  }
   .results-hero .metric-value {
     font-size: 1.75rem;
+  }
+  .results-hero .metric-big:last-child {
+    align-items: flex-start;
+    text-align: left;
   }
   .results-grid {
     grid-template-columns: 1fr;
