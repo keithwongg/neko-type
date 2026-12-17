@@ -1,0 +1,287 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+function makeMockEl(id = '') {
+  const classes = new Set();
+  const attrs = new Map();
+  const el = {
+    id,
+    hidden: false,
+    textContent: '',
+    innerHTML: '',
+    dataset: {},
+    style: {},
+    children: [],
+    get childElementCount() { return this.children.length; },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+    get className() { return [...classes].join(' '); },
+    set className(v) {
+      classes.clear();
+      for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c);
+    },
+    classList: {
+      add(...cs) { for (const c of cs) classes.add(c); },
+      remove(...cs) { for (const c of cs) classes.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) classes.delete(c);
+          else classes.add(c);
+        } else if (force) classes.add(c);
+        else classes.delete(c);
+      },
+      contains(c) { return classes.has(c); },
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? null; },
+    replaceChildren(...xs) { this.children = []; this.append(...xs); },
+    append(...xs) {
+      for (const x of xs) {
+        if (x && x._isFrag) this.children.push(...x.children);
+        else if (x) this.children.push(x);
+      }
+    },
+    appendChild(x) { this.append(x); return x; },
+    remove() {},
+    addEventListener() {},
+    getBoundingClientRect() { return { left: 0, right: 8, top: 0, bottom: 16, width: 0, height: 16 }; },
+    offsetTop: 0,
+    offsetLeft: 0,
+    offsetWidth: 8,
+  };
+  return el;
+}
+
+function makeMockCanvas() {
+  let fillCalls = 0;
+  const ctx = {
+    imageSmoothingEnabled: false,
+    fillStyle: '',
+    globalAlpha: 1,
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    clearRect() {},
+    fillRect() { fillCalls += 1; },
+    drawImage() { fillCalls += 1; },
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() { fillCalls += 1; },
+  };
+  return {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+    ctx,
+    getFillCalls: () => fillCalls,
+  };
+}
+
+function installMockDom() {
+  globalThis.window = {
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.getComputedStyle = () => ({ lineHeight: '36px' });
+  globalThis.document = {
+    hidden: false,
+    body: makeMockEl('body'),
+    addEventListener() {},
+    createElement: (tag) => (tag === 'canvas' ? makeMockCanvas() : makeMockEl()),
+    createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(x) { this.children.push(x); return x; } }),
+  };
+}
+
+test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', async () => {
+  const { WEAPONS, ELEMENTS, sanitizeWeapon, drawWeapon, renderWeaponPreview } = await import('../static/js/weapons.js');
+  assert.deepEqual(WEAPONS.map((w) => w.id), ['sword', 'staff', 'katana', 'hammer']);
+  assert.deepEqual(Object.keys(ELEMENTS), ['fire', 'ice', 'earth', 'air']);
+  assert.equal(sanitizeWeapon('katana'), 'katana');
+  assert.equal(sanitizeWeapon('bogus'), 'sword');
+  assert.equal(sanitizeWeapon(undefined), 'sword');
+
+  for (const w of WEAPONS) {
+    const cv = makeMockCanvas();
+    renderWeaponPreview(cv, w.id);
+    assert.equal(cv.width, 24);
+    assert.equal(cv.height, 24);
+    assert.ok(cv.getFillCalls() > 3, `${w.id} preview should draw pixels`);
+  }
+
+  const cv = makeMockCanvas();
+  drawWeapon(cv.ctx, 'katana', { x: 10, y: 10, flipX: true, angle: 0.4, aura: 'iai', animTime: 1.2 });
+  drawWeapon(cv.ctx, 'hammer', { x: 10, y: 10, aura: 'heat2', animTime: 0.5 });
+  drawWeapon(cv.ctx, 'staff', { x: 10, y: 10, element: 'fire', animTime: 0.8 });
+  assert.ok(cv.getFillCalls() > 15);
+});
+
+test('PIXEL_FONT covers every glyph used in duel floating combat text', async () => {
+  installMockDom();
+  const { PIXEL_FONT } = await import('../static/js/duel-arena.js');
+  for (const ch of '-012345!CRITKOLASHPYMBEGUDNWX ') {
+    assert.ok(PIXEL_FONT[ch], `PIXEL_FONT missing glyph for "${ch}"`);
+  }
+});
+
+test('drawDuelFrame renders all 4 weapons and all 6 attack_kind animations without throwing', async () => {
+  installMockDom();
+  const { hydrateCatalogCats } = await import('../static/js/cat-sprites.js');
+  const { drawDuelFrame } = await import('../static/js/duel-arena.js');
+  hydrateCatalogCats([
+    { id: 'mochi', name: 'Mochi', palette: { o: '#111', f: '#e89c52', s: '#b86', b: '#fff', e: '#f99', k: '#111', w: '#fff' }, trail: ['#f44', '#fa0', '#ff0'] },
+    { id: 'midnight', name: 'Midnight', palette: { o: '#111', f: '#333', s: '#111', b: '#666', e: '#f99', k: '#ff0', w: '#fff' }, trail: ['#44f', '#88f', '#ccf'] },
+  ]);
+
+  const cases = [
+    { type: 'clash', attackKind: 'clash', attackerWeapon: 'sword', defenderWeapon: 'katana', damage: 0 },
+    { type: 'hit', attackKind: 'slash', attackerWeapon: 'sword', defenderWeapon: 'hammer', damage: 1, crit: false },
+    { type: 'hit', attackKind: 'slash', attackerWeapon: 'sword', defenderWeapon: 'hammer', damage: 2, crit: true },
+    { type: 'hit', attackKind: 'beam', attackerWeapon: 'staff', defenderWeapon: 'sword', damage: 1, litElements: [] },
+    { type: 'hit', attackKind: 'beam', attackerWeapon: 'staff', defenderWeapon: 'sword', damage: 2, litElements: ['fire', 'ice'] },
+    { type: 'hit', attackKind: 'beam', attackerWeapon: 'staff', defenderWeapon: 'sword', damage: 3, amplified: true, litElements: ['fire', 'ice', 'earth', 'air'] },
+    { type: 'hit', attackKind: 'iai', attackerWeapon: 'katana', defenderWeapon: 'sword', damage: 5, ko: true },
+    { type: 'hit', attackKind: 'smash', attackerWeapon: 'hammer', defenderWeapon: 'katana', damage: 1 },
+    { type: 'hit', attackKind: 'smash', attackerWeapon: 'hammer', defenderWeapon: 'katana', damage: 3 },
+    { type: 'hit', attackKind: 'parry', attackerWeapon: 'sword', defenderWeapon: 'katana', damage: 0, parried: true },
+    { type: 'hit', attackKind: 'parry', attackerWeapon: 'staff', defenderWeapon: 'katana', damage: 0, parried: true, litElements: ['fire'] },
+  ];
+
+  const cv = makeMockCanvas();
+  for (const c of cases) {
+    for (const side of ['left', 'right']) {
+      for (const t of [0.05, 0.25, 0.36, 0.55, 0.85, 1.2]) {
+        const before = cv.getFillCalls();
+        drawDuelFrame(cv.ctx, {
+          animTime: 2.0 + t,
+          left: { id: 'p1', cat_id: 'mochi', hp: 4, max_hp: 5, weapon: side === 'left' ? c.attackerWeapon : c.defenderWeapon, iai_armed: true, hammer_streak: 2 },
+          right: { id: 'p2', cat_id: 'midnight', hp: c.ko && side === 'left' ? 0 : 4, max_hp: 5, weapon: side === 'left' ? c.defenderWeapon : c.attackerWeapon, iai_armed: true, hammer_streak: 2 },
+          racing: false,
+          action: { ...c, attackerSide: c.attackKind === 'clash' ? null : side, t },
+          sparks: [],
+        });
+        assert.ok(cv.getFillCalls() > before, `${c.attackKind}/${side}/t=${t} should paint`);
+      }
+    }
+  }
+});
+
+test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and updates banners/status', async () => {
+  installMockDom();
+  const { createDuelArena } = await import('../static/js/duel-arena.js');
+  const cv = makeMockCanvas();
+  const hud = {
+    leftNameEl: makeMockEl('ln'),
+    leftHpEl: makeMockEl('lh'),
+    leftHpBarEl: makeMockEl('lhb'),
+    leftProgEl: makeMockEl('lp'),
+    leftStatusEl: makeMockEl('ls'),
+    rightNameEl: makeMockEl('rn'),
+    rightHpEl: makeMockEl('rh'),
+    rightHpBarEl: makeMockEl('rhb'),
+    rightProgEl: makeMockEl('rp'),
+    rightStatusEl: makeMockEl('rs'),
+    roundBadgeEl: makeMockEl('rb'),
+    bannerEl: makeMockEl('bn'),
+  };
+  const arena = createDuelArena(cv, hud);
+  arena.setState({
+    racers: [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, chars: 50, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, chars: 40, weapon: 'sword', iai_armed: false, hammer_streak: 0 },
+    ],
+    youId: 'p3',
+    racing: true,
+    round: 1,
+    maxChars: 80,
+    spellMaxChars: 100,
+  });
+  assert.equal(hud.leftNameEl.textContent, 'Host');
+  assert.equal(hud.leftHpEl.textContent, '5/5 HP');
+  assert.equal(hud.leftHpBarEl.childElementCount, 5);
+  assert.equal(hud.leftProgEl.style.width, '50%');
+  assert.equal(hud.rightProgEl.style.width, '50%');
+
+  arena.triggerRoundResult({
+    round: 1,
+    winner_id: 'p1',
+    loser_id: 'p2',
+    damage: 0,
+    crit: false,
+    ko: false,
+    parried: true,
+    amplified: false,
+    attack_kind: 'parry',
+    attacker_weapon: 'staff',
+    defender_weapon: 'katana',
+    lit_elements: ['fire'],
+    fighters: [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: true, hammer_streak: 0 },
+    ],
+  });
+  assert.equal(hud.bannerEl.textContent, 'PARRY! Bot blocked · IAI ARMED!');
+  assert.match(hud.rightStatusEl.innerHTML, /IAI READY/);
+
+  arena.triggerRoundResult({
+    round: 2,
+    winner_id: 'p2',
+    loser_id: 'p1',
+    damage: 5,
+    crit: false,
+    ko: true,
+    parried: false,
+    amplified: false,
+    attack_kind: 'iai',
+    attacker_weapon: 'katana',
+    defender_weapon: 'staff',
+    lit_elements: [],
+    fighters: [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 0, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: false, hammer_streak: 0 },
+    ],
+  });
+  assert.equal(hud.bannerEl.textContent, 'IAI SLASH! Bot deals 5 dmg · KO!');
+
+  arena.triggerRoundResult({
+    round: 1,
+    winner_id: 'p1',
+    loser_id: 'p2',
+    damage: 3,
+    crit: false,
+    ko: false,
+    parried: false,
+    amplified: true,
+    attack_kind: 'beam',
+    attacker_weapon: 'staff',
+    defender_weapon: 'hammer',
+    lit_elements: ['fire', 'ice', 'earth', 'air'],
+    fighters: [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 2, max_hp: 5, weapon: 'hammer', iai_armed: false, hammer_streak: 2 },
+    ],
+  });
+  assert.equal(hud.bannerEl.textContent, 'ELEMENTAL SURGE (4/4)! Host deals 3 dmg');
+  assert.match(hud.rightStatusEl.innerHTML, /×2/);
+
+  arena.triggerRoundResult({
+    round: 2,
+    winner_id: 'p2',
+    loser_id: 'p1',
+    damage: 2,
+    crit: false,
+    ko: false,
+    parried: false,
+    amplified: false,
+    attack_kind: 'smash',
+    attacker_weapon: 'hammer',
+    defender_weapon: 'staff',
+    lit_elements: [],
+    fighters: [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 3, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 2, max_hp: 5, weapon: 'hammer', iai_armed: false, hammer_streak: 2 },
+    ],
+  });
+  assert.equal(hud.bannerEl.textContent, 'SMASH ×2! Bot deals 2 dmg');
+});

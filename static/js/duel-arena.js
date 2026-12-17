@@ -1,4 +1,5 @@
 import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W } from './cat-sprites.js';
+import { drawWeapon, ELEMENTS, sanitizeWeapon, weaponLabel } from './weapons.js';
 
 const W = 360;
 const H = 128;
@@ -7,24 +8,39 @@ const RIGHT_BASE_X = 252;
 const STAGE_Y = 82;
 const CAT_SCALE = 2;
 const MAX_SPARKS = 40;
+const DEFAULT_MAX_HP = 5;
 
-// Tiny 3x5 pixel bitmap glyphs for razor-sharp floating combat text (-1, -2, CRIT!, CLASH, KO!)
-const PIXEL_FONT = {
+// Tiny 3x5 pixel bitmap glyphs for razor-sharp floating combat text
+export const PIXEL_FONT = {
   '-': ['...', '...', '111', '...', '...'],
   '0': ['111', '1.1', '1.1', '1.1', '111'],
   '1': ['.1.', '11.', '.1.', '.1.', '111'],
   '2': ['111', '..1', '111', '1..', '111'],
+  '3': ['111', '..1', '111', '..1', '111'],
+  '4': ['1.1', '1.1', '111', '..1', '..1'],
+  '5': ['111', '1..', '111', '..1', '111'],
   '!': ['1', '1', '1', '.', '1'],
-  'C': ['111', '1..', '1..', '1..', '111'],
-  'R': ['11.', '1.1', '11.', '1.1', '1.1'],
-  'I': ['111', '.1.', '.1.', '.1.', '111'],
-  'T': ['111', '.1.', '.1.', '.1.', '.1.'],
-  'K': ['1.1', '1.1', '11.', '1.1', '1.1'],
-  'O': ['111', '1.1', '1.1', '1.1', '111'],
-  'L': ['1..', '1..', '1..', '1..', '111'],
   'A': ['.1.', '1.1', '111', '1.1', '1.1'],
-  'S': ['111', '1..', '111', '..1', '111'],
+  'B': ['11.', '1.1', '11.', '1.1', '11.'],
+  'C': ['111', '1..', '1..', '1..', '111'],
+  'D': ['11.', '1.1', '1.1', '1.1', '11.'],
+  'E': ['111', '1..', '11.', '1..', '111'],
+  'G': ['111', '1..', '1.1', '1.1', '111'],
   'H': ['1.1', '1.1', '111', '1.1', '1.1'],
+  'I': ['111', '.1.', '.1.', '.1.', '111'],
+  'K': ['1.1', '1.1', '11.', '1.1', '1.1'],
+  'L': ['1..', '1..', '1..', '1..', '111'],
+  'M': ['1.1', '111', '1.1', '1.1', '1.1'],
+  'N': ['111', '1.1', '1.1', '1.1', '1.1'],
+  'O': ['111', '1.1', '1.1', '1.1', '111'],
+  'P': ['111', '1.1', '111', '1..', '1..'],
+  'R': ['11.', '1.1', '11.', '1.1', '1.1'],
+  'S': ['111', '1..', '111', '..1', '111'],
+  'T': ['111', '.1.', '.1.', '.1.', '.1.'],
+  'U': ['1.1', '1.1', '1.1', '1.1', '111'],
+  'W': ['1.1', '1.1', '1.1', '111', '1.1'],
+  'X': ['1.1', '1.1', '.1.', '1.1', '1.1'],
+  'Y': ['1.1', '1.1', '.1.', '.1.', '.1.'],
   ' ': ['..', '..', '..', '..', '..'],
 };
 
@@ -203,6 +219,104 @@ function drawSlashEffect(ctx, cx, cy, progress, crit) {
   }
 }
 
+function drawBeamEffect(ctx, { fromX, toX, y, progress, amplified, litElements = [], animTime = 0 }) {
+  const sx = Math.round(Math.min(fromX, toX));
+  const sw = Math.max(2, Math.round(Math.abs(toX - fromX)));
+  const fade = progress > 0.75 ? Math.max(0, 1 - (progress - 0.75) / 0.25) : 1;
+  const flicker = Math.sin(animTime * 48) * 1.2;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  if (amplified) {
+    const bands = ['#ff5d3a', '#2cb8ff', '#45b854', '#f0b429'];
+    const bandH = 4;
+    const top = Math.round(y - 8 + flicker * 0.4);
+    for (let i = 0; i < bands.length; i++) {
+      ctx.fillStyle = bands[i];
+      ctx.fillRect(sx, top + i * bandH, sw, bandH);
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(sx, Math.round(y - 2), sw, 4);
+  } else {
+    const lastEl = litElements.length > 0 ? ELEMENTS[litElements[litElements.length - 1]] : null;
+    const outer = lastEl ? lastEl.color : '#a86bff';
+    const core = lastEl ? lastEl.core : '#f6ecff';
+    const thickness = Math.round(10 + flicker);
+    ctx.fillStyle = outer;
+    ctx.fillRect(sx, Math.round(y - thickness / 2), sw, thickness);
+    ctx.fillStyle = core;
+    ctx.fillRect(sx, Math.round(y - 2), sw, 4);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(Math.round(toX) - 5, Math.round(y - 6), 10, 12);
+  ctx.restore();
+}
+
+function drawIaiEffect(ctx, { cy, progress }) {
+  const fade = Math.max(0, 1 - progress);
+  ctx.save();
+  ctx.fillStyle = `rgba(14, 18, 42, ${(0.52 * fade).toFixed(2)})`;
+  ctx.fillRect(0, 0, W, H);
+  const h = Math.max(1, Math.round((1 - progress) * 7));
+  ctx.fillStyle = '#7cf7ff';
+  ctx.fillRect(0, Math.round(cy - h / 2) - 1, W, h + 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, Math.round(cy - h / 2), W, h);
+  ctx.restore();
+}
+
+function drawSmashShockwave(ctx, { cx, y, progress, power = 1 }) {
+  const spread = Math.round(10 + progress * (26 + power * 10));
+  const fade = Math.max(0, 1 - progress);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.fillStyle = power >= 3 ? '#ff9f1c' : '#ffe6a7';
+  ctx.fillRect(Math.round(cx - spread), Math.round(y - 3), spread * 2, 4);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(Math.round(cx - spread * 0.6), Math.round(y - 10 * fade), Math.round(spread * 1.2), 3);
+  // Dust pillars flanking impact
+  const ph = Math.round(12 * fade + power * 3);
+  ctx.fillStyle = '#d6c1a3';
+  ctx.fillRect(Math.round(cx - spread), Math.round(y - ph), 5, ph);
+  ctx.fillRect(Math.round(cx + spread - 5), Math.round(y - ph), 5, ph);
+  ctx.restore();
+}
+
+function drawParryEffect(ctx, { cx, cy, progress }) {
+  const r = Math.round(6 + progress * 20);
+  const fade = Math.max(0, 1 - progress);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.fillStyle = '#7cf7ff';
+  ctx.fillRect(Math.round(cx - r), Math.round(cy - r), r * 2, 2);
+  ctx.fillRect(Math.round(cx - r), Math.round(cy + r - 2), r * 2, 2);
+  ctx.fillRect(Math.round(cx - r), Math.round(cy - r), 2, r * 2);
+  ctx.fillRect(Math.round(cx + r - 2), Math.round(cy - r), 2, r * 2);
+  ctx.fillStyle = '#fffbe6';
+  ctx.fillRect(Math.round(cx - r - 6), Math.round(cy - 1), (r + 6) * 2, 2);
+  ctx.fillRect(Math.round(cx - 1), Math.round(cy - r - 6), 2, (r + 6) * 2);
+  ctx.restore();
+}
+
+function drawChargeOrb(ctx, { cx, cy, progress, element = null }) {
+  const r = Math.round(3 + progress * 7);
+  const el = element && ELEMENTS[element] ? ELEMENTS[element] : null;
+  ctx.fillStyle = el ? el.color : '#a86bff';
+  ctx.fillRect(Math.round(cx - r), Math.round(cy - r), r * 2, r * 2);
+  ctx.fillStyle = '#ffffff';
+  const cr = Math.max(2, Math.round(r * 0.5));
+  ctx.fillRect(Math.round(cx - cr), Math.round(cy - cr), cr * 2, cr * 2);
+}
+
+function weaponAuraFor(fighter) {
+  if (!fighter) return null;
+  if (fighter.weapon === 'katana' && fighter.iai_armed) return 'iai';
+  if (fighter.weapon === 'hammer') {
+    if (fighter.hammer_streak >= 2) return 'heat2';
+    if (fighter.hammer_streak === 1) return 'heat1';
+  }
+  return null;
+}
+
 function drawDizzyStars(ctx, cx, cy, animTime) {
   for (let i = 0; i < 3; i++) {
     const a = animTime * 5 + (i * Math.PI * 2) / 3;
@@ -228,14 +342,26 @@ export function drawDuelFrame(ctx, state) {
     sparks = [],
   } = state;
 
+  const kind = action ? (action.attackKind || (action.type === 'clash' ? 'clash' : 'slash')) : null;
+
   // Screen shake on impact
   let shakeX = 0;
   let shakeY = 0;
-  if (action && action.t >= 0.32 && action.t <= 0.66) {
-    const decay = 1 - (action.t - 0.32) / 0.34;
-    const mag = action.crit ? 5 : action.type === 'clash' ? 2 : 3;
-    shakeX = Math.round(Math.sin(action.t * 85) * mag * decay);
-    shakeY = Math.round(Math.cos(action.t * 72) * (mag * 0.6) * decay);
+  if (action) {
+    const startT = kind === 'beam' ? 0.28 : kind === 'smash' ? 0.38 : kind === 'iai' ? 0.44 : 0.32;
+    const endT = startT + 0.34;
+    if (action.t >= startT && action.t <= endT) {
+      const decay = 1 - (action.t - startT) / 0.34;
+      let mag = 3;
+      if (kind === 'clash') mag = 2;
+      else if (kind === 'parry') mag = 4;
+      else if (kind === 'iai') mag = 7;
+      else if (kind === 'smash') mag = 2 + (action.damage || 1) * 2;
+      else if (kind === 'beam') mag = action.amplified ? 6 : 3;
+      else if (action.crit) mag = 5;
+      shakeX = Math.round(Math.sin(action.t * 85) * mag * decay);
+      shakeY = Math.round(Math.cos(action.t * 72) * (mag * 0.6) * decay);
+    }
   }
 
   ctx.save();
@@ -245,26 +371,54 @@ export function drawDuelFrame(ctx, state) {
   const leftCat = getCat(left?.cat_id || 'mochi');
   const rightCat = getCat(right?.cat_id || 'midnight');
 
-  // Subtle lean-in as each fighter types through the quote
+  // Subtle lean-in as each fighter types through the prompt
   let lx = LEFT_BASE_X + (racing ? Math.round(Math.min(1, leftProgress) * 18) : 0);
   let ly = STAGE_Y - Math.round(leftBounce * 3);
   let rx = RIGHT_BASE_X - (racing ? Math.round(Math.min(1, rightProgress) * 18) : 0);
   let ry = STAGE_Y;
+  let lWeaponAngle = 0;
+  let rWeaponAngle = 0;
+  let lWeaponEl = null;
+  let rWeaponEl = null;
 
   let lPose = racing && leftBounce > 0.05 ? 'run' : 'idle';
   let rPose = racing && rightProgress > 0.02 ? 'run' : 'idle';
   let lFlash = null;
   let rFlash = null;
-  let trailBanner = null; // { fromX, toX, y, color }
+  let trailBanner = null;
   let slash = null;
+  let beam = null;
+  let chargeOrb = null;
+  let iaiFx = null;
+  let afterimages = [];
+  let shockwave = null;
+  let parryFx = null;
   let floatingText = null;
-  let lKo = Boolean(left && left.hp <= 0 && (!action || action.t >= 0.35));
-  let rKo = Boolean(right && right.hp <= 0 && (!action || action.t >= 0.35));
+  const koRevealT = kind === 'iai' ? 0.62 : kind === 'smash' ? 0.42 : kind === 'beam' ? 0.40 : 0.35;
+  let lKo = Boolean(left && left.hp <= 0 && (!action || action.t >= koRevealT));
+  let rKo = Boolean(right && right.hp <= 0 && (!action || action.t >= koRevealT));
+
+  const setSide = (isLeft, patch) => {
+    if (isLeft) {
+      if (patch.x !== undefined) lx = patch.x;
+      if (patch.y !== undefined) ly = patch.y;
+      if (patch.pose !== undefined) lPose = patch.pose;
+      if (patch.flash !== undefined) lFlash = patch.flash;
+      if (patch.angle !== undefined) lWeaponAngle = patch.angle;
+      if (patch.el !== undefined) lWeaponEl = patch.el;
+    } else {
+      if (patch.x !== undefined) rx = patch.x;
+      if (patch.y !== undefined) ry = patch.y;
+      if (patch.pose !== undefined) rPose = patch.pose;
+      if (patch.flash !== undefined) rFlash = patch.flash;
+      if (patch.angle !== undefined) rWeaponAngle = patch.angle;
+      if (patch.el !== undefined) rWeaponEl = patch.el;
+    }
+  };
 
   if (action) {
     const t = action.t;
-    if (action.type === 'clash') {
-      // Exact tie: both dash toward center, collide, and hop back
+    if (kind === 'clash') {
       const centerL = 148;
       const centerR = 180;
       if (t < 0.34) {
@@ -273,6 +427,8 @@ export function drawDuelFrame(ctx, state) {
         rx = RIGHT_BASE_X + (centerR - RIGHT_BASE_X) * p;
         lPose = 'sprint';
         rPose = 'sprint';
+        lWeaponAngle = 0.35;
+        rWeaponAngle = 0.35;
       } else if (t < 0.85) {
         const p = (t - 0.34) / 0.51;
         lx = centerL - (centerL - LEFT_BASE_X) * p;
@@ -287,119 +443,253 @@ export function drawDuelFrame(ctx, state) {
         }
         floatingText = { text: 'CLASH!', cx: W / 2, y: STAGE_Y - 12 - p * 14, color: '#9ee8ff' };
       }
-    } else if (action.type === 'hit') {
-      const attackerIsLeft = action.attackerSide === 'left';
-      const knockDist = action.crit ? 26 : 16;
-      const atkStart = attackerIsLeft ? LEFT_BASE_X : RIGHT_BASE_X;
-      const atkStrike = attackerIsLeft ? RIGHT_BASE_X - 28 : LEFT_BASE_X + 28;
-      const defStart = attackerIsLeft ? RIGHT_BASE_X : LEFT_BASE_X;
-      const defDir = attackerIsLeft ? 1 : -1;
+    } else {
+      const atkIsLeft = action.attackerSide === 'left';
+      const atkStart = atkIsLeft ? LEFT_BASE_X : RIGHT_BASE_X;
+      const atkStrike = atkIsLeft ? RIGHT_BASE_X - 28 : LEFT_BASE_X + 28;
+      const defStart = atkIsLeft ? RIGHT_BASE_X : LEFT_BASE_X;
+      const defDir = atkIsLeft ? 1 : -1;
+      const lastLitEl = action.litElements?.length
+        ? action.litElements[action.litElements.length - 1]
+        : null;
 
-      if (t < 0.34) {
-        // Lunge dash toward opponent
-        const p = t / 0.34;
-        const eased = p * p;
-        const ax = atkStart + (atkStrike - atkStart) * eased;
-        const ay = STAGE_Y - Math.sin(p * Math.PI) * 7;
-        trailBanner = {
-          fromX: atkStart + 16,
-          toX: ax + 16,
-          y: STAGE_Y + 12,
-          color: action.crit ? 'rgba(255, 213, 74, 0.55)' : 'rgba(255, 245, 224, 0.38)',
-        };
-        if (attackerIsLeft) {
-          lx = ax;
-          ly = ay;
-          lPose = 'sprint';
-        } else {
-          rx = ax;
-          ry = ay;
-          rPose = 'sprint';
-        }
-      } else if (t < 0.92) {
-        // Impact flash + defender knockback + floating damage popup
-        const p = (t - 0.34) / 0.58;
-        const recoil = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5) * knockDist;
-        const hop = Math.sin(Math.min(1, p * 1.3) * Math.PI) * (action.crit ? 10 : 6);
-        const blink = Math.floor(t * 28) % 2 === 0;
-        const flash = p < 0.48 && blink ? 'blink' : null;
-
-        if (attackerIsLeft) {
-          lx = atkStrike - p * 8;
-          lPose = 'sprint';
-          rx = defStart + defDir * recoil;
-          ry = STAGE_Y - hop;
-          rPose = 'stumble';
-          rFlash = flash;
-        } else {
-          rx = atkStrike + p * 8;
-          rPose = 'sprint';
-          lx = defStart + defDir * recoil;
-          ly = STAGE_Y - hop;
-          lPose = 'stumble';
-          lFlash = flash;
-        }
-
-        if (p < 0.55) {
-          slash = {
-            cx: (attackerIsLeft ? rx : lx) + 16,
-            cy: STAGE_Y + 11,
-            p: p / 0.55,
-            crit: action.crit,
+      if (kind === 'beam') {
+        const tipX = atkIsLeft ? atkStart + 31 : atkStart + 1;
+        const tipY = STAGE_Y + 6;
+        if (t < 0.28) {
+          const p = t / 0.28;
+          setSide(atkIsLeft, { angle: 0.45 * p, el: lastLitEl });
+          chargeOrb = { cx: tipX, cy: tipY, progress: p, element: lastLitEl };
+        } else if (t < 0.78) {
+          const p = (t - 0.28) / 0.50;
+          const hitX = defStart + (atkIsLeft ? 14 : 18);
+          const recoil = Math.sin(Math.min(1, p * 1.5) * Math.PI * 0.5) * (action.amplified ? 22 : 12);
+          const blink = Math.floor(t * 28) % 2 === 0;
+          setSide(atkIsLeft, { x: atkStart - defDir * 3, angle: 0.65, el: lastLitEl });
+          setSide(!atkIsLeft, {
+            x: defStart + defDir * recoil,
+            y: STAGE_Y - Math.sin(Math.min(1, p * 1.2) * Math.PI) * 4,
+            pose: 'stumble',
+            flash: p < 0.6 && blink ? 'blink' : null,
+          });
+          beam = {
+            fromX: tipX,
+            toX: hitX + defDir * recoil,
+            y: tipY + 2,
+            progress: p,
+            amplified: Boolean(action.amplified),
+            litElements: action.litElements || [],
+            animTime,
           };
-        }
-        const label = action.crit ? `CRIT! -${action.damage}` : `-${action.damage}`;
-        floatingText = {
-          text: label,
-          cx: (attackerIsLeft ? rx : lx) + 16,
-          y: STAGE_Y - 12 - p * 18,
-          color: action.crit ? '#ffe05c' : '#ff7b89',
-        };
-      } else {
-        // Return hop to stance (or KO / victory bounce)
-        const p = Math.min(1, (t - 0.92) / 0.6);
-        const ax = (attackerIsLeft ? atkStrike - 8 : atkStrike + 8)
-          + (atkStart - (attackerIsLeft ? atkStrike - 8 : atkStrike + 8)) * p;
-        const hop = Math.sin(p * Math.PI) * 5;
-        if (attackerIsLeft) {
-          lx = ax;
-          ly = STAGE_Y - hop;
-          lPose = p < 0.95 ? 'run' : 'idle';
-          if (rKo) {
-            rx = defStart + knockDist * 0.7;
-            rPose = 'stumble';
-          } else {
-            rx = defStart + knockDist * (1 - p);
-            rPose = p < 0.5 ? 'stumble' : 'idle';
-          }
-        } else {
-          rx = ax;
-          ry = STAGE_Y - hop;
-          rPose = p < 0.95 ? 'run' : 'idle';
-          if (lKo) {
-            lx = defStart - knockDist * 0.7;
-            lPose = 'stumble';
-          } else {
-            lx = defStart - knockDist * (1 - p);
-            lPose = p < 0.5 ? 'stumble' : 'idle';
-          }
-        }
-
-        if (action.ko) {
-          const victorHop = Math.abs(Math.sin(animTime * 9)) * 5;
-          if (attackerIsLeft) ly = STAGE_Y - victorHop;
-          else ry = STAGE_Y - victorHop;
           floatingText = {
-            text: 'KO!',
-            cx: (attackerIsLeft ? rx : lx) + 16,
-            y: STAGE_Y - 16,
-            color: '#ffe05c',
+            text: action.amplified ? `SURGE! -${action.damage}` : `BEAM! -${action.damage}`,
+            cx: defStart + 16 + defDir * recoil,
+            y: STAGE_Y - 14 - p * 16,
+            color: action.amplified ? '#ffe05c' : (ELEMENTS[lastLitEl]?.color || '#d2a8ff'),
           };
+        } else {
+          const p = Math.min(1, (t - 0.78) / 0.5);
+          const defKo = atkIsLeft ? rKo : lKo;
+          setSide(atkIsLeft, { x: atkStart, angle: 0.65 * (1 - p), el: lastLitEl });
+          setSide(!atkIsLeft, {
+            x: defKo ? defStart + defDir * 14 : defStart + defDir * 12 * (1 - p),
+            pose: defKo || p < 0.4 ? 'stumble' : 'idle',
+          });
+          if (action.ko) {
+            setSide(atkIsLeft, { y: STAGE_Y - Math.abs(Math.sin(animTime * 9)) * 5 });
+            floatingText = { text: 'KO!', cx: defStart + 16 + defDir * 14, y: STAGE_Y - 16, color: '#ffe05c' };
+          }
+        }
+      } else if (kind === 'parry') {
+        const isStaffAtk = action.attackerWeapon === 'staff';
+        const guardX = atkIsLeft ? defStart + 4 : defStart + 28;
+        const tipX = atkIsLeft ? atkStart + 31 : atkStart + 1;
+        if (t < 0.36) {
+          const p = t / 0.36;
+          if (isStaffAtk) {
+            setSide(atkIsLeft, { angle: 0.55, el: lastLitEl });
+            if (p < 0.5) {
+              chargeOrb = { cx: tipX, cy: STAGE_Y + 6, progress: p * 2, element: lastLitEl };
+            } else {
+              const bp = (p - 0.5) * 2;
+              beam = {
+                fromX: tipX,
+                toX: tipX + (guardX - tipX) * bp,
+                y: STAGE_Y + 8,
+                progress: bp * 0.4,
+                amplified: false,
+                litElements: action.litElements || [],
+                animTime,
+              };
+            }
+          } else {
+            const ax = atkStart + (atkStrike - atkStart) * (p * p);
+            setSide(atkIsLeft, { x: ax, y: STAGE_Y - Math.sin(p * Math.PI) * 6, pose: 'sprint', angle: -0.4 + p * 0.9 });
+          }
+          setSide(!atkIsLeft, { angle: -0.35 * p });
+        } else if (t < 1.0) {
+          const p = (t - 0.36) / 0.64;
+          if (isStaffAtk) {
+            setSide(atkIsLeft, { x: atkStart - defDir * Math.sin(Math.min(1, p * 2) * Math.PI) * 10, pose: p < 0.5 ? 'stumble' : 'idle', angle: -0.3 });
+          } else {
+            const ax = atkStrike + (atkStart - atkStrike) * Math.min(1, p * 1.3);
+            setSide(atkIsLeft, {
+              x: ax,
+              y: STAGE_Y - Math.sin(Math.min(1, p * 1.3) * Math.PI) * 9,
+              pose: p < 0.7 ? 'stumble' : 'idle',
+              angle: -0.8 * (1 - p),
+            });
+          }
+          setSide(!atkIsLeft, { x: defStart + defDir * (1 - p) * 3, angle: -0.65 });
+          if (p < 0.6) {
+            parryFx = { cx: guardX, cy: STAGE_Y + 10, progress: p / 0.6 };
+          }
+          floatingText = { text: 'PARRY!', cx: defStart + 16, y: STAGE_Y - 14 - p * 16, color: '#7cf7ff' };
+        }
+      } else if (kind === 'iai') {
+        const atkBehind = atkIsLeft ? Math.min(W - 44, RIGHT_BASE_X + 38) : Math.max(12, LEFT_BASE_X - 38);
+        if (t < 0.26) {
+          const p = t / 0.26;
+          setSide(atkIsLeft, { y: STAGE_Y + 3, angle: -1.1 });
+          chargeOrb = { cx: atkIsLeft ? atkStart + 22 : atkStart + 10, cy: STAGE_Y + 14, progress: p, element: 'ice' };
+        } else if (t < 0.44) {
+          const p = (t - 0.26) / 0.18;
+          const ax = atkStart + (atkBehind - atkStart) * p;
+          for (let i = 1; i <= 3; i++) {
+            const ap = Math.max(0, p - i * 0.16);
+            afterimages.push({
+              x: atkStart + (atkBehind - atkStart) * ap,
+              y: STAGE_Y,
+              isLeft: atkIsLeft,
+              alpha: 0.38 - i * 0.09,
+            });
+          }
+          setSide(atkIsLeft, { x: ax, pose: 'sprint', angle: 1.1 });
+          trailBanner = { fromX: atkStart + 16, toX: ax + 16, y: STAGE_Y + 10, color: 'rgba(124, 247, 255, 0.7)' };
+        } else if (t < 0.72) {
+          const p = (t - 0.44) / 0.28;
+          setSide(atkIsLeft, { x: atkBehind, angle: 0.9 });
+          setSide(!atkIsLeft, { flash: Math.floor(t * 30) % 2 === 0 ? 'blink' : null, pose: 'stumble' });
+          iaiFx = { cy: STAGE_Y + 11, progress: p };
+          floatingText = { text: `IAI! -${action.damage}`, cx: defStart + 16, y: STAGE_Y - 14 - p * 12, color: '#7cf7ff' };
+        } else {
+          const p = Math.min(1, (t - 0.72) / 0.65);
+          const defKo = atkIsLeft ? rKo : lKo;
+          setSide(atkIsLeft, {
+            x: atkBehind + (atkStart - atkBehind) * p,
+            y: STAGE_Y - Math.sin(p * Math.PI) * 6,
+            pose: p < 0.9 ? 'run' : 'idle',
+          });
+          setSide(!atkIsLeft, {
+            x: defStart - defDir * (defKo ? 18 : 18 * (1 - p)),
+            pose: defKo || p < 0.6 ? 'stumble' : 'idle',
+          });
+          if (action.ko) {
+            floatingText = { text: 'KO!', cx: defStart + 16 - defDir * 12, y: STAGE_Y - 16, color: '#ffe05c' };
+          }
+        }
+      } else if (kind === 'smash') {
+        const power = action.damage || 1;
+        const knockDist = 14 + power * 6;
+        if (t < 0.38) {
+          const p = t / 0.38;
+          const ax = atkStart + (atkStrike - atkStart) * p;
+          const ay = STAGE_Y - Math.sin(p * Math.PI) * (24 + power * 4);
+          setSide(atkIsLeft, { x: ax, y: ay, pose: 'sprint', angle: -1.3 + p * 2.4 });
+        } else if (t < 0.92) {
+          const p = (t - 0.38) / 0.54;
+          const recoil = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5) * knockDist;
+          const blink = Math.floor(t * 28) % 2 === 0;
+          setSide(atkIsLeft, { x: atkStrike, pose: 'sprint', angle: 1.25 });
+          setSide(!atkIsLeft, {
+            x: defStart + defDir * recoil,
+            y: STAGE_Y - Math.sin(Math.min(1, p * 1.3) * Math.PI) * (6 + power * 2),
+            pose: 'stumble',
+            flash: p < 0.5 && blink ? 'blink' : null,
+          });
+          if (p < 0.6) {
+            shockwave = { cx: defStart + 16, y: STAGE_Y + 22, progress: p / 0.6, power };
+          }
+          floatingText = {
+            text: `SMASH X${power} -${power}`,
+            cx: defStart + 16 + defDir * recoil,
+            y: STAGE_Y - 14 - p * 18,
+            color: power >= 3 ? '#ff9f1c' : '#ffe05c',
+          };
+        } else {
+          const p = Math.min(1, (t - 0.92) / 0.6);
+          const defKo = atkIsLeft ? rKo : lKo;
+          setSide(atkIsLeft, {
+            x: atkStrike + (atkStart - atkStrike) * p,
+            y: STAGE_Y - Math.sin(p * Math.PI) * 5,
+            pose: p < 0.95 ? 'run' : 'idle',
+            angle: 1.25 * (1 - p),
+          });
+          setSide(!atkIsLeft, {
+            x: defKo ? defStart + defDir * knockDist * 0.7 : defStart + defDir * knockDist * (1 - p),
+            pose: defKo || p < 0.5 ? 'stumble' : 'idle',
+          });
+          if (action.ko) {
+            setSide(atkIsLeft, { y: STAGE_Y - Math.abs(Math.sin(animTime * 9)) * 5 });
+            floatingText = { text: 'KO!', cx: defStart + 16 + defDir * knockDist * 0.7, y: STAGE_Y - 16, color: '#ffe05c' };
+          }
+        }
+      } else {
+        // Default slash (Sword & uncharged Katana)
+        const knockDist = action.crit ? 26 : 16;
+        if (t < 0.34) {
+          const p = t / 0.34;
+          const ax = atkStart + (atkStrike - atkStart) * (p * p);
+          trailBanner = {
+            fromX: atkStart + 16,
+            toX: ax + 16,
+            y: STAGE_Y + 12,
+            color: action.crit ? 'rgba(255, 213, 74, 0.55)' : 'rgba(255, 245, 224, 0.38)',
+          };
+          setSide(atkIsLeft, { x: ax, y: STAGE_Y - Math.sin(p * Math.PI) * 7, pose: 'sprint', angle: -0.5 + p * 0.4 });
+        } else if (t < 0.92) {
+          const p = (t - 0.34) / 0.58;
+          const recoil = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5) * knockDist;
+          const hop = Math.sin(Math.min(1, p * 1.3) * Math.PI) * (action.crit ? 10 : 6);
+          const blink = Math.floor(t * 28) % 2 === 0;
+          setSide(atkIsLeft, { x: atkStrike - defDir * p * 8, pose: 'sprint', angle: 0.95 });
+          setSide(!atkIsLeft, {
+            x: defStart + defDir * recoil,
+            y: STAGE_Y - hop,
+            pose: 'stumble',
+            flash: p < 0.48 && blink ? 'blink' : null,
+          });
+          if (p < 0.55) {
+            slash = { cx: (atkIsLeft ? rx : lx) + 16, cy: STAGE_Y + 11, p: p / 0.55, crit: action.crit };
+          }
+          floatingText = {
+            text: action.crit ? `CRIT! -${action.damage}` : `-${action.damage}`,
+            cx: (atkIsLeft ? rx : lx) + 16,
+            y: STAGE_Y - 12 - p * 18,
+            color: action.crit ? '#ffe05c' : '#ff7b89',
+          };
+        } else {
+          const p = Math.min(1, (t - 0.92) / 0.6);
+          const fromX = atkStrike - defDir * 8;
+          const defKo = atkIsLeft ? rKo : lKo;
+          setSide(atkIsLeft, {
+            x: fromX + (atkStart - fromX) * p,
+            y: STAGE_Y - Math.sin(p * Math.PI) * 5,
+            pose: p < 0.95 ? 'run' : 'idle',
+            angle: 0.95 * (1 - p),
+          });
+          setSide(!atkIsLeft, {
+            x: defKo ? defStart + defDir * knockDist * 0.7 : defStart + defDir * knockDist * (1 - p),
+            pose: defKo || p < 0.5 ? 'stumble' : 'idle',
+          });
+          if (action.ko) {
+            setSide(atkIsLeft, { y: STAGE_Y - Math.abs(Math.sin(animTime * 9)) * 5 });
+            floatingText = { text: 'KO!', cx: (atkIsLeft ? rx : lx) + 16, y: STAGE_Y - 16, color: '#ffe05c' };
+          }
         }
       }
     }
   } else if (lKo || rKo) {
-    // Persistent post-KO stance while final standings are displayed
     const hop = Math.abs(Math.sin(animTime * 8)) * 4;
     if (lKo) {
       lPose = 'stumble';
@@ -411,7 +701,6 @@ export function drawDuelFrame(ctx, state) {
     }
   }
 
-  // Dash speed streak behind lunging attacker
   if (trailBanner) {
     const sx = Math.min(trailBanner.fromX, trailBanner.toX);
     const sw = Math.abs(trailBanner.toX - trailBanner.fromX);
@@ -421,7 +710,21 @@ export function drawDuelFrame(ctx, state) {
     ctx.fillRect(Math.round(sx), Math.round(trailBanner.y + 9), Math.round(sw * 0.75), 2);
   }
 
-  // Ground shadows anchored directly beneath each cat's paws
+  for (const ghost of afterimages) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, ghost.alpha);
+    drawScaledCat(ctx, {
+      pose: 'sprint',
+      frame: 0,
+      cat: ghost.isLeft ? leftCat : rightCat,
+      x: ghost.x,
+      y: ghost.y,
+      flipX: !ghost.isLeft,
+      outfit: {},
+    });
+    ctx.restore();
+  }
+
   ctx.fillStyle = 'rgba(34, 18, 12, 0.44)';
   ctx.fillRect(Math.round(lx + 5), STAGE_Y + 20, 22, 3);
   if (right) {
@@ -430,8 +733,8 @@ export function drawDuelFrame(ctx, state) {
 
   const lFrame = Math.floor(animTime * (lPose === 'idle' ? 2.4 : 11)) % poseFrameCount(lPose);
   const rFrame = Math.floor(animTime * (rPose === 'idle' ? 2.4 : 11)) % poseFrameCount(rPose);
+  const idleBob = Math.round(Math.sin(animTime * 4));
 
-  // Draw defender first, attacker on top during lunge
   const drawLeft = () => {
     if (!left) return;
     drawScaledCat(ctx, {
@@ -444,7 +747,20 @@ export function drawDuelFrame(ctx, state) {
       outfit: { hat_id: left.hat_id || null, necklace_id: left.necklace_id || null },
       hitTint: lFlash,
     });
-    if (lKo) drawDizzyStars(ctx, lx + 16, ly - 2, animTime);
+    if (!lKo) {
+      drawWeapon(ctx, left.weapon || 'sword', {
+        x: lx + 24,
+        y: ly + 13 + (action ? 0 : idleBob),
+        flipX: false,
+        scale: 1,
+        angle: lWeaponAngle,
+        aura: weaponAuraFor(left),
+        element: lWeaponEl,
+        animTime,
+      });
+    } else {
+      drawDizzyStars(ctx, lx + 16, ly - 2, animTime);
+    }
   };
 
   const drawRight = () => {
@@ -459,7 +775,20 @@ export function drawDuelFrame(ctx, state) {
       outfit: { hat_id: right.hat_id || null, necklace_id: right.necklace_id || null },
       hitTint: rFlash,
     });
-    if (rKo) drawDizzyStars(ctx, rx + 16, ry - 2, animTime);
+    if (!rKo) {
+      drawWeapon(ctx, right.weapon || 'sword', {
+        x: rx + 8,
+        y: ry + 13 + (action ? 0 : -idleBob),
+        flipX: true,
+        scale: 1,
+        angle: rWeaponAngle,
+        aura: weaponAuraFor(right),
+        element: rWeaponEl,
+        animTime,
+      });
+    } else {
+      drawDizzyStars(ctx, rx + 16, ry - 2, animTime);
+    }
   };
 
   if (action && action.attackerSide === 'left') {
@@ -470,10 +799,12 @@ export function drawDuelFrame(ctx, state) {
     drawRight();
   }
 
-  // Slash & CRIT starburst
-  if (slash) {
-    drawSlashEffect(ctx, slash.cx, slash.cy, slash.p, slash.crit);
-  }
+  if (chargeOrb) drawChargeOrb(ctx, chargeOrb);
+  if (beam) drawBeamEffect(ctx, beam);
+  if (slash) drawSlashEffect(ctx, slash.cx, slash.cy, slash.p, slash.crit);
+  if (shockwave) drawSmashShockwave(ctx, shockwave);
+  if (parryFx) drawParryEffect(ctx, parryFx);
+  if (iaiFx) drawIaiEffect(ctx, iaiFx);
 
   // Pooled combat & typing sparks
   for (let i = 0; i < sparks.length; i++) {
@@ -503,6 +834,7 @@ export function createDuelArena(canvas, hud = {}) {
   let racing = false;
   let round = 1;
   let maxChars = 60;
+  let spellMaxChars = 0;
   let leftFighter = null;
   let rightFighter = null;
   let localChars = 0;
@@ -547,7 +879,7 @@ export function createDuelArena(canvas, hud = {}) {
 
   function renderHpPips(container, hp, maxHp, prevHp) {
     if (!container) return;
-    const total = Math.max(1, maxHp || 10);
+    const total = Math.max(1, maxHp || DEFAULT_MAX_HP);
     if (container.childElementCount !== total) {
       container.replaceChildren();
       for (let i = 0; i < total; i++) {
@@ -556,44 +888,70 @@ export function createDuelArena(canvas, hud = {}) {
         container.appendChild(pip);
       }
     }
+    const lowThresh = Math.max(1, Math.floor(total * 0.4));
     for (let i = 0; i < total; i++) {
       const pip = container.children[i];
       const filled = i < hp;
       const justLost = !filled && prevHp != null && i < prevHp;
       pip.classList.toggle('filled', filled);
-      pip.classList.toggle('low', filled && hp <= 3);
+      pip.classList.toggle('low', filled && hp <= lowThresh);
       pip.classList.toggle('lost', justLost);
     }
+  }
+
+  function fighterMaxChars(f) {
+    if (f && f.weapon === 'staff' && spellMaxChars > 0) return spellMaxChars;
+    return Math.max(1, maxChars);
+  }
+
+  function renderStatusHtml(f) {
+    if (!f) return '';
+    const w = sanitizeWeapon(f.weapon);
+    let html = `<span class="duel-weapon-tag">${weaponLabel(w)}</span>`;
+    if (w === 'katana' && f.iai_armed) {
+      html += ' <span class="duel-status-pill is-iai">IAI READY</span>';
+    } else if (w === 'hammer' && f.hammer_streak > 0) {
+      const label = f.hammer_streak >= 3 ? 'MAX' : `×${f.hammer_streak}`;
+      html += ` <span class="duel-status-pill is-hammer">${label}</span>`;
+    }
+    return html;
   }
 
   function syncHud(force = false) {
     const l = leftFighter;
     const r = rightFighter;
-    const lProg = Math.min(100, Math.round(((Math.max(l?.chars || 0, localChars)) / Math.max(1, maxChars)) * 100));
-    const rProg = Math.min(100, Math.round(((r?.chars || 0) / Math.max(1, maxChars)) * 100));
-    const key = `${round}|${l?.name}:${l?.hp}:${l?.prevHp}:${lProg}|${r?.name}:${r?.hp}:${r?.prevHp}:${rProg}`;
+    const lIsYou = Boolean(l && youId && l.id === youId);
+    const lChars = lIsYou ? Math.max(l?.chars || 0, localChars) : (l?.chars || 0);
+    const lProg = Math.min(100, Math.round((lChars / fighterMaxChars(l)) * 100));
+    const rProg = Math.min(100, Math.round(((r?.chars || 0) / fighterMaxChars(r)) * 100));
+    const lMax = l?.max_hp || DEFAULT_MAX_HP;
+    const rMax = r?.max_hp || DEFAULT_MAX_HP;
+    const key = `${round}|${lIsYou}|${l?.name}:${l?.hp}:${l?.prevHp}:${l?.weapon}:${l?.iai_armed}:${l?.hammer_streak}:${lProg}|${r?.name}:${r?.hp}:${r?.prevHp}:${r?.weapon}:${r?.iai_armed}:${r?.hammer_streak}:${rProg}`;
     if (!force && key === lastHudKey) return;
     lastHudKey = key;
 
     if (hud.roundBadgeEl) {
       hud.roundBadgeEl.textContent = `ROUND ${Math.max(1, round)}`;
     }
-    if (hud.leftNameEl) hud.leftNameEl.textContent = l ? `▸ ${l.name}` : 'you';
-    if (hud.leftHpEl) hud.leftHpEl.textContent = l ? `${l.hp}/${l.max_hp || 10} HP` : '10/10 HP';
-    if (hud.leftHpBarEl) renderHpPips(hud.leftHpBarEl, l?.hp ?? 10, l?.max_hp ?? 10, l?.prevHp);
+    if (hud.leftNameEl) hud.leftNameEl.textContent = l ? (lIsYou ? `▸ ${l.name}` : l.name) : 'you';
+    if (hud.leftHpEl) hud.leftHpEl.textContent = l ? `${l.hp}/${lMax} HP` : `${DEFAULT_MAX_HP}/${DEFAULT_MAX_HP} HP`;
+    if (hud.leftHpBarEl) renderHpPips(hud.leftHpBarEl, l?.hp ?? DEFAULT_MAX_HP, lMax, l?.prevHp);
     if (hud.leftProgEl) hud.leftProgEl.style.width = `${lProg}%`;
+    if (hud.leftStatusEl) hud.leftStatusEl.innerHTML = renderStatusHtml(l);
 
     if (hud.rightNameEl) hud.rightNameEl.textContent = r ? r.name : 'waiting...';
-    if (hud.rightHpEl) hud.rightHpEl.textContent = r ? `${r.hp}/${r.max_hp || 10} HP` : '10/10 HP';
-    if (hud.rightHpBarEl) renderHpPips(hud.rightHpBarEl, r?.hp ?? 10, r?.max_hp ?? 10, r?.prevHp);
+    if (hud.rightHpEl) hud.rightHpEl.textContent = r ? `${r.hp}/${rMax} HP` : `${DEFAULT_MAX_HP}/${DEFAULT_MAX_HP} HP`;
+    if (hud.rightHpBarEl) renderHpPips(hud.rightHpBarEl, r?.hp ?? DEFAULT_MAX_HP, rMax, r?.prevHp);
     if (hud.rightProgEl) hud.rightProgEl.style.width = `${rProg}%`;
+    if (hud.rightStatusEl) hud.rightStatusEl.innerHTML = renderStatusHtml(r);
   }
 
-  function setState({ racers = [], youId: me, racing: isRacing, round: rnd, maxChars: mc }) {
+  function setState({ racers = [], youId: me, racing: isRacing, round: rnd, maxChars: mc, spellMaxChars: smc }) {
     youId = me ?? youId;
     racing = Boolean(isRacing);
     if (rnd != null && rnd > 0) round = rnd;
     if (mc != null && mc > 0) maxChars = mc;
+    if (smc != null) spellMaxChars = smc > 0 ? smc : 0;
 
     const mine = racers.find((f) => f.id === youId) || racers[0] || null;
     const opp = racers.find((f) => f.id !== (mine?.id ?? '')) || null;
@@ -648,12 +1006,24 @@ export function createDuelArena(canvas, hud = {}) {
     if (leftFighter) leftFighter.prevHp = leftFighter.hp;
     if (rightFighter) rightFighter.prevHp = rightFighter.hp;
     for (const f of msg.fighters || []) {
-      if (leftFighter && leftFighter.id === f.id) leftFighter.hp = f.hp;
-      if (rightFighter && rightFighter.id === f.id) rightFighter.hp = f.hp;
+      const patch = {
+        hp: f.hp,
+        max_hp: f.max_hp || DEFAULT_MAX_HP,
+        weapon: f.weapon ? sanitizeWeapon(f.weapon) : undefined,
+        iai_armed: Boolean(f.iai_armed),
+        hammer_streak: f.hammer_streak || 0,
+      };
+      if (leftFighter && leftFighter.id === f.id) {
+        Object.assign(leftFighter, patch, { weapon: patch.weapon || leftFighter.weapon });
+      }
+      if (rightFighter && rightFighter.id === f.id) {
+        Object.assign(rightFighter, patch, { weapon: patch.weapon || rightFighter.weapon });
+      }
     }
 
-    if (!msg.winner_id || !msg.damage) {
-      action = { type: 'clash', attackerSide: null, damage: 0, crit: false, ko: false, t: 0 };
+    const attackKind = msg.attack_kind || (!msg.winner_id || (!msg.damage && !msg.parried) ? 'clash' : 'slash');
+    if (attackKind === 'clash') {
+      action = { type: 'clash', attackKind: 'clash', attackerSide: null, damage: 0, crit: false, ko: false, t: 0 };
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
         spawnSpark(W / 2, STAGE_Y + 12, Math.cos(a) * 55, Math.sin(a) * 40 - 10, '#9ee8ff', 0.45, 2);
@@ -662,9 +1032,15 @@ export function createDuelArena(canvas, hud = {}) {
       const attackerSide = leftFighter && msg.winner_id === leftFighter.id ? 'left' : 'right';
       action = {
         type: 'hit',
+        attackKind,
         attackerSide,
-        damage: msg.damage,
+        attackerWeapon: msg.attacker_weapon ? sanitizeWeapon(msg.attacker_weapon) : 'sword',
+        defenderWeapon: msg.defender_weapon ? sanitizeWeapon(msg.defender_weapon) : 'sword',
+        damage: msg.damage || 0,
         crit: Boolean(msg.crit),
+        parried: Boolean(msg.parried),
+        amplified: Boolean(msg.amplified),
+        litElements: Array.isArray(msg.lit_elements) ? msg.lit_elements : [],
         ko: Boolean(msg.ko),
         t: 0,
         burstDone: false,
@@ -672,18 +1048,32 @@ export function createDuelArena(canvas, hud = {}) {
     }
 
     if (hud.bannerEl) {
+      const winner = (msg.fighters || []).find((f) => f.id === msg.winner_id);
+      const loser = (msg.fighters || []).find((f) => f.id === msg.loser_id);
+      const wName = winner ? winner.name : 'winner';
+      const dName = loser ? loser.name : 'defender';
+      const koTag = msg.ko ? ' · KO!' : '';
       let text;
-      if (!msg.winner_id || !msg.damage) {
+      if (attackKind === 'clash') {
         text = `ROUND ${msg.round}: CLASH! 0 DMG`;
+      } else if (attackKind === 'parry') {
+        text = `PARRY! ${dName} blocked · IAI ARMED!`;
+      } else if (attackKind === 'iai') {
+        text = `IAI SLASH! ${wName} deals ${msg.damage} dmg${koTag}`;
+      } else if (attackKind === 'beam') {
+        const k = Array.isArray(msg.lit_elements) ? msg.lit_elements.length : 0;
+        text = msg.amplified
+          ? `ELEMENTAL SURGE (4/4)! ${wName} deals ${msg.damage} dmg${koTag}`
+          : `BEAM (${k}/4)! ${wName} deals ${msg.damage} dmg${koTag}`;
+      } else if (attackKind === 'smash') {
+        text = `SMASH ×${msg.damage}! ${wName} deals ${msg.damage} dmg${koTag}`;
       } else {
-        const winner = (msg.fighters || []).find((f) => f.id === msg.winner_id);
-        const wName = winner ? winner.name : 'winner';
         const critTag = msg.crit ? 'CRIT! 100% ACC · ' : '';
-        const koTag = msg.ko ? ' · KO!' : '';
         text = `${critTag}${wName} deals ${msg.damage} dmg${koTag}`;
       }
+      const big = Boolean(msg.crit || msg.amplified || attackKind === 'iai' || attackKind === 'parry');
       hud.bannerEl.textContent = text;
-      hud.bannerEl.classList.toggle('is-crit', Boolean(msg.crit));
+      hud.bannerEl.classList.toggle('is-crit', big);
       hud.bannerEl.classList.toggle('is-ko', Boolean(msg.ko));
       hud.bannerEl.hidden = false;
     }
@@ -704,6 +1094,7 @@ export function createDuelArena(canvas, hud = {}) {
   function reset() {
     localChars = 0;
     localBounce = 0;
+    spellMaxChars = 0;
     action = null;
     lastHudKey = '';
     for (const s of sparks) s.alive = false;
@@ -716,18 +1107,22 @@ export function createDuelArena(canvas, hud = {}) {
 
     if (action) {
       action.t += dt;
-      // Trigger impact particle burst right at strike contact (t >= 0.34)
-      if (action.type === 'hit' && !action.burstDone && action.t >= 0.34) {
+      const k = action.attackKind || 'slash';
+      const burstT = k === 'beam' ? 0.28 : k === 'parry' ? 0.36 : k === 'iai' ? 0.44 : k === 'smash' ? 0.38 : 0.34;
+      if (action.type === 'hit' && !action.burstDone && action.t >= burstT) {
         action.burstDone = true;
-        const hitX = (action.attackerSide === 'left' ? RIGHT_BASE_X : LEFT_BASE_X) + 16;
-        const count = action.crit ? 18 : 9;
+        const hitX = (action.attackerSide === 'left' ? RIGHT_BASE_X : LEFT_BASE_X) + (k === 'parry' ? (action.attackerSide === 'left' ? 4 : 28) : 16);
+        const heavy = action.crit || action.amplified || k === 'iai' || k === 'parry' || (k === 'smash' && action.damage >= 3);
+        const count = heavy ? 18 : 10;
         for (let i = 0; i < count; i++) {
           const a = (i / count) * Math.PI * 2 + Math.random() * 0.25;
-          const speed = (action.crit ? 68 : 46) + Math.random() * 34;
-          const color = action.crit
-            ? (i % 2 === 0 ? '#ffe05c' : '#fff8d6')
-            : (i % 2 === 0 ? '#ff6b7a' : '#fff4e0');
-          spawnSpark(hitX, STAGE_Y + 12, Math.cos(a) * speed, Math.sin(a) * speed - 18, color, 0.48, action.crit ? 3 : 2);
+          const speed = (heavy ? 70 : 46) + Math.random() * 34;
+          let color;
+          if (k === 'parry' || k === 'iai') color = i % 2 === 0 ? '#7cf7ff' : '#ffffff';
+          else if (k === 'beam') color = action.amplified ? ['#ff5d3a', '#2cb8ff', '#45b854', '#f0b429'][i % 4] : '#d2a8ff';
+          else if (k === 'smash') color = i % 2 === 0 ? '#ff9f1c' : '#ffe6a7';
+          else color = action.crit ? (i % 2 === 0 ? '#ffe05c' : '#fff8d6') : (i % 2 === 0 ? '#ff6b7a' : '#fff4e0');
+          spawnSpark(hitX, STAGE_Y + 12, Math.cos(a) * speed, Math.sin(a) * speed - 18, color, 0.48, heavy ? 3 : 2);
         }
       }
       if (action.t >= 2.25 && !action.ko) {
@@ -748,8 +1143,9 @@ export function createDuelArena(canvas, hud = {}) {
       s.vy += 85 * dt;
     }
 
-    const lProg = Math.min(1, Math.max(leftFighter?.chars || 0, localChars) / Math.max(1, maxChars));
-    const rProg = Math.min(1, (rightFighter?.chars || 0) / Math.max(1, maxChars));
+    const lIsYou = Boolean(leftFighter && youId && leftFighter.id === youId);
+    const lProg = Math.min(1, (lIsYou ? Math.max(leftFighter?.chars || 0, localChars) : (leftFighter?.chars || 0)) / fighterMaxChars(leftFighter));
+    const rProg = Math.min(1, (rightFighter?.chars || 0) / fighterMaxChars(rightFighter));
 
     drawDuelFrame(ctx, {
       animTime,
