@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+function setupMockDom(reducedMotion = false) {
+  const rafQueue = new Map();
+  let nextRafId = 1;
+  const listeners = new Map();
+  let fillCalls = 0;
+
+  function makeCanvas(w = 16, h = 16) {
+    const ctx = {
+      imageSmoothingEnabled: false,
+      fillStyle: '',
+      globalAlpha: 1,
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      rotate() {},
+      clearRect() {},
+      fillRect() { fillCalls += 1; },
+      drawImage() { fillCalls += 1; },
+      createImageData(iw, ih) { return { width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }; },
+      putImageData() { fillCalls += 1; },
+    };
+    return { width: w, height: h, getContext: () => ctx };
+  }
+
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+  globalThis.window = {
+    matchMedia: (q) => ({ matches: reducedMotion && q.includes('reduced-motion') }),
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    createElement: () => makeCanvas(),
+  };
+
+  return {
+    makeCanvas,
+    rafQueue,
+    getFillCalls: () => fillCalls,
+    stepFrame(ts) {
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, fn] of entries) fn(ts);
+    },
+    setHidden(v) {
+      globalThis.document.hidden = v;
+      for (const fn of listeners.get('visibilitychange') || []) fn();
+    },
+  };
+}
+
+test('createLandingHero renders 480x270 frames, refreshes cleanly, and pauses when hidden or stopped', async () => {
+  const dom = setupMockDom(false);
+  const { hydrateCatalogCats } = await import('../static/js/cat-sprites.js');
+  const { createLandingHero } = await import('../static/js/landing-hero.js');
+
+  hydrateCatalogCats([
+    { id: 'mochi', name: 'Mochi', palette: { o: '#111', f: '#e89c52', s: '#b86', b: '#fff', e: '#f99', k: '#111', w: '#fff' }, trail: ['#f44', '#fa0', '#ff0'] },
+    { id: 'sora', name: 'Sora', palette: { o: '#111', f: '#56ccf2', s: '#29c', b: '#fff', e: '#f68', k: '#111', w: '#fff' }, trail: ['#5cf', '#fff', '#f8a'] },
+  ]);
+
+  const canvas = dom.makeCanvas(10, 10);
+  const hero = createLandingHero(canvas);
+  assert.equal(canvas.width, 480);
+  assert.equal(canvas.height, 270);
+
+  hero.start();
+  assert.ok(dom.getFillCalls() > 20, 'initial frame should paint immediately on start');
+  assert.equal(dom.rafQueue.size, 1, 'rAF scheduled when active');
+
+  let t = 100;
+  for (let i = 0; i < 6; i++) dom.stepFrame(t += 16);
+  const callsAfterTicks = dom.getFillCalls();
+  assert.ok(callsAfterTicks > 100);
+
+  dom.setHidden(true);
+  dom.stepFrame(t += 16);
+  assert.equal(dom.rafQueue.size, 0, 'rAF stops while tab is hidden');
+
+  dom.setHidden(false);
+  assert.equal(dom.rafQueue.size, 1, 'rAF resumes when tab becomes visible');
+
+  hero.refresh();
+  assert.ok(dom.getFillCalls() > callsAfterTicks, 'refresh repaints immediately');
+
+  hero.stop();
+  assert.equal(dom.rafQueue.size, 0, 'stop cancels pending rAF');
+});
+
+test('createLandingHero honors prefers-reduced-motion by painting static frame without scheduling rAF', async () => {
+  const dom = setupMockDom(true);
+  const { createLandingHero } = await import('../static/js/landing-hero.js');
+  const canvas = dom.makeCanvas();
+  const hero = createLandingHero(canvas);
+  hero.start();
+  assert.ok(dom.getFillCalls() > 20);
+  assert.equal(dom.rafQueue.size, 0, 'reduced motion must not loop rAF');
+  hero.stop();
+});
+
+test('renderCardArt renders all 7 card banners at 160x64 without error', async () => {
+  const dom = setupMockDom(false);
+  const { renderCardArt } = await import('../static/js/landing-hero.js');
+  const kinds = ['battle', 'gacha', 'house', 'solo', 'multi', '1v1', 'many'];
+  for (const kind of kinds) {
+    const before = dom.getFillCalls();
+    const cv = dom.makeCanvas();
+    renderCardArt(cv, kind, 'sora');
+    assert.equal(cv.width, 160, `${kind} width`);
+    assert.equal(cv.height, 64, `${kind} height`);
+    assert.ok(dom.getFillCalls() > before, `${kind} should paint pixels`);
+  }
+});
