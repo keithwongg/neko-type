@@ -4,6 +4,8 @@ import fs from 'node:fs';
 
 function makeMockEl(id = '') {
   const listeners = new Map();
+  const classes = new Set();
+  const attrs = new Map();
   return {
     id,
     hidden: false,
@@ -18,13 +20,28 @@ function makeMockEl(id = '') {
     style: {},
     children: [],
     childElementCount: 0,
-    classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
-    setAttribute() {},
-    getAttribute() { return ''; },
+    classList: {
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) classes.delete(c);
+          else classes.add(c);
+        } else if (force) classes.add(c);
+        else classes.delete(c);
+      },
+      add(...cs) { for (const c of cs) classes.add(c); },
+      remove(...cs) { for (const c of cs) classes.delete(c); },
+      contains(c) { return classes.has(c); },
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? ''; },
     addEventListener(ev, fn) {
       if (!listeners.has(ev)) listeners.set(ev, []);
       listeners.get(ev).push(fn);
     },
+    click() {
+      for (const fn of listeners.get('click') || []) fn({ stopPropagation() {} });
+    },
+    remove() {},
     replaceChildren() { this.children = []; this.childElementCount = 0; },
     append(...xs) { this.children.push(...xs); this.childElementCount = this.children.length; },
     appendChild(x) { this.children.push(x); this.childElementCount = this.children.length; return x; },
@@ -34,7 +51,7 @@ function makeMockEl(id = '') {
         imageSmoothingEnabled: false,
         fillStyle: '',
         globalAlpha: 1,
-        save() {}, restore() {}, translate() {}, scale() {},
+        save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
         clearRect() {}, fillRect() {}, drawImage() {},
         createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
         putImageData() {},
@@ -136,9 +153,186 @@ test('WebSocket close during /room/CODE handshake returns to mode hub and shows 
   battle.exit();
 });
 
-test('typing-section starts hidden in index.html to prevent flash on landing/house boot', () => {
+test('typing-section starts hidden in index.html and Phase 9 battle hooks/5 HP copy are present', () => {
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   assert.match(html, /<section\s+id="typing-section"[^>]*\bhidden\b/);
   assert.ok(!html.includes('btn-landing-restore-toggle'), 'landing sync input should be directly visible');
   assert.match(html, /id="btn-landing-sync"[^>]*>log in<\/button>/);
+  assert.ok(!/10 HP|10\/10 HP/.test(html), 'no leftover 10 HP copy in index.html');
+  for (const id of ['btn-toggle-ready', 'battle-ping-banner', 'battle-spectate-banner', 'entry-weapon-row', 'wait-weapon-row']) {
+    assert.ok(html.includes(`id="${id}"`), `missing #${id} in index.html`);
+  }
+});
+
+test('private room ready toggle and ready_ping banner show only for target and clear on ready', async () => {
+  const env = setupBattleEnv('/room/ROOM01');
+  const { createBattleController } = await import('../static/js/battle.js');
+  const battle = createBattleController({
+    typingHost: { clearBattleTyping() {} },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  battle.enter({ durationSecs: 30, roomCode: 'ROOM01' });
+  const sock = env.getSocket();
+  sock.emit('open');
+  sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p2' }) });
+  sock.emit('message', {
+    data: JSON.stringify({
+      type: 'room_state',
+      code: 'ROOM01',
+      is_public: false,
+      duration_secs: 30,
+      race_style: 'space',
+      phase: 'waiting',
+      host_id: 'p1',
+      wait_remaining_ms: 0,
+      countdown_secs: 0,
+      round: 0,
+      racers: [
+        { id: 'p1', name: 'Host', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        { id: 'p2', name: 'Guest', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: false, spectating: false, hp: 5, max_hp: 5, connected: true },
+      ],
+    }),
+  });
+  assert.equal(env.getEl('guest-ready-controls').hidden, false);
+  assert.equal(env.getEl('battle-ping-banner').hidden, true);
+
+  sock.emit('message', { data: JSON.stringify({ type: 'ready_ping', target_id: 'p1', from_name: 'Host' }) });
+  assert.equal(env.getEl('battle-ping-banner').hidden, true);
+
+  sock.emit('message', { data: JSON.stringify({ type: 'ready_ping', target_id: 'p2', from_name: 'Host' }) });
+  assert.equal(env.getEl('battle-ping-banner').hidden, false);
+  assert.match(env.getEl('battle-ping-text').textContent, /Host/);
+
+  env.getEl('btn-ping-ready').click();
+  assert.deepEqual(sock.sent.at(-1), { type: 'set_ready', ready: true });
+
+  sock.emit('message', {
+    data: JSON.stringify({
+      type: 'room_state',
+      code: 'ROOM01',
+      is_public: false,
+      duration_secs: 30,
+      race_style: 'space',
+      phase: 'waiting',
+      host_id: 'p1',
+      wait_remaining_ms: 0,
+      countdown_secs: 0,
+      round: 0,
+      racers: [
+        { id: 'p1', name: 'Host', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        { id: 'p2', name: 'Guest', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+      ],
+    }),
+  });
+  assert.equal(env.getEl('battle-ping-banner').hidden, true);
+  battle.exit();
+});
+
+test('spectator hides typing section, shows spectate banner, and does not submit on race_ending', async () => {
+  const env = setupBattleEnv('/room/DUEL01');
+  const { createBattleController } = await import('../static/js/battle.js');
+  let prepared = 0;
+  let started = 0;
+  const battle = createBattleController({
+    typingHost: {
+      prepareBattleWords() { prepared += 1; },
+      startBattleTyping() { started += 1; },
+      lockBattleTyping() {},
+      clearBattleTyping() {},
+      forceCollectSubmission() { return { completed_words: [], current_word: '', elapsed_ms: 10000, keystrokes: { correct: 0, incorrect: 0 } }; },
+    },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  battle.enter({ durationSecs: 10, roomCode: 'DUEL01' });
+  try {
+    const sock = env.getSocket();
+    sock.emit('open');
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p2' }) });
+    const racers = [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+      { id: 'p2', name: 'AFK', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: false, spectating: true, hp: 5, max_hp: 5, connected: true },
+      { id: 'b3', name: 'BotCat', cat_id: 'mochi', is_bot: true, weapon: 'katana', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+    ];
+    for (const phase of ['countdown', 'racing']) {
+      sock.emit('message', {
+        data: JSON.stringify({
+          type: 'room_state',
+          code: 'DUEL01',
+          is_public: false,
+          duration_secs: 10,
+          race_style: 'duel',
+          phase,
+          host_id: 'p1',
+          wait_remaining_ms: 0,
+          countdown_secs: phase === 'countdown' ? 3 : 0,
+          round: 1,
+          words: ['hello', 'world'],
+          racers,
+        }),
+      });
+    }
+    assert.equal(prepared, 0);
+    assert.equal(started, 0);
+    assert.equal(env.getEl('battle-spectate-banner').hidden, false);
+    assert.ok(!env.getEl('duel-left-name').textContent.startsWith('▸ '));
+    sock.emit('message', { data: JSON.stringify({ type: 'race_ending' }) });
+    assert.ok(sock.sent.every((m) => m.type !== 'submit'));
+  } finally {
+    battle.exit();
+  }
+});
+
+test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of short quote words', async () => {
+  const env = setupBattleEnv('/room/MAGE01');
+  const { createBattleController } = await import('../static/js/battle.js');
+  const calls = [];
+  const battle = createBattleController({
+    typingHost: {
+      prepareBattleWords(...args) { calls.push(args); },
+      startBattleTyping() {},
+      lockBattleTyping() {},
+      clearBattleTyping() {},
+    },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  battle.enter({ durationSecs: 10, roomCode: 'MAGE01' });
+  const sock = env.getSocket();
+  sock.emit('open');
+  sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
+  sock.emit('message', {
+    data: JSON.stringify({
+      type: 'room_state',
+      code: 'MAGE01',
+      is_public: false,
+      duration_secs: 10,
+      race_style: 'duel',
+      phase: 'countdown',
+      host_id: 'p1',
+      wait_remaining_ms: 0,
+      countdown_secs: 3,
+      round: 1,
+      quote_source: 'Book',
+      words: ['quote', 'one'],
+      spell_words: ['alchemy', 'ember'],
+      spell_elements: [{ index: 1, element: 'fire' }],
+      racers: [
+        { id: 'p1', name: 'Mage', cat_id: 'mochi', is_bot: false, weapon: 'staff', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        { id: 'p2', name: 'Blade', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+      ],
+    }),
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][0], ['alchemy', 'ember']);
+  assert.equal(calls[0][2], '');
+  assert.deepEqual(calls[0][3], [{ index: 1, element: 'fire' }]);
+  battle.exit();
 });

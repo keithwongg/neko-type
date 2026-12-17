@@ -520,6 +520,44 @@ body.is-typing .topbar {
   overflow: hidden;
 }
 
+.duel-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 15px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: rgba(255, 248, 232, 0.85);
+}
+
+.duel-status-right {
+  justify-content: flex-end;
+}
+
+.duel-weapon-tag {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.9;
+}
+
+.duel-status-pill {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  border: 1px solid #1b1124;
+  color: #1b1124;
+}
+
+.duel-status-pill.is-iai {
+  background: #7cf7ff;
+}
+
+.duel-status-pill.is-hammer {
+  background: #ffbe3b;
+}
+
 .duel-prog-fill {
   height: 100%;
   width: 0%;
@@ -1404,6 +1442,151 @@ body.is-typing .controls-row {
 .tag-bot {
   background: var(--surface-2);
   color: var(--subtle);
+}
+
+.tag-weapon {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-soft);
+}
+
+.tag-ready {
+  background: var(--points-soft);
+  color: var(--points);
+  border: 1px solid var(--points);
+}
+
+.tag-unready {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.btn-ping {
+  margin-left: auto;
+  padding: 4px 9px;
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+
+.weapon-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weapon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.weapon-card {
+  font: inherit;
+  background: var(--bg);
+  color: var(--text);
+  border: 2px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.weapon-card:hover {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.weapon-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 2px 2px 0 var(--shadow);
+}
+
+.weapon-preview-canvas {
+  width: 32px;
+  height: 32px;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.weapon-card-name {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.weapon-card-sub {
+  font-size: 0.66rem;
+  line-height: 1.25;
+  color: var(--subtle);
+}
+
+.weapon-picker-grid-compact .weapon-card {
+  padding: 6px;
+}
+
+.weapon-picker-grid-compact .weapon-preview-canvas {
+  width: 26px;
+  height: 26px;
+}
+
+.ping-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.ping-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guest-ready-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.spectate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 3px 3px 0 var(--shadow);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+@media (max-width: 560px) {
+  .weapon-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .host-controls,

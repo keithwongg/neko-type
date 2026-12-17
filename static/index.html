@@ -95,7 +95,7 @@
                 <button type="button" class="card-info-btn" aria-label="More about Train and Battle" aria-expanded="false" aria-controls="landing-tip-battle" aria-describedby="landing-tip-battle">
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
                 </button>
-                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Free tests, literary Quotes, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 10 HP 1v1 Cat Duels with 2× CRIT hits.</p>
+                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Free tests, literary Quotes, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 5 HP 1v1 Cat Duels with 4 weapons.</p>
               </div>
             </div>
             <canvas class="landing-card-canvas" data-card-art="battle" aria-hidden="true"></canvas>
@@ -220,7 +220,7 @@
         <button id="btn-play-multi" type="button" class="mode-hub-card">
           <canvas class="mode-hub-canvas" data-card-art="multi" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Multiplayer</span>
-          <span class="mode-hub-sub">1v1 Cat Duels (10 HP) or 4-map races with friends &amp; bots</span>
+          <span class="mode-hub-sub">1v1 Cat Duels (5 HP · 4 weapons) or 4-map races with friends &amp; bots</span>
         </button>
       </div>
     </section>
@@ -289,7 +289,7 @@
         <div class="mode-hub-head">
           <div>
             <span class="room-badge">MULTIPLAYER · CHOOSE FORMAT</span>
-            <p class="room-status">Duel one challenger in 10 HP rounds or sprint against many cats.</p>
+            <p class="room-status">Duel one challenger in 5 HP rounds or sprint against many cats.</p>
           </div>
           <button id="btn-battle-mode-back" type="button" class="btn-ghost">← back</button>
         </div>
@@ -297,7 +297,7 @@
           <button id="btn-multi-1v1" type="button" class="mode-hub-card">
             <canvas class="mode-hub-canvas" data-card-art="1v1" aria-hidden="true"></canvas>
             <span class="mode-hub-title">1v1</span>
-            <span class="mode-hub-sub">Cat Duel · 10 HP · ~10s short-quote rounds · 2× CRIT on 100% acc</span>
+            <span class="mode-hub-sub">Cat Duel · 5 HP · ~10s rounds · Sword, Staff, Katana &amp; Hammer</span>
           </button>
           <button id="btn-multi-many" type="button" class="mode-hub-card">
             <canvas class="mode-hub-canvas" data-card-art="many" aria-hidden="true"></canvas>
@@ -365,9 +365,14 @@
         <div id="duel-mode-card" class="duel-mode-card" hidden>
           <canvas class="style-preview-canvas duel-preview-canvas" data-style-preview="duel" aria-hidden="true"></canvas>
           <div class="duel-mode-info">
-            <span class="style-card-title">1v1 cat duel · 10 HP</span>
-            <p class="duel-mode-rules">Face off in ~10s short-quote rounds. Win a round to deal <strong>1 dmg</strong> — nail <strong>100% accuracy</strong> for a <strong>2× CRIT (2 dmg)</strong>! First cat to 0 HP is KO'd.</p>
+            <span class="style-card-title">1v1 cat duel · 5 HP</span>
+            <p class="duel-mode-rules">Face off in ~10s rounds with <strong>4 weapons</strong> — Sword (100% CRIT), Staff (rare spell words &amp; 4-orb beam), Katana (100% parry → 5 dmg Iai), and Hammer (1→2→3 win streak). First cat to 0 HP is KO'd.</p>
           </div>
+        </div>
+
+        <div id="entry-weapon-row" class="weapon-picker-section" hidden>
+          <span class="field-label">choose weapon (1v1 duel)</span>
+          <div id="entry-weapon-grid" class="weapon-picker-grid" role="group" aria-label="Choose 1v1 weapon"></div>
         </div>
 
         <div class="battle-actions-row">
@@ -383,6 +388,14 @@
             <p id="battle-room-status" class="room-status">Waiting for cats…</p>
           </div>
           <button id="btn-leave-room" type="button" class="btn-ghost">exit room</button>
+        </div>
+
+        <div id="battle-ping-banner" class="ping-banner" role="alert" hidden>
+          <span id="battle-ping-text" class="ping-banner-text"></span>
+          <div class="ping-banner-actions">
+            <button id="btn-ping-ready" type="button" class="btn-primary btn-sm">ready now</button>
+            <button id="btn-ping-dismiss" type="button" class="btn-ghost btn-sm" aria-label="Dismiss ping">×</button>
+          </div>
         </div>
 
         <div id="battle-share-card" class="share-card" hidden>
@@ -401,6 +414,11 @@
         <div class="wait-cat-row">
           <span class="field-label">your cat</span>
           <div id="wait-cat-strip" class="wait-cat-strip"></div>
+        </div>
+
+        <div id="wait-weapon-row" class="weapon-picker-section" hidden>
+          <span class="field-label">your weapon</span>
+          <div id="wait-weapon-grid" class="weapon-picker-grid weapon-picker-grid-compact" role="group" aria-label="Choose 1v1 weapon"></div>
         </div>
 
         <div id="host-style-row" class="style-picker-section" hidden>
@@ -427,6 +445,10 @@
 
         <div id="battle-roster" class="roster-grid"></div>
 
+        <div id="guest-ready-controls" class="guest-ready-controls" hidden>
+          <button id="btn-toggle-ready" type="button" class="btn-secondary" aria-pressed="false">ready up</button>
+        </div>
+
         <div id="host-controls" class="host-controls" hidden>
           <button id="btn-add-bot" type="button" class="btn-secondary">+ add bot (0/3)</button>
           <button id="btn-start-race" type="button" class="btn-primary" disabled>start battle</button>
@@ -452,25 +474,32 @@
             <div class="duel-fighter duel-fighter-left">
               <div class="duel-fighter-head">
                 <span id="duel-left-name" class="duel-name">▸ you</span>
-                <span id="duel-left-hp" class="duel-hp-text">10/10 HP</span>
+                <span id="duel-left-hp" class="duel-hp-text">5/5 HP</span>
               </div>
               <div id="duel-left-hp-bar" class="duel-hp-bar" aria-label="Your HP"></div>
               <div class="duel-prog-track"><div id="duel-left-prog" class="duel-prog-fill"></div></div>
+              <div id="duel-left-status" class="duel-status"></div>
             </div>
             <div id="duel-round-badge" class="duel-round-badge">ROUND 1</div>
             <div class="duel-fighter duel-fighter-right">
               <div class="duel-fighter-head">
-                <span id="duel-right-hp" class="duel-hp-text">10/10 HP</span>
+                <span id="duel-right-hp" class="duel-hp-text">5/5 HP</span>
                 <span id="duel-right-name" class="duel-name">opponent</span>
               </div>
               <div id="duel-right-hp-bar" class="duel-hp-bar duel-hp-bar-right" aria-label="Opponent HP"></div>
               <div class="duel-prog-track"><div id="duel-right-prog" class="duel-prog-fill duel-prog-fill-right"></div></div>
+              <div id="duel-right-status" class="duel-status duel-status-right"></div>
             </div>
           </div>
           <div id="duel-banner" class="duel-banner" hidden></div>
         </div>
 
         <div id="race-countdown" class="race-countdown" hidden>3</div>
+      </div>
+
+      <div id="battle-spectate-banner" class="spectate-banner" role="status" hidden>
+        <span>👁 Spectating — you'll rejoin the lobby when this match ends</span>
+        <button id="btn-spectate-leave" type="button" class="btn-secondary btn-sm">exit room</button>
       </div>
 
       <div id="battle-results" class="battle-panel" hidden>
