@@ -14,6 +14,10 @@ import { createStatsController } from './stats.js';
 
 const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
 const STORAGE_CB_MODE = 'neko_cb_mode';
+const STORAGE_DISMISSED_EVENTS = 'neko_dismissed_event_banners';
+const dismissedEventsMem = new Set();
+const appEventBannerEl = document.getElementById('app-event-banner');
+const landingEventBannerEl = document.getElementById('landing-event-banner');
 
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
@@ -234,6 +238,105 @@ function applyProfileEverywhere(prof) {
   }
 }
 
+function getDismissedEventTokens() {
+  const tokens = new Set(dismissedEventsMem);
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_DISMISSED_EVENTS) || '[]');
+    if (Array.isArray(raw)) raw.forEach((t) => typeof t === 'string' && tokens.add(t));
+  } catch { /* ignore */ }
+  return tokens;
+}
+
+function dismissEventToken(token) {
+  dismissedEventsMem.add(token);
+  try {
+    const tokens = getDismissedEventTokens();
+    tokens.add(token);
+    localStorage.setItem(STORAGE_DISMISSED_EVENTS, JSON.stringify([...tokens]));
+  } catch { /* ignore */ }
+}
+
+function renderEventBanner(el, event, isLanding) {
+  if (!el) return;
+  const token = event ? `${event.id}:${event.claimed_by ? 'claimed' : 'open'}` : null;
+  if (!event || getDismissedEventTokens().has(token)) {
+    el.hidden = true;
+    el.replaceChildren();
+    return;
+  }
+  const cat = getCat(event.cat_id);
+  const claimed = Boolean(event.claimed_by);
+  el.className = `event-banner theme-${event.theme}${isLanding ? ' event-banner-landing' : ''}${claimed ? ' is-claimed' : ''}`;
+  el.replaceChildren();
+
+  const cv = document.createElement('canvas');
+  cv.className = 'event-banner-cat';
+  cv.setAttribute('aria-hidden', 'true');
+  renderCatPreview(cv, cat);
+
+  const copy = document.createElement('div');
+  copy.className = 'event-banner-copy';
+  const eyebrow = document.createElement('span');
+  eyebrow.className = 'event-banner-eyebrow';
+  eyebrow.textContent = `${event.season_label.toUpperCase()} · ${claimed ? 'CLAIMED' : '1 OF 1 EVENT'}`;
+  const title = document.createElement('strong');
+  title.className = 'event-banner-title';
+  title.textContent = claimed
+    ? `${cat.name} was claimed by ${event.claimed_by.nickname}!`
+    : `${cat.name} is here!`;
+  const text = document.createElement('p');
+  text.className = 'event-banner-text';
+  text.textContent = claimed
+    ? "This season's 1-of-1 event cat has found its owner. Check the leaderboard to celebrate!"
+    : `Only 1 player can ever own ${cat.name} (${event.rate_pct}% drop). Earn Neko Points and roll Gacha before someone claims it!`;
+  copy.append(eyebrow, title, text);
+
+  const actions = document.createElement('div');
+  actions.className = 'event-banner-actions';
+  const cta = document.createElement('button');
+  cta.type = 'button';
+  cta.className = 'event-banner-cta';
+  cta.textContent = claimed ? 'view winner →' : (isLanding ? 'play & roll →' : 'go to gacha →');
+  cta.addEventListener('click', () => {
+    markWelcomeSeen();
+    switchNav(claimed ? 'leaderboard' : 'gacha');
+  });
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'event-banner-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss event banner');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', () => {
+    dismissEventToken(token);
+    renderEventBanners();
+  });
+  actions.append(cta, closeBtn);
+
+  el.append(cv, copy, actions);
+  el.hidden = false;
+}
+
+function renderEventBanners() {
+  const active = catalogData?.events?.find((e) => e.active) ?? null;
+  renderEventBanner(appEventBannerEl, active, false);
+  renderEventBanner(landingEventBannerEl, active, true);
+}
+
+async function refreshCatalog() {
+  try {
+    const res = await fetch('/api/catalog');
+    if (!res.ok) return;
+    catalogData = await res.json();
+    hydrateCatalogCats(catalogData.cats);
+    renderEventBanners();
+    if (profileData) {
+      gacha.setData(catalogData, profileData);
+      cats.setData(catalogData, profileData);
+      house.setData(catalogData, profileData);
+    }
+  } catch { /* ignore */ }
+}
+
 async function refreshProfile() {
   try {
     const res = await fetch('/api/profile');
@@ -265,6 +368,7 @@ async function bootstrapCatalogAndProfile() {
     if (catRes.ok) {
       catalogData = await catRes.json();
       hydrateCatalogCats(catalogData.cats);
+      renderEventBanners();
       landingHero.refresh();
       refreshCardArt(initialCatId);
     }
@@ -1128,6 +1232,7 @@ const leaderboard = createLeaderboardController();
 
 const gacha = createGachaController({
   onProfileRefresh: refreshProfile,
+  onCatalogRefresh: refreshCatalog,
   onEquipCat: equipCatServer,
 });
 

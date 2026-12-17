@@ -2,7 +2,18 @@ import { getCat, renderCatPreview, renderCatSilhouette } from './cat-sprites.js'
 
 const MACHINE_W = 48;
 const MACHINE_H = 58;
-const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3, god: 4 };
+const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3, god: 4, event: 5 };
+
+export function bestRevealRarity(pulls) {
+  let best = 'common';
+  for (const item of pulls || []) {
+    if (item.event_race_lost) continue;
+    if ((RARITY_ORDER[item.rarity] ?? 0) > (RARITY_ORDER[best] ?? 0)) {
+      best = item.rarity;
+    }
+  }
+  return best;
+}
 const STORAGE_GACHA_MUTED = 'neko_gacha_muted';
 
 // Zero-dependency Web Audio synth for crank clicks and per-rarity reveal chimes
@@ -67,13 +78,15 @@ function createGachaSfx() {
           tone(c, f, i * 0.085, 0.28, 'triangle', 0.12);
           tone(c, f * 1.5, i * 0.085 + 0.02, 0.22, 'sine', 0.05);
         });
-      } else if (rarity === 'legendary' || rarity === 'god') {
-        // Grand celebratory fanfare + warm major chord swell (extra shimmer octave for god)
-        const fanfare = rarity === 'god'
-          ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98, 2093.0]
-          : [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
+      } else if (rarity === 'legendary' || rarity === 'god' || rarity === 'event') {
+        // Grand celebratory fanfare + warm major chord swell (extra shimmer for god/event)
+        const fanfare = rarity === 'event'
+          ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98, 2093.0, 2637.02]
+          : rarity === 'god'
+            ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98, 2093.0]
+            : [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
         fanfare.forEach((f, i) => {
-          tone(c, f, i * 0.08, i === fanfare.length - 1 ? 0.75 : 0.26, 'triangle', 0.14);
+          tone(c, f, i * 0.08, i === fanfare.length - 1 ? 0.8 : 0.26, 'triangle', 0.14);
         });
         tone(c, 261.63, 0.36, 0.72, 'sine', 0.11);
         tone(c, 329.63, 0.38, 0.7, 'sine', 0.09);
@@ -314,14 +327,16 @@ function drawGachaMachine(ctx, { crankPhase = 0, rolling = false, dropRarity = n
       epic: ['#9b5de5', '#d4b2fc'],
       legendary: ['#f5b82e', '#fff0a8'],
       god: ['#b565f7', '#80ffdb'],
+      event: ['#7ee8fa', '#ffffff'],
     };
     const [c, h] = palette[dropRarity] || palette.common;
     drawCapsule(ctx, 30, 50, c, h);
-    if (dropRarity === 'legendary' || dropRarity === 'god') {
+    if (dropRarity === 'legendary' || dropRarity === 'god' || dropRarity === 'event') {
       const godColors = ['#ff4b5c', '#ffe156', '#4cc9f0', '#b565f7'];
+      const eventColors = ['#7ee8fa', '#d5aaff', '#ffafcc', '#b8f2e6'];
       const coords = [[4, 14], [43, 18], [5, 36], [42, 42]];
       coords.forEach(([sx, sy], i) => {
-        ctx.fillStyle = dropRarity === 'god' ? godColors[i] : '#f5b82e';
+        ctx.fillStyle = dropRarity === 'event' ? eventColors[i] : dropRarity === 'god' ? godColors[i] : '#f5b82e';
         ctx.fillRect(sx, sy - 1, 1, 3);
         ctx.fillRect(sx - 1, sy, 3, 1);
         ctx.fillStyle = '#fffaf2';
@@ -374,11 +389,21 @@ function launchRarityBurst(originEl, rarity) {
       lifeRange: 1.2,
       sparkle: false,
     },
+    event: {
+      count: 240,
+      colors: ['#e8eef5', '#7ee8fa', '#ffffff', '#d5aaff', '#ffafcc', '#b8f2e6', '#ffe169'],
+      speedMin: 300,
+      speedRange: 620,
+      gravity: 800,
+      lifeMin: 2.1,
+      lifeRange: 1.2,
+      sparkle: false,
+    },
   };
   const cfg = configs[rarity];
   if (!cfg) return;
 
-  if (rarity === 'epic' || rarity === 'legendary' || rarity === 'god') {
+  if (rarity === 'epic' || rarity === 'legendary' || rarity === 'god' || rarity === 'event') {
     const flash = document.createElement('div');
     flash.className = `gacha-flash-overlay rarity-${rarity}`;
     document.body.appendChild(flash);
@@ -455,7 +480,7 @@ function launchRarityBurst(originEl, rarity) {
   requestAnimationFrame(step);
 }
 
-export function createGachaController({ onProfileRefresh, onEquipCat }) {
+export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEquipCat }) {
   const rootEl = document.getElementById('gacha-root');
   const errorEl = document.getElementById('gacha-error');
 
@@ -473,9 +498,25 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
   const pull5Btn = document.getElementById('btn-pull-5');
   const revealEl = document.getElementById('gacha-reveal');
 
-  // Cat Dex
+  // Cat Dex & Event Dex
+  const eventDexPanelEl = document.getElementById('event-dex-panel');
+  const eventDexCountEl = document.getElementById('event-dex-count');
+  const eventDexGridEl = document.getElementById('event-dex-grid');
   const dexCountEl = document.getElementById('dex-count');
   const dexGridEl = document.getElementById('cat-dex-grid');
+
+  // Race-condition compensation modal
+  const raceModalEl = document.getElementById('event-race-modal');
+  const raceCanvasEl = document.getElementById('event-race-canvas');
+  const raceTitleEl = document.getElementById('event-race-title');
+  const raceBodyEl = document.getElementById('event-race-body');
+  const raceCloseBtn = document.getElementById('btn-event-race-close');
+  if (raceCloseBtn && raceModalEl) {
+    raceCloseBtn.addEventListener('click', () => raceModalEl.close());
+    raceModalEl.addEventListener('click', (e) => {
+      if (e.target === raceModalEl) raceModalEl.close();
+    });
+  }
 
   const sfx = createGachaSfx();
   let catalog = null;
@@ -517,13 +558,74 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
     errorEl.hidden = !msg;
   }
 
+  function buildDexCard(cat, owned, subText) {
+    const card = document.createElement('div');
+    card.className = `dex-card rarity-${cat.rarity}${owned ? '' : ' is-locked'}${profile.active_cat_id === cat.id ? ' is-equipped' : ''}`;
+
+    const top = document.createElement('div');
+    top.className = 'dex-card-top';
+    const rar = document.createElement('span');
+    rar.className = `rarity-pill rarity-${cat.rarity}`;
+    rar.textContent = cat.rarity;
+    top.appendChild(rar);
+    if (owned && owned.in_house) {
+      const home = document.createElement('span');
+      home.className = 'tag tag-host';
+      home.textContent = 'house';
+      top.appendChild(home);
+    }
+
+    const cv = document.createElement('canvas');
+    cv.className = 'cat-preview-canvas';
+    if (owned) renderCatPreview(cv, cat);
+    else renderCatSilhouette(cv);
+
+    const name = document.createElement('span');
+    name.className = 'dex-name';
+    name.textContent = owned ? cat.name : '???';
+
+    const sub = document.createElement('span');
+    sub.className = 'dex-sub';
+    sub.textContent = subText;
+
+    card.append(top, cv, name, sub);
+
+    if (owned) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isActive = profile.active_cat_id === cat.id;
+      btn.className = isActive ? 'btn-dex-equipped' : 'btn-dex-equip';
+      btn.textContent = isActive ? 'equipped' : 'equip';
+      btn.disabled = isActive;
+      btn.addEventListener('click', () => onEquipCat(cat.id));
+      card.appendChild(btn);
+    }
+    return card;
+  }
+
+  function showRaceLossModal(loss) {
+    if (!raceModalEl || !loss) return;
+    if (raceCanvasEl) renderCatPreview(raceCanvasEl, getCat(loss.cat_id));
+    if (raceTitleEl) raceTitleEl.textContent = `So close — ${loss.cat_name} was just claimed!`;
+    if (raceBodyEl) {
+      const pts = Number(loss.compensation_points || 2000).toLocaleString();
+      raceBodyEl.textContent = `${loss.winner_nickname} claimed ${loss.cat_name} slightly earlier due to unfortunate timing differences. As compensation, +${pts} Neko Points have been added to your balance!`;
+    }
+    if (typeof raceModalEl.showModal === 'function') {
+      if (!raceModalEl.open) raceModalEl.showModal();
+    } else {
+      raceModalEl.setAttribute('open', '');
+    }
+  }
+
   function render() {
     if (!catalog || !profile) return;
     drawMachine();
 
     const r = catalog.gacha.rates;
     if (oddsTextEl && r) {
-      oddsTextEl.textContent = `Common ${r.common}% · Rare ${r.rare}% · Epic ${r.epic}% · Legendary ${r.legendary}% · God ${r.god}% · duplicates refund points`;
+      const eventPart = r.event != null ? ` · Event ${r.event}%` : '';
+      oddsTextEl.textContent = `Common ${r.common}% · Rare ${r.rare}% · Epic ${r.epic}% · Legendary ${r.legendary}% · God ${r.god}%${eventPart} · duplicates refund points`;
     }
 
     // Pull buttons
@@ -534,58 +636,41 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
     pull1Btn.disabled = rolling || profile.points < c1;
     pull5Btn.disabled = rolling || profile.points < c5;
 
-    // Cat Discovery Dex
     const ownedMap = new Map(profile.cats.map((c) => [c.cat_id, c]));
-    dexCountEl.textContent = `${ownedMap.size} / ${catalog.cats.length} discovered`;
-    dexGridEl.replaceChildren();
+    const eventByCat = new Map((catalog.events || []).map((e) => [e.cat_id, e]));
+    const eventCats = catalog.cats.filter((c) => c.rarity === 'event');
+    const regularCats = catalog.cats.filter((c) => c.rarity !== 'event');
 
-    for (const cat of catalog.cats) {
-      const owned = ownedMap.get(cat.id);
-      const card = document.createElement('div');
-      card.className = `dex-card rarity-${cat.rarity}${owned ? '' : ' is-locked'}${profile.active_cat_id === cat.id ? ' is-equipped' : ''}`;
-
-      const top = document.createElement('div');
-      top.className = 'dex-card-top';
-      const rar = document.createElement('span');
-      rar.className = `rarity-pill rarity-${cat.rarity}`;
-      rar.textContent = cat.rarity;
-      top.appendChild(rar);
-      if (owned && owned.in_house) {
-        const home = document.createElement('span');
-        home.className = 'tag tag-host';
-        home.textContent = 'house';
-        top.appendChild(home);
+    // Event Cat Discovery Dex
+    if (eventDexPanelEl && eventDexGridEl && eventDexCountEl) {
+      eventDexPanelEl.hidden = eventCats.length === 0;
+      const ownedEvent = eventCats.filter((c) => ownedMap.has(c.id)).length;
+      eventDexCountEl.textContent = `${ownedEvent} / ${eventCats.length} discovered`;
+      eventDexGridEl.replaceChildren();
+      for (const cat of eventCats) {
+        const owned = ownedMap.get(cat.id);
+        const ev = eventByCat.get(cat.id);
+        const subText = owned
+          ? `+${cat.house_bonus_pct}% house · 1 of 1`
+          : ev?.claimed_by
+            ? `Claimed by ${ev.claimed_by.nickname}`
+            : ev?.active
+              ? '1 of 1 · unclaimed'
+              : 'Event ended';
+        eventDexGridEl.appendChild(buildDexCard(cat, owned, subText));
       }
+    }
 
-      const cv = document.createElement('canvas');
-      cv.className = 'cat-preview-canvas';
-      if (owned) renderCatPreview(cv, cat);
-      else renderCatSilhouette(cv);
-
-      const name = document.createElement('span');
-      name.className = 'dex-name';
-      name.textContent = owned ? cat.name : '???';
-
-      const sub = document.createElement('span');
-      sub.className = 'dex-sub';
-      sub.textContent = owned
+    // Cat Discovery Dex (regular pool only)
+    const ownedRegular = regularCats.filter((c) => ownedMap.has(c.id)).length;
+    dexCountEl.textContent = `${ownedRegular} / ${regularCats.length} discovered`;
+    dexGridEl.replaceChildren();
+    for (const cat of regularCats) {
+      const owned = ownedMap.get(cat.id);
+      const subText = owned
         ? `+${cat.house_bonus_pct}% house · ×${owned.count}`
         : `+${cat.house_bonus_pct}% house`;
-
-      card.append(top, cv, name, sub);
-
-      if (owned) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        const isActive = profile.active_cat_id === cat.id;
-        btn.className = isActive ? 'btn-dex-equipped' : 'btn-dex-equip';
-        btn.textContent = isActive ? 'equipped' : 'equip';
-        btn.disabled = isActive;
-        btn.addEventListener('click', () => onEquipCat(cat.id));
-        card.appendChild(btn);
-      }
-
-      dexGridEl.appendChild(card);
+      dexGridEl.appendChild(buildDexCard(cat, owned, subText));
     }
   }
 
@@ -595,10 +680,13 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
     lastDropRarity = null;
     showError('');
     revealEl.hidden = true;
-    machineEl.classList.remove('fx-rare', 'fx-epic', 'fx-legendary', 'fx-god');
+    machineEl.classList.remove('fx-rare', 'fx-epic', 'fx-legendary', 'fx-god', 'fx-event');
     machineEl.classList.add('shaking');
     render();
     sfx.playTick();
+
+    const activeUnclaimed = catalog?.events?.find((e) => e.active && !e.claimed_by) ?? null;
+    const hadActiveEvent = Boolean(catalog?.events?.some((e) => e.active));
 
     rollTimerId = setInterval(() => {
       crankPhase = (crankPhase + 1) % 4;
@@ -612,19 +700,18 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
         fetch('/api/gacha/pull', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ count }),
+          body: JSON.stringify({
+            count,
+            expected_event_id: activeUnclaimed ? activeUnclaimed.id : null,
+          }),
         }),
         new Promise((r) => setTimeout(r, 540)),
       ]);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'pull failed');
 
-      let bestRarity = 'common';
-      for (const item of data.pulls) {
-        if ((RARITY_ORDER[item.rarity] ?? 0) > (RARITY_ORDER[bestRarity] ?? 0)) {
-          bestRarity = item.rarity;
-        }
-      }
+      const hasAwarded = data.pulls.some((item) => !item.event_race_lost);
+      const bestRarity = hasAwarded ? bestRevealRarity(data.pulls) : null;
       lastDropRarity = bestRarity;
 
       clearInterval(rollTimerId);
@@ -632,13 +719,22 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
       machineEl.classList.remove('shaking');
       rolling = false;
 
-      await onProfileRefresh();
+      if (hadActiveEvent || data.event_race_loss) {
+        await Promise.all([onProfileRefresh(), onCatalogRefresh ? onCatalogRefresh() : Promise.resolve()]);
+      } else {
+        await onProfileRefresh();
+      }
       renderReveal(data);
-      sfx.playReveal(bestRarity);
-      if (bestRarity !== 'common') {
-        void machineEl.offsetWidth;
-        machineEl.classList.add(`fx-${bestRarity}`);
-        launchRarityBurst(machineCanvas, bestRarity);
+      if (bestRarity) {
+        sfx.playReveal(bestRarity);
+        if (bestRarity !== 'common') {
+          void machineEl.offsetWidth;
+          machineEl.classList.add(`fx-${bestRarity}`);
+          launchRarityBurst(machineCanvas, bestRarity);
+        }
+      }
+      if (data.event_race_loss) {
+        showRaceLossModal(data.event_race_loss);
       }
     } catch (err) {
       showError(err.message || 'Gacha pull failed.');
@@ -659,8 +755,13 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
       card.className = `reveal-card rarity-${item.rarity}`;
 
       const badge = document.createElement('span');
-      badge.className = item.is_new ? 'tag tag-you' : 'tag tag-bot';
-      badge.textContent = item.is_new ? 'NEW!' : `DUPE +${item.refund_points}`;
+      if (item.event_race_lost) {
+        badge.className = 'tag tag-bot';
+        badge.textContent = `CLAIMED · +${Number(item.refund_points || 2000).toLocaleString()}`;
+      } else {
+        badge.className = item.is_new ? 'tag tag-you' : 'tag tag-bot';
+        badge.textContent = item.is_new ? 'NEW!' : `DUPE +${item.refund_points}`;
+      }
 
       const cv = document.createElement('canvas');
       cv.className = 'cat-preview-canvas';
@@ -674,13 +775,19 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
       rar.className = `rarity-pill rarity-${item.rarity}`;
       rar.textContent = item.rarity;
 
-      const equipBtn = document.createElement('button');
-      equipBtn.type = 'button';
-      equipBtn.className = 'btn-dex-equip';
-      equipBtn.textContent = 'equip';
-      equipBtn.addEventListener('click', () => onEquipCat(cat.id));
-
-      card.append(badge, cv, nm, rar, equipBtn);
+      if (item.event_race_lost) {
+        const note = document.createElement('span');
+        note.className = 'dex-sub';
+        note.textContent = `Claimed by ${data.event_race_loss?.winner_nickname ?? 'another player'}`;
+        card.append(badge, cv, nm, rar, note);
+      } else {
+        const equipBtn = document.createElement('button');
+        equipBtn.type = 'button';
+        equipBtn.className = 'btn-dex-equip';
+        equipBtn.textContent = 'equip';
+        equipBtn.addEventListener('click', () => onEquipCat(cat.id));
+        card.append(badge, cv, nm, rar, equipBtn);
+      }
       revealEl.appendChild(card);
     }
     revealEl.hidden = false;

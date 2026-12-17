@@ -9,7 +9,7 @@ import {
   SPRITE_W,
 } from './cat-sprites.js';
 
-const RARITY_RANK = { god: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
+const RARITY_RANK = { event: 5, god: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
 
 export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const rootEl = document.getElementById('cats-root');
@@ -71,7 +71,12 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
 
   function renderGrid() {
     if (!catalog || !profile) return;
-    ownedCountEl.textContent = `${profile.cats.length} / ${catalog.cats.length} owned`;
+    const regularCount = catalog.cats.filter((c) => c.rarity !== 'event').length;
+    const ownedEvent = profile.cats.filter((c) => getCat(c.cat_id).rarity === 'event').length;
+    const ownedRegular = profile.cats.length - ownedEvent;
+    ownedCountEl.textContent = ownedEvent > 0
+      ? `${ownedRegular} / ${regularCount} owned (+${ownedEvent} event)`
+      : `${ownedRegular} / ${regularCount} owned`;
     ownedGridEl.replaceChildren();
 
     const sorted = [...profile.cats].sort((a, b) => {

@@ -81,3 +81,33 @@ test('event rarity applies chromatic glow, santa_hat pixels, and valid CSS rules
     assert.ok(css.includes(needle), `expected CSS to contain ${needle}`);
   }
 });
+
+test('bestRevealRarity skips lost event pulls and index.html exposes event anchors', async () => {
+  const { bestRevealRarity } = await import('../static/js/gacha.js');
+  assert.equal(bestRevealRarity([{ rarity: 'event', event_race_lost: true }]), 'common');
+  assert.equal(
+    bestRevealRarity([{ rarity: 'event', event_race_lost: true }, { rarity: 'rare' }]),
+    'rare',
+  );
+  assert.equal(
+    bestRevealRarity([{ rarity: 'god' }, { rarity: 'event', event_race_lost: false }]),
+    'event',
+  );
+
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  for (const id of [
+    'id="app-event-banner"',
+    'id="landing-event-banner"',
+    'id="event-dex-panel"',
+    'EVENT CAT DISCOVERY DEX',
+    'id="leaderboard-event-winner"',
+    'id="event-race-modal"',
+  ]) {
+    assert.ok(html.includes(id), `expected HTML to contain ${id}`);
+  }
+  assert.ok(html.indexOf('id="app-event-banner"') < html.indexOf('<header class="topbar">'));
+  assert.ok(html.indexOf('id="btn-landing-scroll"') < html.indexOf('id="landing-event-banner"'));
+  assert.ok(html.indexOf('id="landing-event-banner"') < html.indexOf('WELCOME TO NEKO TYPE'));
+  assert.ok(html.indexOf('id="leaderboard-event-winner"') < html.indexOf('NEKO LEADERBOARD'));
+  assert.ok(html.indexOf('EVENT CAT DISCOVERY DEX') < html.indexOf('CAT DISCOVERY DEX'));
+});

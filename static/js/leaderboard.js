@@ -1,4 +1,4 @@
-import { renderCatPreview } from './cat-sprites.js';
+import { getCat, renderCatPreview } from './cat-sprites.js';
 
 function formatRankBadge(rank) {
   if (rank === 1) return '🥇 #1';
@@ -16,6 +16,7 @@ function formatMetricValue(metric, value) {
 export function createLeaderboardController() {
   const rootEl = document.getElementById('leaderboard-root');
   const errorEl = document.getElementById('leaderboard-error');
+  const winnerEl = document.getElementById('leaderboard-event-winner');
   const meCardEl = document.getElementById('leaderboard-me');
   const listEl = document.getElementById('leaderboard-list');
   const emptyEl = document.getElementById('leaderboard-empty');
@@ -86,7 +87,56 @@ export function createLeaderboardController() {
     return row;
   }
 
+  function renderEventWinner(activeEvent) {
+    if (!winnerEl) return;
+    if (!activeEvent || !activeEvent.claimed_by) {
+      winnerEl.hidden = true;
+      winnerEl.replaceChildren();
+      return;
+    }
+    const cat = getCat(activeEvent.cat_id);
+    const { nickname, claimed_at: claimedAt, is_you: isYou } = activeEvent.claimed_by;
+    const dateStr = new Date(claimedAt * 1000).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+
+    winnerEl.replaceChildren();
+    const cv = document.createElement('canvas');
+    cv.className = 'event-winner-cat';
+    cv.setAttribute('aria-hidden', 'true');
+    renderCatPreview(cv, cat);
+
+    const info = document.createElement('div');
+    info.className = 'event-winner-info';
+    const badge = document.createElement('span');
+    badge.className = 'room-badge';
+    badge.textContent = `SEASON EVENT WINNER · ${activeEvent.season_label.toUpperCase()}`;
+    const nameRow = document.createElement('div');
+    nameRow.className = 'event-winner-name-row';
+    const nameEl = document.createElement('h3');
+    nameEl.className = 'event-winner-name';
+    nameEl.textContent = nickname;
+    nameRow.appendChild(nameEl);
+    if (isYou) {
+      const tag = document.createElement('span');
+      tag.className = 'tag tag-you';
+      tag.textContent = 'you';
+      nameRow.appendChild(tag);
+    }
+    const sub = document.createElement('p');
+    sub.className = 'room-status';
+    sub.textContent = `Claimed ${cat.name} (1 of 1) · ${dateStr}`;
+    info.append(badge, nameRow, sub);
+
+    winnerEl.append(cv, info);
+    winnerEl.hidden = false;
+  }
+
   function renderBoard(data) {
+    renderEventWinner(data.active_event);
     meCardEl.replaceChildren();
     if (data.me) {
       const lbl = document.createElement('span');
