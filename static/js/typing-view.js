@@ -1,3 +1,5 @@
+import { ELEMENTS } from './weapons.js';
+
 export function createTypingView(els) {
   const {
     stageEl,
@@ -18,10 +20,14 @@ export function createTypingView(els) {
     resNoteEl,
     resChartEl,
     errorBannerEl,
+    spellOrbStripEl,
   } = els;
 
   let words = [];
   let wordEls = [];
+  let spellTags = [];
+  let spellOrbEls = new Map();
+  let spellSummaryEl = null;
   let lineHeight = 0;
   let caretIdleTimer = null;
   let currentActiveIndex = 0;
@@ -90,15 +96,56 @@ export function createTypingView(els) {
     errorBannerEl.hidden = !msg;
   }
 
-  function renderWords(wordList) {
+  function clearSpellOrbs() {
+    spellTags = [];
+    spellOrbEls = new Map();
+    spellSummaryEl = null;
+    if (spellOrbStripEl) {
+      spellOrbStripEl.replaceChildren();
+      spellOrbStripEl.hidden = true;
+    }
+  }
+
+  function updateSpellOrbs(typed, activeIndex) {
+    if (!spellOrbStripEl || spellTags.length === 0) return;
+    let lit = 0;
+    for (const tag of spellTags) {
+      const target = words[tag.index];
+      const matched = target !== undefined
+        && tag.index <= activeIndex
+        && (typed[tag.index] ?? '') === target;
+      if (matched) lit += 1;
+      const orbEl = spellOrbEls.get(tag.index);
+      if (orbEl) orbEl.classList.toggle('is-lit', matched);
+    }
+    if (spellSummaryEl) {
+      const dmg = lit >= 4 ? 3 : lit >= 2 ? 2 : 1;
+      spellSummaryEl.textContent = `${lit}/4 orbs · ${dmg} dmg`;
+    }
+  }
+
+  function renderWords(wordList, spellElements = null) {
     words = wordList;
     wordEls = [];
     wordsInnerEl.style.transform = 'translate3d(0, 0, 0)';
+
+    const tagMap = new Map();
+    const validTags = Array.isArray(spellElements)
+      ? spellElements.filter((t) => t && ELEMENTS[t.element] && Number.isInteger(t.index))
+      : [];
+    for (const t of validTags) tagMap.set(t.index, t.element);
 
     const frag = document.createDocumentFragment();
     for (let i = 0; i < words.length; i++) {
       const wEl = document.createElement('span');
       wEl.className = 'word';
+      const elKey = tagMap.get(i);
+      if (elKey) {
+        const meta = ELEMENTS[elKey];
+        wEl.classList.add('word-el', `word-el-${elKey}`);
+        wEl.dataset.el = meta.code;
+        wEl.setAttribute('data-el', meta.code);
+      }
       const w = words[i];
       for (let j = 0; j < w.length; j++) {
         const ch = document.createElement('span');
@@ -110,6 +157,29 @@ export function createTypingView(els) {
       frag.appendChild(wEl);
     }
     wordsInnerEl.replaceChildren(frag);
+
+    if (spellOrbStripEl && validTags.length > 0) {
+      spellTags = validTags;
+      spellOrbEls = new Map();
+      spellOrbStripEl.replaceChildren();
+      for (const t of validTags) {
+        const meta = ELEMENTS[t.element];
+        const orb = document.createElement('span');
+        orb.className = `spell-orb spell-orb-${t.element}`;
+        orb.textContent = `${meta.code} ${meta.label}`;
+        spellOrbEls.set(t.index, orb);
+        spellOrbStripEl.appendChild(orb);
+      }
+      const sum = document.createElement('span');
+      sum.className = 'spell-orb-summary';
+      spellSummaryEl = sum;
+      spellOrbStripEl.appendChild(sum);
+      spellOrbStripEl.hidden = false;
+      updateSpellOrbs([], 0);
+    } else {
+      clearSpellOrbs();
+    }
+
     measureLineHeight();
     currentActiveIndex = 0;
     currentTypedLen = 0;
@@ -234,6 +304,7 @@ export function createTypingView(els) {
     }
     const activeTyped = snap.typed[snap.activeIndex] ?? '';
     updateCaret(snap.activeIndex, activeTyped.length, snap.status === 'running');
+    updateSpellOrbs(snap.typed, snap.activeIndex);
     updateHud(snap);
   }
 
@@ -327,5 +398,6 @@ export function createTypingView(els) {
     setFocused,
     showTypingView,
     showResults,
+    clearSpellOrbs,
   };
 }

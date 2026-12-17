@@ -101,6 +101,7 @@ const view = createTypingView({
   resNoteEl: document.getElementById('res-note'),
   resChartEl: document.getElementById('res-chart'),
   errorBannerEl: document.getElementById('error-banner'),
+  spellOrbStripEl: document.getElementById('spell-orb-strip'),
 });
 
 const initialCatId = loadSavedCatId();
@@ -954,7 +955,7 @@ async function loadSoloRun(dur = durationSecs) {
 }
 
 const typingHost = {
-  prepareBattleWords(words, dur, quoteSource = '') {
+  prepareBattleWords(words, dur, quoteSource = '', spellElements = null) {
     stopTickLoop();
     battleTypingLocked = true;
     battleCallbacks = null;
@@ -968,7 +969,7 @@ const typingHost = {
       quoteSourceLine.hidden = true;
     }
     view.showTypingView();
-    view.renderWords(words);
+    view.renderWords(words, spellElements);
     view.updateHud(engine.getSnapshot(performance.now()));
     view.setFocused(true);
     inputEl.value = '';
@@ -1019,6 +1020,7 @@ const typingHost = {
     battleCallbacks = null;
     bongoCat.reset();
     quoteSourceLine.hidden = true;
+    view.clearSpellOrbs();
     if (navMode === 'battle') {
       engine = null;
       document.getElementById('typing-section').hidden = true;

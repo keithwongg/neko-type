@@ -285,3 +285,77 @@ test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and u
   });
   assert.equal(hud.bannerEl.textContent, 'SMASH ×2! Bot deals 2 dmg');
 });
+
+test('createTypingView tags elemental words without extra children and updates orb states on typing and backspace', async () => {
+  installMockDom();
+  const { createTypingView } = await import('../static/js/typing-view.js');
+  const wordsInnerEl = makeMockEl('words-inner');
+  const spellOrbStripEl = makeMockEl('spell-orb-strip');
+  spellOrbStripEl.hidden = true;
+  const view = createTypingView({
+    stageEl: makeMockEl('stage'),
+    wordsInnerEl,
+    caretEl: makeMockEl('caret'),
+    focusOverlayEl: makeMockEl('focus'),
+    timerEl: makeMockEl('timer'),
+    timerLabelEl: makeMockEl('timer-label'),
+    liveWpmEl: makeMockEl('wpm'),
+    resultsEl: makeMockEl('res'),
+    typingSectionEl: makeMockEl('typing'),
+    resWpmEl: makeMockEl('rw'),
+    resAccEl: makeMockEl('ra'),
+    resRawEl: makeMockEl('rr'),
+    resCharsEl: makeMockEl('rc'),
+    resLapsEl: makeMockEl('rl'),
+    resPointsEl: makeMockEl('rp'),
+    resNoteEl: makeMockEl('rn'),
+    resChartEl: makeMockEl('rch'),
+    errorBannerEl: makeMockEl('err'),
+    spellOrbStripEl,
+  });
+
+  view.renderWords(
+    ['alchemy', 'ember', 'solstice', 'glacier'],
+    [{ index: 1, element: 'fire' }, { index: 3, element: 'ice' }],
+  );
+  const fireWord = wordsInnerEl.children[1];
+  assert.equal(fireWord.children.length, 'ember'.length, 'no extra child span inside .word');
+  assert.equal(fireWord.dataset.el, 'F');
+  assert.ok(fireWord.classList.contains('word-el-fire'));
+  assert.equal(spellOrbStripEl.hidden, false);
+
+  const countLit = () => spellOrbStripEl.children.filter((c) => c.classList.contains('is-lit')).length;
+  const summaryText = () => spellOrbStripEl.children.find((c) => c.classList.contains('spell-orb-summary'))?.textContent || '';
+
+  assert.equal(countLit(), 0);
+  assert.equal(summaryText(), '0/4 orbs · 1 dmg');
+
+  view.syncSnapshot({
+    typed: ['alchemy', 'embx', ''],
+    activeIndex: 2,
+    status: 'running',
+    durationSecs: 10,
+    remainingSecs: 7,
+    elapsedSecs: 3,
+    liveWpm: 60,
+  }, [1, 2]);
+  assert.equal(countLit(), 0);
+  assert.equal(summaryText(), '0/4 orbs · 1 dmg');
+
+  // After backspace fix + frontier exact match on word 3
+  view.syncSnapshot({
+    typed: ['alchemy', 'ember', 'solstice', 'glacier'],
+    activeIndex: 3,
+    status: 'running',
+    durationSecs: 10,
+    remainingSecs: 4,
+    elapsedSecs: 6,
+    liveWpm: 72,
+  }, [1, 3]);
+  assert.equal(countLit(), 2);
+  assert.equal(summaryText(), '2/4 orbs · 2 dmg');
+
+  view.renderWords(['plain']);
+  assert.equal(spellOrbStripEl.hidden, true);
+});
+
