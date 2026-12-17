@@ -175,6 +175,7 @@ body.is-landing .topbar {
   gap: 8px;
   flex-wrap: wrap;
   min-height: 36px;
+  margin-top: 10px;
 }
 
 .topbar-nav-left {
@@ -186,10 +187,10 @@ body.is-landing .topbar {
 }
 
 .house-welcome {
-  margin: -2px 0 0;
-  font-size: 0.98rem;
+  margin: 0;
+  font-size: 1.28rem;
   font-weight: 800;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   color: var(--text);
 }
 
