@@ -1569,15 +1569,17 @@ body.is-typing .controls-row {
 }
 
 .results-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 36px;
   padding-top: 12px;
   border-top: 1.5px dashed var(--border-soft);
 }
 
-.results-grid.no-laps {
-  grid-template-columns: repeat(2, 1fr);
+#res-laps-box {
+  margin-left: auto;
+  align-items: flex-end;
+  text-align: right;
 }
 
 .metric-small {
@@ -1637,12 +1639,16 @@ body.is-typing .controls-row {
   .results-hero .metric-value {
     font-size: 1.75rem;
   }
-  .results-hero .metric-big:last-child {
+  .results-hero .metric-big:last-child,
+  #res-laps-box {
     align-items: flex-start;
     text-align: left;
   }
   .results-grid {
-    grid-template-columns: 1fr;
+    gap: 12px 24px;
+  }
+  #res-laps-box {
+    margin-left: 0;
   }
 }
 
