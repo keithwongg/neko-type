@@ -1,7 +1,7 @@
 export const WEAPONS = [
   { id: 'sword', label: 'Sword', summary: '1 dmg · 2 dmg @ 100%' },
-  { id: 'staff', label: 'Staff', summary: 'rare words · 4-orb beam' },
-  { id: 'katana', label: 'Katana', summary: '100% parry → 5 dmg Iai' },
+  { id: 'staff', label: 'Staff', summary: 'hard spell words · 4-orb beam' },
+  { id: 'katana', label: 'Katana', summary: '100% parry (Space QTE, ≥30 wpm) → 5 dmg Iai' },
   { id: 'hammer', label: 'Hammer', summary: '1→2→3 dmg win streak' },
 ];
 

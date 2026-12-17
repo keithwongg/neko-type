@@ -359,3 +359,82 @@ test('createTypingView tags elemental words without extra children and updates o
   assert.equal(spellOrbStripEl.hidden, true);
 });
 
+test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY banner, and trimmed 1v1 copy', async () => {
+  installMockDom();
+  let rafCb = null;
+  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+  const fs = await import('node:fs');
+  const { WEAPONS } = await import('../static/js/weapons.js');
+  const { createDuelArena } = await import('../static/js/duel-arena.js');
+
+  assert.equal(WEAPONS.find((w) => w.id === 'staff').summary, 'hard spell words · 4-orb beam');
+  assert.equal(WEAPONS.find((w) => w.id === 'katana').summary, '100% parry (Space QTE, ≥30 wpm) → 5 dmg Iai');
+
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  const cardMatch = html.match(/id="duel-mode-card"[\s\S]*?<\/div>\s*<\/div>/);
+  assert.ok(cardMatch, 'duel-mode-card should exist');
+  assert.equal(cardMatch[0].includes('Sword (100% CRIT)'), false);
+  assert.match(cardMatch[0], /Face off in ~10s rounds with <strong>4 weapons<\/strong>\. First cat to 0 HP is KO'd\./);
+
+  const cv = makeMockCanvas();
+  const bannerEl = makeMockEl('duel-banner');
+  const arena = createDuelArena(cv, { bannerEl });
+  arena.setState({
+    racers: [
+      { id: 'p1', name: 'Mochi', cat_id: 'mochi', weapon: 'katana', hp: 5, max_hp: 5 },
+      { id: 'p2', name: 'Kuro', cat_id: 'tuxedo', weapon: 'sword', hp: 5, max_hp: 5 },
+    ],
+    youId: 'p1',
+    racing: false,
+    round: 1,
+  });
+  arena.triggerParryQte({
+    round: 1, attacker_id: 'p2', defender_id: 'p1',
+    attacker_weapon: 'sword', lit_elements: [], delay_ms: 800, window_ms: 500,
+  });
+  assert.match(bannerEl.textContent, /GET READY/i);
+  assert.equal(bannerEl.hidden, false);
+
+  arena.start();
+  let now = 0;
+  for (let i = 0; i < 20; i++) { now += 50; rafCb(now); } // 1000ms -> inside 800..1300ms window
+  assert.match(bannerEl.textContent, /PRESS SPACE/i);
+  assert.equal(bannerEl.classList.contains('is-parry-qte'), true);
+
+  arena.triggerRoundResult({
+    round: 1, winner_id: 'p2', loser_id: 'p1', damage: 1, attack_kind: 'slash',
+    attacker_weapon: 'sword', defender_weapon: 'katana', parry_missed: true,
+    fighters: [{ id: 'p1', name: 'Mochi', hp: 4 }, { id: 'p2', name: 'Kuro', hp: 5 }],
+  });
+  assert.match(bannerEl.textContent, /^MISSED PARRY! · /);
+  assert.equal(bannerEl.classList.contains('is-parry-qte'), false);
+
+  // Impact snap: a single 50ms frame should fire the burst sparks (no full 340ms approach replay)
+  const fillsBefore = cv.getFillCalls();
+  now += 50;
+  rafCb(now);
+  assert.ok(cv.getFillCalls() > fillsBefore);
+
+  // Attacker / Staff view shows PARRYING (never PRESS SPACE) and clearBanner clears QTE state
+  arena.setState({
+    racers: [
+      { id: 'p1', name: 'Mochi', cat_id: 'mochi', weapon: 'staff', hp: 5, max_hp: 5 },
+      { id: 'p2', name: 'Kuro', cat_id: 'tuxedo', weapon: 'katana', hp: 5, max_hp: 5 },
+    ],
+    youId: 'p1',
+    racing: false,
+    round: 2,
+  });
+  arena.triggerParryQte({
+    round: 2, attacker_id: 'p1', defender_id: 'p2',
+    attacker_weapon: 'staff', lit_elements: ['fire'], delay_ms: 600, window_ms: 500,
+  });
+  for (let i = 0; i < 16; i++) { now += 50; rafCb(now); }
+  assert.match(bannerEl.textContent, /PARRYING/i);
+  assert.equal(/PRESS SPACE/i.test(bannerEl.textContent), false);
+  arena.clearBanner();
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(bannerEl.classList.contains('is-parry-qte'), false);
+  arena.stop();
+});
+

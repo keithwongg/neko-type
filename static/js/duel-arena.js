@@ -339,6 +339,7 @@ export function drawDuelFrame(ctx, state) {
     leftProgress = 0,
     rightProgress = 0,
     action = null, // { type: 'hit'|'clash', attackerSide: 'left'|'right'|null, damage, crit, ko, t }
+    qte = null, // { attackerSide, attackerWeapon, litElements, delayMs, windowMs, isDefender, t }
     sparks = [],
   } = state;
 
@@ -416,6 +417,7 @@ export function drawDuelFrame(ctx, state) {
     }
   };
 
+  let qteOverlay = null;
   if (action) {
     const t = action.t;
     if (kind === 'clash') {
@@ -689,6 +691,47 @@ export function drawDuelFrame(ctx, state) {
         }
       }
     }
+  } else if (qte) {
+    const atkIsLeft = qte.attackerSide === 'left';
+    const atkStart = atkIsLeft ? LEFT_BASE_X : RIGHT_BASE_X;
+    const atkStrike = atkIsLeft ? RIGHT_BASE_X - 28 : LEFT_BASE_X + 28;
+    const defStart = atkIsLeft ? RIGHT_BASE_X : LEFT_BASE_X;
+    const guardX = atkIsLeft ? defStart + 4 : defStart + 28;
+    const tipX = atkIsLeft ? atkStart + 31 : atkStart + 1;
+    const isStaffAtk = qte.attackerWeapon === 'staff';
+    const lastLitEl = qte.litElements?.length ? qte.litElements[qte.litElements.length - 1] : null;
+    const tMs = qte.t * 1000;
+    const delayMs = Math.max(1, qte.delayMs || 800);
+    const windowMs = Math.max(1, qte.windowMs || 500);
+    const p = Math.min(1, tMs / delayMs);
+    const inWindow = tMs >= delayMs;
+
+    if (isStaffAtk) {
+      setSide(atkIsLeft, { angle: 0.55 * p, el: lastLitEl });
+      if (p < 0.55) {
+        chargeOrb = { cx: tipX, cy: STAGE_Y + 6, progress: p / 0.55, element: lastLitEl };
+      } else {
+        const bp = (p - 0.55) / 0.45;
+        beam = {
+          fromX: tipX,
+          toX: tipX + (guardX - tipX) * bp,
+          y: STAGE_Y + 8,
+          progress: 0.35 * bp,
+          amplified: false,
+          litElements: qte.litElements || [],
+          animTime,
+        };
+      }
+    } else {
+      const jitter = inWindow ? Math.round(Math.sin(animTime * 90) * 1.5) : 0;
+      const ax = atkStart + (atkStrike - atkStart) * (p * p) + jitter;
+      setSide(atkIsLeft, { x: ax, y: STAGE_Y - Math.sin(p * Math.PI) * 5, pose: 'sprint', angle: -0.4 + p * 0.9 });
+    }
+    setSide(!atkIsLeft, { angle: inWindow ? -0.55 : -0.35 * p });
+    if (inWindow) {
+      const rem = Math.max(0, 1 - (tMs - delayMs) / windowMs);
+      qteOverlay = { guardX, rem, pulse: Math.floor(animTime * 24) % 2 === 0, isDefender: qte.isDefender };
+    }
   } else if (lKo || rKo) {
     const hop = Math.abs(Math.sin(animTime * 8)) * 4;
     if (lKo) {
@@ -791,7 +834,8 @@ export function drawDuelFrame(ctx, state) {
     }
   };
 
-  if (action && action.attackerSide === 'left') {
+  const frontIsLeft = (action && action.attackerSide === 'left') || (!action && qte && qte.attackerSide === 'left');
+  if (frontIsLeft) {
     drawRight();
     drawLeft();
   } else {
@@ -821,6 +865,28 @@ export function drawDuelFrame(ctx, state) {
     drawPixelText(ctx, floatingText.text, floatingText.cx, floatingText.y, floatingText.color);
   }
 
+  // Pixel-art Katana parry QTE telegraph & draining window bar (fillRect only)
+  if (qteOverlay) {
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.28)';
+    ctx.fillRect(0, 0, W, H);
+    const gx = Math.round(qteOverlay.guardX);
+    const gy = STAGE_Y + 10;
+    const r = qteOverlay.pulse ? 13 : 10;
+    ctx.fillStyle = qteOverlay.pulse ? '#ffffff' : '#7cf7ff';
+    ctx.fillRect(gx - r, gy - r, r * 2, 2);
+    ctx.fillRect(gx - r, gy + r - 2, r * 2, 2);
+    ctx.fillRect(gx - r, gy - r, 2, r * 2);
+    ctx.fillRect(gx + r - 2, gy - r, 2, r * 2);
+    drawPixelText(ctx, '!', gx, gy - r - 12, '#7cf7ff');
+    const barW = 88;
+    const barX = Math.round((W - barW) / 2);
+    const barY = Math.max(8, STAGE_Y - 26);
+    ctx.fillStyle = 'rgba(15, 22, 36, 0.9)';
+    ctx.fillRect(barX - 2, barY - 2, barW + 4, 10);
+    ctx.fillStyle = qteOverlay.isDefender ? '#7cf7ff' : '#ffd166';
+    ctx.fillRect(barX, barY, Math.round(barW * qteOverlay.rem), 6);
+  }
+
   ctx.restore();
 }
 
@@ -840,6 +906,7 @@ export function createDuelArena(canvas, hud = {}) {
   let localChars = 0;
   let localBounce = 0;
   let action = null;
+  let qte = null;
 
   let animTime = 0;
   let rafId = null;
@@ -1001,7 +1068,50 @@ export function createDuelArena(canvas, hud = {}) {
     spawnSpark(LEFT_BASE_X + 28, STAGE_Y + 8 + Math.random() * 12, 24 + Math.random() * 24, -18 - Math.random() * 14, col, 0.28, 2);
   }
 
+  function burstTFor(k) {
+    return k === 'beam' ? 0.28 : k === 'parry' ? 0.36 : k === 'iai' ? 0.44 : k === 'smash' ? 0.38 : 0.34;
+  }
+
+  function syncQteBanner() {
+    if (!qte || !hud.bannerEl) return;
+    const inWindow = qte.t * 1000 >= qte.delayMs;
+    hud.bannerEl.textContent = qte.isDefender
+      ? (inWindow ? '! PRESS SPACE !' : 'GET READY…')
+      : `⚔ ${qte.defenderName} PARRYING…`;
+    hud.bannerEl.classList.remove('is-crit', 'is-ko');
+    hud.bannerEl.classList.toggle('is-parry-qte', qte.isDefender && inWindow);
+    hud.bannerEl.hidden = false;
+  }
+
+  function triggerParryQte(msg) {
+    const attackerSide = leftFighter && msg.attacker_id === leftFighter.id ? 'left' : 'right';
+    const defFighter = (leftFighter && msg.defender_id === leftFighter.id)
+      ? leftFighter
+      : (rightFighter && msg.defender_id === rightFighter.id ? rightFighter : null);
+    action = null;
+    qte = {
+      attackerSide,
+      attackerWeapon: msg.attacker_weapon ? sanitizeWeapon(msg.attacker_weapon) : 'sword',
+      litElements: Array.isArray(msg.lit_elements) ? msg.lit_elements : [],
+      delayMs: Math.max(1, Number(msg.delay_ms) || 800),
+      windowMs: Math.max(1, Number(msg.window_ms) || 500),
+      isDefender: Boolean(youId && msg.defender_id === youId),
+      defenderName: defFighter ? defFighter.name : 'defender',
+      t: 0,
+    };
+    syncQteBanner();
+  }
+
+  function clearParryQte() {
+    qte = null;
+    if (hud.bannerEl) {
+      hud.bannerEl.classList.remove('is-parry-qte');
+    }
+  }
+
   function triggerRoundResult(msg) {
+    const fromQte = Boolean(qte);
+    clearParryQte();
     // Capture previous HP before updating so lost pips flash crisply
     if (leftFighter) leftFighter.prevHp = leftFighter.hp;
     if (rightFighter) rightFighter.prevHp = rightFighter.hp;
@@ -1042,7 +1152,7 @@ export function createDuelArena(canvas, hud = {}) {
         amplified: Boolean(msg.amplified),
         litElements: Array.isArray(msg.lit_elements) ? msg.lit_elements : [],
         ko: Boolean(msg.ko),
-        t: 0,
+        t: fromQte ? Math.max(0, burstTFor(attackKind) - 0.04) : 0,
         burstDone: false,
       };
     }
@@ -1071,8 +1181,12 @@ export function createDuelArena(canvas, hud = {}) {
         const critTag = msg.crit ? 'CRIT! 100% ACC · ' : '';
         text = `${critTag}${wName} deals ${msg.damage} dmg${koTag}`;
       }
+      if (msg.parry_missed) {
+        text = `MISSED PARRY! · ${text}`;
+      }
       const big = Boolean(msg.crit || msg.amplified || attackKind === 'iai' || attackKind === 'parry');
       hud.bannerEl.textContent = text;
+      hud.bannerEl.classList.remove('is-parry-qte');
       hud.bannerEl.classList.toggle('is-crit', big);
       hud.bannerEl.classList.toggle('is-ko', Boolean(msg.ko));
       hud.bannerEl.hidden = false;
@@ -1082,9 +1196,10 @@ export function createDuelArena(canvas, hud = {}) {
   }
 
   function clearBanner() {
+    qte = null;
     if (hud.bannerEl) {
       hud.bannerEl.hidden = true;
-      hud.bannerEl.classList.remove('is-crit', 'is-ko');
+      hud.bannerEl.classList.remove('is-crit', 'is-ko', 'is-parry-qte');
     }
     if (leftFighter) leftFighter.prevHp = leftFighter.hp;
     if (rightFighter) rightFighter.prevHp = rightFighter.hp;
@@ -1105,10 +1220,15 @@ export function createDuelArena(canvas, hud = {}) {
     animTime += dt;
     if (localBounce > 0) localBounce = Math.max(0, localBounce - dt * 7);
 
+    if (qte) {
+      qte.t += dt;
+      syncQteBanner();
+    }
+
     if (action) {
       action.t += dt;
       const k = action.attackKind || 'slash';
-      const burstT = k === 'beam' ? 0.28 : k === 'parry' ? 0.36 : k === 'iai' ? 0.44 : k === 'smash' ? 0.38 : 0.34;
+      const burstT = burstTFor(k);
       if (action.type === 'hit' && !action.burstDone && action.t >= burstT) {
         action.burstDone = true;
         const hitX = (action.attackerSide === 'left' ? RIGHT_BASE_X : LEFT_BASE_X) + (k === 'parry' ? (action.attackerSide === 'left' ? 4 : 28) : 16);
@@ -1156,6 +1276,7 @@ export function createDuelArena(canvas, hud = {}) {
       leftProgress: lProg,
       rightProgress: rProg,
       action,
+      qte,
       sparks,
     });
   }
@@ -1201,6 +1322,8 @@ export function createDuelArena(canvas, hud = {}) {
     applyTick,
     setLocalProgress,
     hit,
+    triggerParryQte,
+    clearParryQte,
     triggerRoundResult,
     clearBanner,
     reset,

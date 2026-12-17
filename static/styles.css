@@ -612,6 +612,14 @@ body.is-typing .topbar {
   border-color: #ff6b7a;
 }
 
+.duel-banner.is-parry-qte {
+  color: #0f1a24;
+  background: #7cf7ff;
+  border-color: #ffffff;
+  box-shadow: 0 0 14px rgba(124, 247, 255, 0.75), 0 3px 0 rgba(0, 0, 0, 0.35);
+  transform: translateX(-50%) scale(1.06);
+}
+
 .duel-banner[hidden] {
   display: none;
 }
