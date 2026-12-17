@@ -1628,7 +1628,13 @@ body.is-typing .controls-row {
   .standing-pts {
     display: none;
   }
-  .results-hero,
+  .results-hero {
+    grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+    gap: 12px 10px;
+  }
+  .results-hero .metric-value {
+    font-size: 1.75rem;
+  }
   .results-grid {
     grid-template-columns: 1fr;
   }
