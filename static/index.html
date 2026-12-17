@@ -23,17 +23,21 @@
         </div>
       </div>
       <div class="topbar-controls">
-        <nav class="mode-toggle" aria-label="Game section">
-          <button type="button" class="mode-pill active" data-nav="house" aria-pressed="true">house</button>
-          <button type="button" class="mode-pill" data-nav="cats" aria-pressed="false">cats</button>
-          <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
+        <div class="topbar-nav-left">
+          <button id="btn-nav-play" type="button" class="nav-play-btn" aria-pressed="false">
+            <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
+            <span>play</span>
+          </button>
+          <nav class="mode-toggle" aria-label="Game section">
+            <button type="button" class="mode-pill active" data-nav="house" aria-pressed="true">house</button>
+            <button type="button" class="mode-pill" data-nav="cats" aria-pressed="false">cats</button>
+            <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
+          </nav>
+        </div>
+        <nav class="mode-toggle topbar-nav-right" aria-label="Profile and rankings">
           <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">profile</button>
           <button type="button" class="mode-pill" data-nav="leaderboard" aria-pressed="false">leaderboard</button>
         </nav>
-        <button id="btn-nav-play" type="button" class="nav-play-btn" aria-pressed="false">
-          <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
-          <span>play</span>
-        </button>
       </div>
     </header>
 
@@ -585,6 +589,7 @@
 
     <!-- Interactive Cat House root -->
     <section id="house-root" class="house-root" hidden>
+      <p id="house-welcome" class="house-welcome" hidden></p>
       <p id="house-error" class="error-banner" role="alert" hidden></p>
 
       <div class="house-stage-wrap track-wrap">

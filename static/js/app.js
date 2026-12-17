@@ -53,6 +53,7 @@ const modeButtons = Array.from(document.querySelectorAll('[data-duration]'));
 const navButtons = Array.from(document.querySelectorAll('[data-nav]'));
 const brandHomeBtn = document.getElementById('btn-brand-home');
 const navPlayBtn = document.getElementById('btn-nav-play');
+const houseWelcomeEl = document.getElementById('house-welcome');
 
 // Play hub (Solo / Multiplayer) & solo back button
 const playHubEl = document.getElementById('play-hub');
@@ -198,6 +199,10 @@ function applyProfileEverywhere(prof) {
   bongoCat.setCat(prof.active_cat_id);
   landingHero.refresh();
   refreshCardArt(prof.active_cat_id);
+  if (prof.nickname) {
+    houseWelcomeEl.textContent = `Welcome back, ${prof.nickname}`;
+    houseWelcomeEl.hidden = false;
+  }
   if (document.activeElement !== landingNameInput && prof.nickname) {
     landingNameInput.value = prof.nickname;
   }
