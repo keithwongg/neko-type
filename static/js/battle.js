@@ -381,16 +381,20 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
     socket.addEventListener('close', () => {
       if (ws !== socket) return;
+      const hadPendingJoin = Boolean(pendingSend) || window.location.pathname.startsWith('/room/');
       ws = null;
       pendingSend = null;
       clearWaitTimer();
       clearProgressTimer();
-      if (active && roomState) {
+      if (active && (roomState || hadPendingJoin)) {
+        const wasInRoom = Boolean(roomState);
         roomState = null;
         onDurationLock(false, preferredDuration);
         showSubView('mode');
         setUrlPath('/');
-        showBattleError('Disconnected from battle server. Try rejoining.');
+        showBattleError(wasInRoom
+          ? 'Disconnected from battle server. Try rejoining.'
+          : 'Could not connect to battle server. Try rejoining.');
       }
     });
   }
@@ -763,6 +767,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         if (onProfileRefresh) onProfileRefresh();
         break;
       case 'error':
+        if (!roomState) {
+          showSubView('mode');
+          setUrlPath('/');
+          onDurationLock(false, preferredDuration);
+        }
         showBattleError(msg.message);
         break;
     }
