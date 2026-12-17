@@ -4,6 +4,8 @@ use serde::Serialize;
 pub const GACHA_COST_SINGLE: u32 = 150;
 pub const GACHA_COST_FIVE: u32 = 675;
 pub const MAX_HOUSE_BONUS_PCT: u32 = 50;
+pub const EVENT_RACE_COMPENSATION_POINTS: u32 = 2_000;
+pub const EVENT_RACE_WINDOW_SECS: i64 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -13,6 +15,7 @@ pub enum Rarity {
     Epic,
     Legendary,
     God,
+    Event,
 }
 
 impl Rarity {
@@ -23,6 +26,7 @@ impl Rarity {
             Rarity::Epic => 4,
             Rarity::Legendary => 6,
             Rarity::God => 10,
+            Rarity::Event => 12,
         }
     }
 
@@ -33,9 +37,31 @@ impl Rarity {
             Rarity::Epic => 110,
             Rarity::Legendary => 200,
             Rarity::God => 500,
+            Rarity::Event => EVENT_RACE_COMPENSATION_POINTS,
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct EventDef {
+    pub id: &'static str,
+    pub season_label: &'static str,
+    pub title: &'static str,
+    pub theme: &'static str,
+    pub cat_id: &'static str,
+    pub rate_bps: u32,
+    pub active: bool,
+}
+
+pub const EVENTS: &[EventDef] = &[EventDef {
+    id: "xmas-2026",
+    season_label: "Christmas 2026",
+    title: "Christmas Event: Santa Cat",
+    theme: "christmas",
+    cat_id: "santa",
+    rate_bps: 10,
+    active: true,
+}];
 
 #[derive(Clone, Copy, Serialize)]
 pub struct CatPalette {
@@ -378,6 +404,16 @@ pub const CATS: &[CatDef] = &[
         palette: CatPalette { o: "#2c1e4a", f: "#f7f2ff", s: "#c8b6ff", b: "#ffffff", e: "#ff99c8", k: "#00c8ff", w: "#ffffff" },
         trail: ["#ff4b5c", "#ff9a3c", "#ffe156", "#52d681", "#4cc9f0", "#b565f7"],
     },
+    // Event (1-of-1 seasonal cats; excluded from regular Discovery Dex and regular pool)
+    CatDef {
+        id: "santa",
+        name: "Santa Cat",
+        rarity: Rarity::Event,
+        house_bonus_pct: 12,
+        accessory: Some("santa_hat"),
+        palette: CatPalette { o: "#3b1d24", f: "#d93848", s: "#a82432", b: "#fffaf5", e: "#ff9eb5", k: "#1f2937", w: "#ffffff" },
+        trail: ["#d93848", "#ffffff", "#38a169", "#ffe169", "#7ee8fa", "#ffafcc"],
+    },
 ];
 
 pub const HOUSE_TIERS: &[HouseTierDef] = &[
@@ -576,50 +612,92 @@ fn pick_cat_of_rarity<R: Rng + ?Sized>(rarity: Rarity, rng: &mut R) -> &'static 
     matches[rng.gen_range(0..matches.len())]
 }
 
-fn rarity_from_roll(min_rare: bool, r: u32) -> Rarity {
+pub fn active_event() -> Option<&'static EventDef> {
+    EVENTS.iter().find(|e| e.active)
+}
+
+pub fn find_event_by_cat(cat_id: &str) -> Option<&'static EventDef> {
+    EVENTS.iter().find(|e| e.cat_id == cat_id)
+}
+
+pub fn effective_event_rate_bps(event: &EventDef) -> u32 {
+    #[cfg(debug_assertions)]
+    if let Ok(raw) = std::env::var("NEKO_EVENT_RATE_BPS") {
+        if let Ok(bps) = raw.trim().parse::<u32>() {
+            return bps.min(10_000);
+        }
+    }
+    event.rate_bps
+}
+
+pub fn rarity_from_roll_with_event(min_rare: bool, event_bps: u32, r: u32) -> Rarity {
     if min_rare {
-        // Proportional Rare+ weights: 2500 Rare / 850 Epic / 150 Legendary / 1 God = 3501
-        if r < 2500 {
+        if event_bps >= 10_000 || r < event_bps {
+            return Rarity::Event;
+        }
+        let rem = r - event_bps;
+        if rem < 2500 {
             Rarity::Rare
-        } else if r < 3350 {
+        } else if rem < 3350 {
             Rarity::Epic
-        } else if r < 3500 {
+        } else if rem < 3500 {
             Rarity::Legendary
         } else {
             Rarity::God
         }
+    } else if r < event_bps {
+        Rarity::Event
+    } else if r < 6499 {
+        Rarity::Common
+    } else if r < 8999 {
+        Rarity::Rare
+    } else if r < 9849 {
+        Rarity::Epic
+    } else if r < 9999 {
+        Rarity::Legendary
     } else {
-        // 64.99% Common / 25.0% Rare / 8.5% Epic / 1.5% Legendary / 0.01% God
-        if r < 6499 {
-            Rarity::Common
-        } else if r < 8999 {
-            Rarity::Rare
-        } else if r < 9849 {
-            Rarity::Epic
-        } else if r < 9999 {
-            Rarity::Legendary
-        } else {
-            Rarity::God
-        }
+        Rarity::God
     }
 }
 
-fn roll_rarity<R: Rng + ?Sized>(min_rare: bool, rng: &mut R) -> Rarity {
-    rarity_from_roll(min_rare, rng.gen_range(0..if min_rare { 3501 } else { 10_000 }))
+#[cfg(test)]
+fn rarity_from_roll(min_rare: bool, r: u32) -> Rarity {
+    rarity_from_roll_with_event(min_rare, 0, r)
 }
 
-pub fn roll_gacha_batch<R: Rng + ?Sized>(count: u8, rng: &mut R) -> Vec<&'static CatDef> {
+fn roll_rarity_with_event<R: Rng + ?Sized>(min_rare: bool, event_bps: u32, rng: &mut R) -> Rarity {
+    let total = if min_rare { 3501 + event_bps.min(10_000) } else { 10_000 };
+    rarity_from_roll_with_event(min_rare, event_bps, rng.gen_range(0..total))
+}
+
+pub fn roll_gacha_batch_with_event<R: Rng + ?Sized>(
+    count: u8,
+    event: Option<(&'static EventDef, u32)>,
+    rng: &mut R,
+) -> Vec<&'static CatDef> {
     let mut out = Vec::with_capacity(usize::from(count));
     let mut has_rare_plus = false;
+    let mut hit_event = false;
     for i in 0..count {
         let guarantee = count == 5 && i == 4 && !has_rare_plus;
-        let rarity = roll_rarity(guarantee, rng);
+        let active_bps = if hit_event { 0 } else { event.map_or(0, |(_, bps)| bps) };
+        let rarity = roll_rarity_with_event(guarantee, active_bps, rng);
         if rarity != Rarity::Common {
             has_rare_plus = true;
         }
-        out.push(pick_cat_of_rarity(rarity, rng));
+        if rarity == Rarity::Event {
+            hit_event = true;
+            let ev = event.expect("event rarity rolled without active event").0;
+            out.push(find_cat(ev.cat_id).expect("event cat_id must exist in CATS"));
+        } else {
+            out.push(pick_cat_of_rarity(rarity, rng));
+        }
     }
     out
+}
+
+pub fn roll_gacha_batch<R: Rng + ?Sized>(count: u8, rng: &mut R) -> Vec<&'static CatDef> {
+    roll_gacha_batch_with_event(count, None, rng)
 }
 
 #[derive(Serialize)]
@@ -636,6 +714,24 @@ pub struct GachaRates {
     pub epic: f32,
     pub legendary: f32,
     pub god: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<f32>,
+}
+
+pub fn gacha_rates_for_bps(event_bps: Option<u32>) -> GachaRates {
+    let bps = event_bps.map(|b| b.min(10_000));
+    GachaRates {
+        common: (6499u32.saturating_sub(bps.unwrap_or(0))) as f32 / 100.0,
+        rare: 25.0,
+        epic: 8.5,
+        legendary: 1.5,
+        god: 0.01,
+        event: bps.map(|b| b as f32 / 100.0),
+    }
+}
+
+pub fn gacha_rates_for_event(active_unclaimed: Option<&EventDef>) -> GachaRates {
+    gacha_rates_for_bps(active_unclaimed.map(effective_event_rate_bps))
 }
 
 #[derive(Serialize)]
@@ -662,13 +758,7 @@ pub fn full_catalog() -> CatalogPayload {
         gacha: GachaMeta {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,
-            rates: GachaRates {
-                common: 64.99,
-                rare: 25.0,
-                epic: 8.5,
-                legendary: 1.5,
-                god: 0.01,
-            },
+            rates: gacha_rates_for_bps(None),
         },
     }
 }
@@ -694,17 +784,29 @@ mod tests {
         }
         assert!(saw_legendary, "expected at least one legendary in 2500 pulls");
 
-        // Verify 29 unique cats: 10C / 8R / 6E / 4L / 1G
-        assert_eq!(CATS.len(), 29);
+        // Verify 30 unique cats: 10C / 8R / 6E / 4L / 1G / 1E
+        assert_eq!(CATS.len(), 30);
         let ids: HashSet<&str> = CATS.iter().map(|c| c.id).collect();
-        assert_eq!(ids.len(), 29);
+        assert_eq!(ids.len(), 30);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Common).count(), 10);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Rare).count(), 8);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Epic).count(), 6);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Legendary).count(), 4);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::God).count(), 1);
+        assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Event).count(), 1);
         assert!(find_cat("sora").is_some());
         assert_eq!(find_cat("prismatic").unwrap().rarity, Rarity::God);
+        let santa = find_cat("santa").expect("santa cat present");
+        assert_eq!(santa.rarity, Rarity::Event);
+        assert_eq!(santa.house_bonus_pct, 12);
+        assert_eq!(EVENTS.iter().filter(|e| e.active).count(), 1);
+        let ev_ids: HashSet<&str> = EVENTS.iter().map(|e| e.id).collect();
+        assert_eq!(ev_ids.len(), EVENTS.len());
+        for ev in EVENTS {
+            assert!(ev.rate_bps <= 6499);
+            assert_eq!(find_cat(ev.cat_id).unwrap().rarity, Rarity::Event);
+            assert_eq!(find_event_by_cat(ev.cat_id).unwrap().id, ev.id);
+        }
         assert_eq!(rarity_from_roll(false, 6498), Rarity::Common);
         assert_eq!(rarity_from_roll(false, 6499), Rarity::Rare);
         assert_eq!(rarity_from_roll(false, 9998), Rarity::Legendary);
@@ -724,5 +826,36 @@ mod tests {
             assert!(ch.passage.bytes().any(|b| b.is_ascii_uppercase()));
             assert!(ch.passage.bytes().any(|b| matches!(b, b'.' | b',' | b'!')));
         }
+    }
+
+    #[test]
+    fn event_roll_weights_and_batch_cap() {
+        let ev = active_event().expect("xmas-2026 active");
+        assert_eq!(ev.id, "xmas-2026");
+        assert_eq!(ev.cat_id, "santa");
+        assert_eq!(ev.rate_bps, 10);
+        assert_eq!(rarity_from_roll_with_event(false, 10, 0), Rarity::Event);
+        assert_eq!(rarity_from_roll_with_event(false, 10, 9), Rarity::Event);
+        assert_eq!(rarity_from_roll_with_event(false, 10, 10), Rarity::Common);
+        assert_eq!(rarity_from_roll_with_event(false, 10, 6498), Rarity::Common);
+        assert_eq!(rarity_from_roll_with_event(false, 10, 6499), Rarity::Rare);
+        assert_eq!(rarity_from_roll_with_event(false, 10, 9999), Rarity::God);
+        assert_eq!(rarity_from_roll_with_event(false, 10_000, 9999), Rarity::Event);
+        assert_eq!(rarity_from_roll_with_event(true, 10, 9), Rarity::Event);
+        assert_eq!(rarity_from_roll_with_event(true, 10, 10), Rarity::Rare);
+        assert_eq!(rarity_from_roll_with_event(true, 10, 3510), Rarity::God);
+        assert_eq!(rarity_from_roll_with_event(true, 10_000, 0), Rarity::Event);
+
+        let r_open = gacha_rates_for_bps(Some(10));
+        assert_eq!(r_open.common, 64.89);
+        assert_eq!(r_open.event, Some(0.1));
+        let r_closed = gacha_rates_for_bps(None);
+        assert_eq!(r_closed.common, 64.99);
+        assert_eq!(r_closed.event, None);
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let batch = roll_gacha_batch_with_event(5, Some((ev, 10_000)), &mut rng);
+        assert_eq!(batch.iter().filter(|c| c.rarity == Rarity::Event).count(), 1);
+        assert_eq!(batch[0].id, "santa");
     }
 }

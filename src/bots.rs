@@ -36,7 +36,7 @@ pub fn pick_bot_identity<R: Rng + ?Sized>(
 
     let pool: Vec<&str> = catalog::CATS
         .iter()
-        .filter(|c| !matches!(c.rarity, Rarity::Legendary | Rarity::God))
+        .filter(|c| !matches!(c.rarity, Rarity::Legendary | Rarity::God | Rarity::Event))
         .map(|c| c.id)
         .collect();
     let unused_cats: Vec<&str> = pool
@@ -184,6 +184,17 @@ mod tests {
         assert_eq!(n1, "TamaBot");
         assert_ne!(c1, "mochi");
         assert!(catalog::find_cat(&c1).is_some());
+
+        let used: Vec<&str> = catalog::CATS
+            .iter()
+            .filter(|c| !matches!(c.rarity, Rarity::Legendary | Rarity::God | Rarity::Event))
+            .map(|c| c.id)
+            .collect();
+        for _ in 0..50 {
+            let (_, cid) = pick_bot_identity(&[], &used, &mut rng);
+            let r = catalog::find_cat(&cid).unwrap().rarity;
+            assert!(!matches!(r, Rarity::Legendary | Rarity::God | Rarity::Event));
+        }
 
         let mut bot = new_bot_state(&mut rng);
         assert!((50.0..=110.0).contains(&bot.base_wpm));
