@@ -1,4 +1,5 @@
 import {
+  applyCatGlow,
   drawCat,
   getCat,
   poseFrameCount,
@@ -8,7 +9,7 @@ import {
   SPRITE_W,
 } from './cat-sprites.js';
 
-const RARITY_RANK = { legendary: 3, epic: 2, rare: 1, common: 0 };
+const RARITY_RANK = { god: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
 
 export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const rootEl = document.getElementById('cats-root');
@@ -25,6 +26,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const detailRarityEl = document.getElementById('cat-detail-rarity');
   const detailEquipBtn = document.getElementById('btn-cat-detail-equip');
   const detailCanvas = document.getElementById('cat-detail-canvas');
+  const detailStageEl = detailCanvas.closest('.cat-detail-stage');
   const detailCtx = detailCanvas.getContext('2d');
   detailCanvas.width = SPRITE_W;
   detailCanvas.height = SPRITE_H;
@@ -254,6 +256,8 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
 
     detailRarityEl.className = `rarity-pill rarity-${cat.rarity}`;
     detailRarityEl.textContent = cat.rarity;
+    if (detailStageEl) detailStageEl.className = `cat-detail-stage rarity-${cat.rarity}`;
+    applyCatGlow(detailCanvas, cat);
     detailEquipBtn.textContent = isActive ? '✓ active cat' : 'equip as active cat';
     detailEquipBtn.disabled = isActive;
 
@@ -288,6 +292,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       y: 1,
       flipX: false,
       outfit: { hat_id: owned.hat_id, necklace_id: owned.necklace_id },
+      glow: false,
     });
   }
 

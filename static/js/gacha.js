@@ -2,7 +2,7 @@ import { getCat, renderCatPreview, renderCatSilhouette } from './cat-sprites.js'
 
 const MACHINE_W = 48;
 const MACHINE_H = 58;
-const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3 };
+const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3, god: 4 };
 const STORAGE_GACHA_MUTED = 'neko_gacha_muted';
 
 // Zero-dependency Web Audio synth for crank clicks and per-rarity reveal chimes
@@ -67,11 +67,13 @@ function createGachaSfx() {
           tone(c, f, i * 0.085, 0.28, 'triangle', 0.12);
           tone(c, f * 1.5, i * 0.085 + 0.02, 0.22, 'sine', 0.05);
         });
-      } else if (rarity === 'legendary') {
-        // Grand celebratory fanfare + warm major chord swell
-        const fanfare = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
+      } else if (rarity === 'legendary' || rarity === 'god') {
+        // Grand celebratory fanfare + warm major chord swell (extra shimmer octave for god)
+        const fanfare = rarity === 'god'
+          ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98, 2093.0]
+          : [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
         fanfare.forEach((f, i) => {
-          tone(c, f, i * 0.08, i === fanfare.length - 1 ? 0.65 : 0.26, 'triangle', 0.14);
+          tone(c, f, i * 0.08, i === fanfare.length - 1 ? 0.75 : 0.26, 'triangle', 0.14);
         });
         tone(c, 261.63, 0.36, 0.72, 'sine', 0.11);
         tone(c, 329.63, 0.38, 0.7, 'sine', 0.09);
@@ -311,19 +313,20 @@ function drawGachaMachine(ctx, { crankPhase = 0, rolling = false, dropRarity = n
       rare: ['#5b9bd5', '#a5cef2'],
       epic: ['#9b5de5', '#d4b2fc'],
       legendary: ['#f5b82e', '#fff0a8'],
+      god: ['#b565f7', '#80ffdb'],
     };
     const [c, h] = palette[dropRarity] || palette.common;
     drawCapsule(ctx, 30, 50, c, h);
-    if (dropRarity === 'legendary') {
-      ctx.fillStyle = '#f5b82e';
-      for (const [sx, sy] of [[4, 14], [43, 18], [5, 36], [42, 42]]) {
+    if (dropRarity === 'legendary' || dropRarity === 'god') {
+      const godColors = ['#ff4b5c', '#ffe156', '#4cc9f0', '#b565f7'];
+      const coords = [[4, 14], [43, 18], [5, 36], [42, 42]];
+      coords.forEach(([sx, sy], i) => {
+        ctx.fillStyle = dropRarity === 'god' ? godColors[i] : '#f5b82e';
         ctx.fillRect(sx, sy - 1, 1, 3);
         ctx.fillRect(sx - 1, sy, 3, 1);
-      }
-      ctx.fillStyle = '#fffaf2';
-      for (const [sx, sy] of [[4, 14], [43, 18], [5, 36], [42, 42]]) {
+        ctx.fillStyle = '#fffaf2';
         ctx.fillRect(sx, sy, 1, 1);
-      }
+      });
     }
   }
 }
@@ -361,11 +364,21 @@ function launchRarityBurst(originEl, rarity) {
       lifeRange: 1.0,
       sparkle: false,
     },
+    god: {
+      count: 220,
+      colors: ['#ff4b5c', '#ff9a3c', '#ffe156', '#52d681', '#4cc9f0', '#b565f7', '#ffffff'],
+      speedMin: 290,
+      speedRange: 600,
+      gravity: 820,
+      lifeMin: 2.0,
+      lifeRange: 1.2,
+      sparkle: false,
+    },
   };
   const cfg = configs[rarity];
   if (!cfg) return;
 
-  if (rarity === 'epic' || rarity === 'legendary') {
+  if (rarity === 'epic' || rarity === 'legendary' || rarity === 'god') {
     const flash = document.createElement('div');
     flash.className = `gacha-flash-overlay rarity-${rarity}`;
     document.body.appendChild(flash);
@@ -510,7 +523,7 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
 
     const r = catalog.gacha.rates;
     if (oddsTextEl && r) {
-      oddsTextEl.textContent = `Common ${r.common}% · Rare ${r.rare}% · Epic ${r.epic}% · Legendary ${r.legendary}% · duplicates refund points`;
+      oddsTextEl.textContent = `Common ${r.common}% · Rare ${r.rare}% · Epic ${r.epic}% · Legendary ${r.legendary}% · God ${r.god}% · duplicates refund points`;
     }
 
     // Pull buttons
@@ -582,7 +595,7 @@ export function createGachaController({ onProfileRefresh, onEquipCat }) {
     lastDropRarity = null;
     showError('');
     revealEl.hidden = true;
-    machineEl.classList.remove('fx-rare', 'fx-epic', 'fx-legendary');
+    machineEl.classList.remove('fx-rare', 'fx-epic', 'fx-legendary', 'fx-god');
     machineEl.classList.add('shaking');
     render();
     sfx.playTick();

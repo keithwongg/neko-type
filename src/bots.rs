@@ -35,7 +35,7 @@ pub fn pick_bot_identity<R: Rng + ?Sized>(
 
     let pool: Vec<&str> = catalog::CATS
         .iter()
-        .filter(|c| c.rarity != Rarity::Legendary)
+        .filter(|c| !matches!(c.rarity, Rarity::Legendary | Rarity::God))
         .map(|c| c.id)
         .collect();
     let unused_cats: Vec<&str> = pool

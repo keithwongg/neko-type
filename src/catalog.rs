@@ -12,6 +12,7 @@ pub enum Rarity {
     Rare,
     Epic,
     Legendary,
+    God,
 }
 
 impl Rarity {
@@ -21,6 +22,7 @@ impl Rarity {
             Rarity::Rare => 2,
             Rarity::Epic => 4,
             Rarity::Legendary => 6,
+            Rarity::God => 10,
         }
     }
 
@@ -30,6 +32,7 @@ impl Rarity {
             Rarity::Rare => 65,
             Rarity::Epic => 110,
             Rarity::Legendary => 200,
+            Rarity::God => 500,
         }
     }
 }
@@ -365,6 +368,16 @@ pub const CATS: &[CatDef] = &[
         palette: CatPalette { o: "#2e100d", f: "#e84838", s: "#b32419", b: "#ffd166", e: "#ff9f1c", k: "#fff3b0", w: "#ffffff" },
         trail: ["#e84838", "#ff6d00", "#ff9e00", "#ffd166", "#fff3b0", "#ff4d6d"],
     },
+    // God (1 cat, 0.01% pull rate, +10% house bonus)
+    CatDef {
+        id: "prismatic",
+        name: "Prismatic",
+        rarity: Rarity::God,
+        house_bonus_pct: 10,
+        accessory: Some("prism"),
+        palette: CatPalette { o: "#2c1e4a", f: "#f7f2ff", s: "#c8b6ff", b: "#ffffff", e: "#ff99c8", k: "#00c8ff", w: "#ffffff" },
+        trail: ["#ff4b5c", "#ff9a3c", "#ffe156", "#52d681", "#4cc9f0", "#b565f7"],
+    },
 ];
 
 pub const HOUSE_TIERS: &[HouseTierDef] = &[
@@ -563,30 +576,36 @@ fn pick_cat_of_rarity<R: Rng + ?Sized>(rarity: Rarity, rng: &mut R) -> &'static 
     matches[rng.gen_range(0..matches.len())]
 }
 
-fn roll_rarity<R: Rng + ?Sized>(min_rare: bool, rng: &mut R) -> Rarity {
+fn rarity_from_roll(min_rare: bool, r: u32) -> Rarity {
     if min_rare {
-        // Proportional Rare+ weights: 250 Rare / 85 Epic / 15 Legendary = 350
-        let r = rng.gen_range(0..350);
-        if r < 250 {
+        // Proportional Rare+ weights: 2500 Rare / 850 Epic / 150 Legendary / 1 God = 3501
+        if r < 2500 {
             Rarity::Rare
-        } else if r < 335 {
+        } else if r < 3350 {
             Rarity::Epic
-        } else {
+        } else if r < 3500 {
             Rarity::Legendary
+        } else {
+            Rarity::God
         }
     } else {
-        // 65.0% Common / 25.0% Rare / 8.5% Epic / 1.5% Legendary
-        let r = rng.gen_range(0..1000);
-        if r < 650 {
+        // 64.99% Common / 25.0% Rare / 8.5% Epic / 1.5% Legendary / 0.01% God
+        if r < 6499 {
             Rarity::Common
-        } else if r < 900 {
+        } else if r < 8999 {
             Rarity::Rare
-        } else if r < 985 {
+        } else if r < 9849 {
             Rarity::Epic
-        } else {
+        } else if r < 9999 {
             Rarity::Legendary
+        } else {
+            Rarity::God
         }
     }
+}
+
+fn roll_rarity<R: Rng + ?Sized>(min_rare: bool, rng: &mut R) -> Rarity {
+    rarity_from_roll(min_rare, rng.gen_range(0..if min_rare { 3501 } else { 10_000 }))
 }
 
 pub fn roll_gacha_batch<R: Rng + ?Sized>(count: u8, rng: &mut R) -> Vec<&'static CatDef> {
@@ -616,6 +635,7 @@ pub struct GachaRates {
     pub rare: f32,
     pub epic: f32,
     pub legendary: f32,
+    pub god: f32,
 }
 
 #[derive(Serialize)]
@@ -643,10 +663,11 @@ pub fn full_catalog() -> CatalogPayload {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,
             rates: GachaRates {
-                common: 65.0,
+                common: 64.99,
                 rare: 25.0,
                 epic: 8.5,
                 legendary: 1.5,
+                god: 0.01,
             },
         },
     }
@@ -673,15 +694,23 @@ mod tests {
         }
         assert!(saw_legendary, "expected at least one legendary in 2500 pulls");
 
-        // Verify 28 unique cats: 10C / 8R / 6E / 4L
-        assert_eq!(CATS.len(), 28);
+        // Verify 29 unique cats: 10C / 8R / 6E / 4L / 1G
+        assert_eq!(CATS.len(), 29);
         let ids: HashSet<&str> = CATS.iter().map(|c| c.id).collect();
-        assert_eq!(ids.len(), 28);
+        assert_eq!(ids.len(), 29);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Common).count(), 10);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Rare).count(), 8);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Epic).count(), 6);
         assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::Legendary).count(), 4);
+        assert_eq!(CATS.iter().filter(|c| c.rarity == Rarity::God).count(), 1);
         assert!(find_cat("sora").is_some());
+        assert_eq!(find_cat("prismatic").unwrap().rarity, Rarity::God);
+        assert_eq!(rarity_from_roll(false, 6498), Rarity::Common);
+        assert_eq!(rarity_from_roll(false, 6499), Rarity::Rare);
+        assert_eq!(rarity_from_roll(false, 9998), Rarity::Legendary);
+        assert_eq!(rarity_from_roll(false, 9999), Rarity::God);
+        assert_eq!(rarity_from_roll(true, 3499), Rarity::Legendary);
+        assert_eq!(rarity_from_roll(true, 3500), Rarity::God);
         assert_eq!(HOUSE_TIERS.len(), 4);
         assert_eq!(DECOR_ITEMS.len(), 12);
         assert_eq!(ACCESSORIES.len(), 15);

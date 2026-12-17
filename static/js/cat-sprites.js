@@ -338,6 +338,16 @@ function drawRunnerAccessory(octx, acc) {
       octx.fillStyle = '#ffd166';
       octx.fillRect(11, 0, 1, 2);
       break;
+    case 'prism':
+      octx.fillStyle = '#4cc9f0';
+      octx.fillRect(10, 0, 1, 1);
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(11, 0, 1, 1);
+      octx.fillStyle = '#ff6b9d';
+      octx.fillRect(12, 0, 1, 1);
+      octx.fillStyle = '#ffe156';
+      octx.fillRect(11, 1, 1, 1);
+      break;
   }
 }
 
@@ -527,17 +537,46 @@ export function poseFrameCount(pose) {
   return (POSES[pose] ?? POSES.idle).length;
 }
 
-export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false, outfit = null }) {
+export function getCatGlowColor(cat, hueOffset = 0) {
+  if (!cat) return null;
+  if (cat.rarity === 'legendary') return 'rgba(245, 184, 46, 0.95)';
+  if (cat.rarity === 'god') {
+    const reduced = Boolean(globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    const base = reduced ? 320 : ((globalThis.performance?.now?.() ?? 0) * 0.15) % 360;
+    return `hsl(${((base + hueOffset) % 360).toFixed(1)} 95% 60%)`;
+  }
+  return null;
+}
+
+export function applyCatGlow(canvas, cat) {
+  if (!canvas?.classList) return;
+  canvas.classList.toggle('cat-glow-legendary', cat?.rarity === 'legendary');
+  canvas.classList.toggle('cat-glow-god', cat?.rarity === 'god');
+}
+
+export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false, outfit = null, glow = true }) {
   const sprite = getOffscreenSprite(pose, frame, cat, outfit);
   const dx = Math.round(x);
   const dy = Math.round(y);
-  if (!flipX) {
+  const glowColor = glow ? getCatGlowColor(cat) : null;
+  if (!flipX && !glowColor) {
     ctx.drawImage(sprite, dx, dy);
     return;
   }
   ctx.save();
-  ctx.translate(dx + SPRITE_W, dy);
-  ctx.scale(-1, 1);
+  if (flipX) {
+    ctx.translate(dx + SPRITE_W, dy);
+    ctx.scale(-1, 1);
+  } else {
+    ctx.translate(dx, dy);
+  }
+  if (glowColor) {
+    ctx.shadowColor = cat.rarity === 'god' ? getCatGlowColor(cat, 140) : glowColor;
+    ctx.shadowBlur = 8;
+    ctx.drawImage(sprite, 0, 0);
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 3;
+  }
   ctx.drawImage(sprite, 0, 0);
   ctx.restore();
 }
@@ -549,7 +588,8 @@ export function renderCatPreview(canvas, catOrId, outfit = null) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
-  drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false, outfit });
+  applyCatGlow(canvas, cat);
+  drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false, outfit, glow: false });
 }
 
 export function renderCatSilhouette(canvas) {
@@ -558,6 +598,7 @@ export function renderCatSilhouette(canvas) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
+  applyCatGlow(canvas, null);
   const grid = POSES.idle[0];
   ctx.fillStyle = '#b9aa9a';
   for (let y = 0; y < grid.length; y++) {
@@ -773,6 +814,18 @@ function drawBongoAccessory(ctx, acc) {
       ctx.fillRect(19, 1, 5, 2);
       ctx.fillStyle = '#ffd166';
       ctx.fillRect(21, 0, 2, 2);
+      break;
+    case 'prism':
+      ctx.fillStyle = '#4cc9f0';
+      ctx.fillRect(19, 1, 2, 1);
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(23, 1, 2, 1);
+      ctx.fillStyle = '#ffe156';
+      ctx.fillRect(21, 0, 2, 1);
+      ctx.fillStyle = '#b565f7';
+      ctx.fillRect(21, 2, 2, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(21, 1, 2, 1);
       break;
   }
 }
@@ -1015,6 +1068,7 @@ export function createBongoCat(canvas, initialCat = STARTER_CAT) {
   function draw(frameName) {
     currentFrame = frameName;
     ctx.clearRect(0, 0, BONGO_W, BONGO_H);
+    applyCatGlow(canvas, cat);
     ctx.drawImage(getBongoSprite(frameName, cat), 0, 0);
   }
 

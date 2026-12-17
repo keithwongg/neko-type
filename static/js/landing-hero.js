@@ -1,4 +1,4 @@
-import { drawCat, getCat } from './cat-sprites.js';
+import { drawCat, getCat, getCatGlowColor } from './cat-sprites.js';
 import { renderStylePreview } from './training-track.js';
 
 const CARD_W = 160;
@@ -136,6 +136,20 @@ function drawFrontCat(ctx, cat, cx, cy, scale = 3) {
   const h = FRONT_CAT_GRID.length * scale;
   const ox = Math.round(cx - w / 2);
   const oy = Math.round(cy - h / 2);
+  const glowColor = getCatGlowColor(cat);
+  if (glowColor) {
+    ctx.save();
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 7;
+    ctx.fillStyle = glowColor;
+    for (let r = 0; r < FRONT_CAT_GRID.length; r++) {
+      const row = FRONT_CAT_GRID[r];
+      for (let c = 0; c < row.length; c++) {
+        if (row[c] !== '.') ctx.fillRect(ox + c * scale, oy + r * scale, scale, scale);
+      }
+    }
+    ctx.restore();
+  }
   for (let r = 0; r < FRONT_CAT_GRID.length; r++) {
     const row = FRONT_CAT_GRID[r];
     for (let c = 0; c < row.length; c++) {

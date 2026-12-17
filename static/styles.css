@@ -1795,6 +1795,10 @@ body.is-typing .controls-row {
   animation: gacha-impact-legendary 680ms cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 
+.gacha-machine.fx-god {
+  animation: gacha-impact-god 820ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
 @keyframes capsule-shake {
   0%, 100% { transform: translate(0, 0) rotate(0deg); }
   25% { transform: translate(-3px, -1px) rotate(-2deg); }
@@ -1823,6 +1827,15 @@ body.is-typing .controls-row {
   100% { transform: none; box-shadow: 0 0 0 32px rgba(245, 184, 46, 0), 4px 4px 0 var(--shadow); }
 }
 
+@keyframes gacha-impact-god {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 75, 92, 0.95), 0 0 0 0 rgba(76, 201, 240, 0.9), 4px 4px 0 var(--shadow); }
+  16% { transform: translate(-7px, 3px) scale(1.03); }
+  36% { transform: translate(7px, -3px) scale(1.025); }
+  58% { transform: translate(-4px, 2px) scale(1.015); }
+  80% { transform: translate(2px, -1px); }
+  100% { transform: none; box-shadow: 0 0 0 28px rgba(181, 101, 247, 0), 0 0 0 46px rgba(76, 201, 240, 0), 4px 4px 0 var(--shadow); }
+}
+
 .gacha-flash-overlay {
   position: fixed;
   inset: 0;
@@ -1837,6 +1850,10 @@ body.is-typing .controls-row {
 
 .gacha-flash-overlay.rarity-legendary {
   background: radial-gradient(circle at center, rgba(255, 214, 102, 0.55), rgba(245, 184, 46, 0.14) 55%, rgba(245, 184, 46, 0) 80%);
+}
+
+.gacha-flash-overlay.rarity-god {
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.72), rgba(181, 101, 247, 0.34) 35%, rgba(76, 201, 240, 0.22) 60%, rgba(255, 75, 92, 0) 85%);
 }
 
 @keyframes gacha-screen-flash {
@@ -1990,6 +2007,32 @@ body.is-typing .controls-row {
   box-shadow: 2px 2px 0 #f2cc8f;
 }
 
+@property --rainbow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes rainbow-spin {
+  to { --rainbow-angle: 360deg; }
+}
+
+.reveal-card.rarity-god,
+.dex-card.rarity-god:not(.is-locked),
+.cat-detail-stage.rarity-god {
+  --god-card-bg: var(--bg);
+  border: 3px solid transparent;
+  background:
+    linear-gradient(var(--god-card-bg), var(--god-card-bg)) padding-box,
+    conic-gradient(from var(--rainbow-angle), #ff4b5c, #ff9a3c, #ffe156, #52d681, #4cc9f0, #b565f7, #ff4b5c) border-box;
+  box-shadow: 0 0 12px rgba(181, 101, 247, 0.26), 0 0 6px rgba(76, 201, 240, 0.22);
+  animation: rainbow-spin 2.6s linear infinite;
+}
+
+.dex-card.rarity-god.is-equipped:not(.is-locked) {
+  --god-card-bg: var(--accent-soft);
+}
+
 .reveal-card.rarity-common {
   animation: reveal-fade 220ms ease-out;
 }
@@ -2008,6 +2051,11 @@ body.is-typing .controls-row {
 .reveal-card.rarity-legendary {
   background: #fff8dc;
   animation: legendary-pop 440ms cubic-bezier(0.2, 1.35, 0.4, 1);
+}
+
+.reveal-card.rarity-god {
+  --god-card-bg: #fcf6ff;
+  animation: legendary-pop 440ms cubic-bezier(0.2, 1.35, 0.4, 1), rainbow-spin 2.6s linear infinite;
 }
 
 @keyframes reveal-fade {
@@ -2054,12 +2102,35 @@ body.is-typing .controls-row {
 .rarity-pill.rarity-rare { background: #dcebfa; color: #1d4ed8; }
 .rarity-pill.rarity-epic { background: #efe3fc; color: #6b21a8; }
 .rarity-pill.rarity-legendary { background: #fef0c7; color: #854d0e; }
+.rarity-pill.rarity-god {
+  background: linear-gradient(90deg, #ffe0e6, #fff0c2, #d4f7e2, #d4f1ff, #ecd9ff);
+  color: #3b1d5e;
+}
 
 /* Distinct geometric symbols so cat rarities never rely on color alone */
 .rarity-pill.rarity-common::before { content: '● '; }
 .rarity-pill.rarity-rare::before { content: '◆ '; }
 .rarity-pill.rarity-epic::before { content: '▲ '; }
 .rarity-pill.rarity-legendary::before { content: '★ '; }
+.rarity-pill.rarity-god::before { content: '✦ '; }
+
+.cat-glow-legendary {
+  filter: drop-shadow(0 0 4px rgba(245, 184, 46, 0.95)) drop-shadow(0 0 10px rgba(255, 214, 102, 0.65));
+}
+
+.cat-glow-god {
+  filter: drop-shadow(0 0 5px #ff4b5c) drop-shadow(0 0 12px rgba(76, 201, 240, 0.8));
+  animation: cat-rainbow-glow 2.4s linear infinite;
+}
+
+@keyframes cat-rainbow-glow {
+  0%, 100% { filter: drop-shadow(0 0 5px #ff4b5c) drop-shadow(0 0 12px rgba(76, 201, 240, 0.8)); }
+  16.6%    { filter: drop-shadow(0 0 5px #ff9a3c) drop-shadow(0 0 12px rgba(181, 101, 247, 0.8)); }
+  33.3%    { filter: drop-shadow(0 0 5px #ffe156) drop-shadow(0 0 12px rgba(255, 75, 92, 0.8)); }
+  50%      { filter: drop-shadow(0 0 5px #52d681) drop-shadow(0 0 12px rgba(255, 154, 60, 0.8)); }
+  66.6%    { filter: drop-shadow(0 0 5px #4cc9f0) drop-shadow(0 0 12px rgba(255, 225, 86, 0.8)); }
+  83.3%    { filter: drop-shadow(0 0 5px #b565f7) drop-shadow(0 0 12px rgba(82, 214, 129, 0.8)); }
+}
 
 .cat-dex-grid {
   display: grid;
