@@ -13,8 +13,9 @@ use tokio::sync::broadcast;
 use crate::bots::{self, BotState};
 use crate::db::{self, Db};
 use crate::duel::{
-    count_lit_elements, estimate_bot_lit_elements, resolve_exchange, AttackKind, Element,
-    FighterState, SpellElementTag, SpellPool, Weapon, DUEL_MAX_HP,
+    can_attempt_parry, count_lit_elements, estimate_bot_lit_elements, pick_duel_winner,
+    resolve_exchange, AttackKind, Element, FighterState, SpellElementTag, SpellPool, Weapon,
+    DUEL_MAX_HP,
 };
 use crate::profile;
 use crate::quotes::{self, QuoteDef};
@@ -29,12 +30,38 @@ const PRIVATE_MAX_BOTS: usize = 3;
 const DUEL_ROUND_SECS: u16 = 10;
 const DUEL_INTERMISSION_MS: u64 = 2_400;
 const DUEL_NEXT_COUNTDOWN_SECS: u64 = 2;
+const PARRY_QTE_DELAY_MIN_MS: u64 = 600;
+const PARRY_QTE_DELAY_MAX_MS: u64 = 1_200;
+const PARRY_QTE_WINDOW_MS: u64 = 500;
+const PARRY_QTE_STRAY_GRACE_MS: u64 = 250;
+const PARRY_QTE_TAIL_GRACE_MS: u64 = 150;
+const PRACTICE_MIN_WPM: u32 = 20;
+const PRACTICE_MAX_WPM: u32 = 160;
 const PING_COOLDOWN_SECS: u64 = 5;
 const MAX_ACTIVE_ROOMS: usize = 500;
 const MAX_WS_MSG_BYTES: usize = 64 * 1024;
 const EMPTY_GRACE_SECS: u64 = 15;
 const TICK_INTERVAL_MS: u64 = 150;
 const LAP_CHARS: f64 = 150.0;
+
+#[derive(Clone, Debug)]
+struct DuelRoundScore {
+    wpm: u32,
+    accuracy: f64,
+    points_preview: u32,
+    lit_elements: Vec<Element>,
+    clean_chars: bool,
+    finished_prompt: bool,
+}
+
+#[derive(Clone, Debug)]
+struct PendingDuelExchange {
+    active_indices: Vec<usize>,
+    scores: Vec<DuelRoundScore>,
+    f0: Option<FighterState>,
+    f1: Option<FighterState>,
+    defender_slot: usize,
+}
 
 #[derive(Clone, Debug)]
 enum Phase {
@@ -54,6 +81,13 @@ enum Phase {
     Collecting {
         started_at: Instant,
     },
+    DuelParryQte {
+        started_at: Instant,
+        delay_ms: u64,
+        window_ms: u64,
+        defender_id: String,
+        pending: PendingDuelExchange,
+    },
     DuelIntermission {
         started_at: Instant,
         ko: bool,
@@ -69,7 +103,7 @@ impl Phase {
             Phase::Waiting { .. } => "waiting",
             Phase::Countdown { .. } => "countdown",
             Phase::Racing { .. } | Phase::Collecting { .. } => "racing",
-            Phase::DuelIntermission { .. } => "duel_intermission",
+            Phase::DuelParryQte { .. } | Phase::DuelIntermission { .. } => "duel_intermission",
             Phase::Finished { .. } => "finished",
         }
     }
@@ -114,12 +148,14 @@ struct Racer {
     best_round_wpm: u32,
     total_wpm_sum: u32,
     total_acc_sum: f64,
+    total_points_sum: u32,
     rounds_scored: u32,
 }
 
 struct RoomInner {
     code: String,
     is_public: bool,
+    practice_dummy_wpm: Option<u32>,
     duration_secs: u16,
     race_style: String,
     phase: Phase,
@@ -201,6 +237,13 @@ enum ClientMsg {
         #[serde(default)]
         weapon: Option<String>,
     },
+    StartPractice {
+        name: String,
+        cat_id: String,
+        #[serde(default)]
+        weapon: Option<String>,
+        dummy_wpm: u32,
+    },
     UpdateProfile {
         name: String,
         cat_id: String,
@@ -229,6 +272,9 @@ enum ClientMsg {
         current_word: String,
         elapsed_ms: u64,
         keystrokes: Keystrokes,
+    },
+    ParryPress {
+        round: u32,
     },
     Leave,
 }
@@ -304,6 +350,8 @@ enum ServerMsg {
     RoomState {
         code: String,
         is_public: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        is_practice: bool,
         duration_secs: u16,
         race_style: String,
         phase: &'static str,
@@ -325,6 +373,15 @@ enum ServerMsg {
         racers: Vec<TickRacer>,
     },
     RaceEnding,
+    DuelParryQte {
+        round: u32,
+        attacker_id: String,
+        defender_id: String,
+        attacker_weapon: Weapon,
+        lit_elements: Vec<Element>,
+        delay_ms: u64,
+        window_ms: u64,
+    },
     DuelRoundResult {
         round: u32,
         winner_id: Option<String>,
@@ -336,6 +393,8 @@ enum ServerMsg {
         attacker_weapon: Option<Weapon>,
         defender_weapon: Option<Weapon>,
         parried: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        parry_missed: bool,
         amplified: bool,
         lit_elements: Vec<Element>,
         fighters: Vec<DuelFighterResult>,
@@ -457,6 +516,7 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
     to_json(&ServerMsg::RoomState {
         code: inner.code.clone(),
         is_public: inner.is_public,
+        is_practice: inner.practice_dummy_wpm.is_some(),
         duration_secs: inner.duration_secs,
         race_style: inner.race_style.clone(),
         phase: inner.phase.as_str(),
@@ -501,6 +561,7 @@ fn start_countdown_locked(
                 r.best_round_wpm = 0;
                 r.total_wpm_sum = 0;
                 r.total_acc_sum = 0.0;
+                r.total_points_sum = 0;
                 r.rounds_scored = 0;
             }
         }
@@ -527,12 +588,20 @@ fn start_countdown_locked(
         }
         inner.last_results = None;
 
+        let practice_wpm = inner.practice_dummy_wpm;
+        let is_first_round = inner.round == 1;
         for r in inner.racers.iter_mut() {
             r.chars = 0;
             r.wpm = 0;
             r.submitted = None;
             if r.is_bot && !r.spectating {
-                r.bot = Some(bots::new_duel_bot_state(&mut rng));
+                if let Some(target_wpm) = practice_wpm {
+                    r.bot = Some(bots::new_practice_bot_state(target_wpm, &mut rng));
+                } else if is_first_round || r.bot.is_none() {
+                    r.bot = Some(bots::new_duel_bot_state(&mut rng));
+                } else if let Some(ref mut bot) = r.bot {
+                    bots::reset_duel_bot_round(bot, &mut rng);
+                }
             }
         }
         if inner.round == 1 {
@@ -613,6 +682,7 @@ fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
         best_round_wpm: 0,
         total_wpm_sum: 0,
         total_acc_sum: 0.0,
+        total_points_sum: 0,
         rounds_scored: 0,
     });
 }
@@ -749,42 +819,188 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
         .map(|(i, _)| i)
         .collect();
     let dur_secs = inner.duration_secs;
-    let mut scores: Vec<(u32, f64, Vec<Element>, bool, bool)> = Vec::with_capacity(active_indices.len());
+    let mut scores: Vec<DuelRoundScore> = Vec::with_capacity(active_indices.len());
     for &idx in &active_indices {
-        let (wpm, acc, lit, clean_chars, finished_prompt) = {
-            let r = &inner.racers[idx];
-            if let Some(ref sub) = r.submitted {
-                (sub.net_wpm, sub.accuracy, sub.lit_elements.clone(), sub.clean_chars, sub.finished_prompt)
-            } else if let Some(ref bot) = r.bot {
-                let s = bots::finalize_bot_score_with_elapsed(
-                    bot,
-                    round_elapsed_secs.min(f64::from(dur_secs)),
-                );
-                let cap = racer_max_chars(inner, r);
-                let finished = cap > 0 && usize::try_from(r.chars).unwrap_or(0) >= cap;
-                let lit = if r.weapon == Weapon::Staff && !inner.spell_words.is_empty() {
-                    estimate_bot_lit_elements(
-                        &inner.spell_words,
-                        &inner.spell_elements,
-                        usize::try_from(r.chars).unwrap_or(0),
-                        s.accuracy,
-                    )
-                } else {
-                    Vec::new()
-                };
-                (s.net_wpm, s.accuracy, lit, s.accuracy >= 100.0, finished)
+        let r = &inner.racers[idx];
+        let score = if let Some(ref sub) = r.submitted {
+            DuelRoundScore {
+                wpm: sub.net_wpm,
+                accuracy: sub.accuracy,
+                points_preview: sub.points_preview,
+                lit_elements: sub.lit_elements.clone(),
+                clean_chars: sub.clean_chars,
+                finished_prompt: sub.finished_prompt,
+            }
+        } else if let Some(ref bot) = r.bot {
+            let s = bots::finalize_bot_score_with_elapsed(
+                bot,
+                round_elapsed_secs.min(f64::from(dur_secs)),
+            );
+            let cap = racer_max_chars(inner, r);
+            let finished = cap > 0 && usize::try_from(r.chars).unwrap_or(0) >= cap;
+            let lit = if r.weapon == Weapon::Staff && !inner.spell_words.is_empty() {
+                estimate_bot_lit_elements(
+                    &inner.spell_words,
+                    &inner.spell_elements,
+                    usize::try_from(r.chars).unwrap_or(0),
+                    s.accuracy,
+                )
             } else {
-                let mins = round_elapsed_secs.max(1.0) / 60.0;
-                let est = ((f64::from(r.chars) / 5.0) / mins).round() as u32;
-                (est.min(350), 0.0, Vec::new(), false, false)
+                Vec::new()
+            };
+            DuelRoundScore {
+                wpm: s.net_wpm,
+                accuracy: s.accuracy,
+                points_preview: s.points_preview,
+                lit_elements: lit,
+                clean_chars: s.accuracy >= 100.0,
+                finished_prompt: finished,
+            }
+        } else {
+            let mins = round_elapsed_secs.max(1.0) / 60.0;
+            let est = ((f64::from(r.chars) / 5.0) / mins).round() as u32;
+            DuelRoundScore {
+                wpm: est.min(350),
+                accuracy: 0.0,
+                points_preview: 0,
+                lit_elements: Vec::new(),
+                clean_chars: false,
+                finished_prompt: false,
             }
         };
+        scores.push(score);
+    }
+
+    let (mut f0, mut f1) = if active_indices.len() >= 2 {
+        let i0 = active_indices[0];
+        let i1 = active_indices[1];
+        (
+            Some(FighterState {
+                weapon: inner.racers[i0].weapon,
+                hp: inner.racers[i0].hp,
+                iai_armed: inner.racers[i0].iai_armed,
+                hammer_streak: inner.racers[i0].hammer_streak,
+                wpm: scores[0].wpm,
+                accuracy: scores[0].accuracy,
+                lit_elements: scores[0].lit_elements.clone(),
+                clean_chars: scores[0].clean_chars,
+                finished_prompt: scores[0].finished_prompt,
+                parry_success: false,
+            }),
+            Some(FighterState {
+                weapon: inner.racers[i1].weapon,
+                hp: inner.racers[i1].hp,
+                iai_armed: inner.racers[i1].iai_armed,
+                hammer_streak: inner.racers[i1].hammer_streak,
+                wpm: scores[1].wpm,
+                accuracy: scores[1].accuracy,
+                lit_elements: scores[1].lit_elements.clone(),
+                clean_chars: scores[1].clean_chars,
+                finished_prompt: scores[1].finished_prompt,
+                parry_success: false,
+            }),
+        )
+    } else {
+        (None, None)
+    };
+
+    if let (Some(ref mut a), Some(ref mut b)) = (&mut f0, &mut f1) {
+        if let Some((wi, li)) = pick_duel_winner(a, b) {
+            let eligible = if wi == 0 {
+                can_attempt_parry(a, b)
+            } else {
+                can_attempt_parry(b, a)
+            };
+            if eligible {
+                let ai = active_indices[wi];
+                let di = active_indices[li];
+                let mut rng = rand::thread_rng();
+                if inner.racers[di].is_bot {
+                    let chance = inner.racers[di]
+                        .bot
+                        .as_ref()
+                        .map(bots::duel_bot_parry_chance)
+                        .unwrap_or(50);
+                    let ok = rng.gen_range(0..100) < chance;
+                    if li == 0 {
+                        a.parry_success = ok;
+                    } else {
+                        b.parry_success = ok;
+                    }
+                } else {
+                    let delay_ms = rng.gen_range(PARRY_QTE_DELAY_MIN_MS..=PARRY_QTE_DELAY_MAX_MS);
+                    let attacker_id = inner.racers[ai].id.clone();
+                    let defender_id = inner.racers[di].id.clone();
+                    let attacker_weapon = inner.racers[ai].weapon;
+                    let lit_elements = if attacker_weapon == Weapon::Staff {
+                        scores[wi].lit_elements.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    let round = inner.round;
+                    let pending = PendingDuelExchange {
+                        active_indices,
+                        scores,
+                        f0,
+                        f1,
+                        defender_slot: li,
+                    };
+                    inner.phase = Phase::DuelParryQte {
+                        started_at: now,
+                        delay_ms,
+                        window_ms: PARRY_QTE_WINDOW_MS,
+                        defender_id: defender_id.clone(),
+                        pending,
+                    };
+                    return to_json(&ServerMsg::DuelParryQte {
+                        round,
+                        attacker_id,
+                        defender_id,
+                        attacker_weapon,
+                        lit_elements,
+                        delay_ms,
+                        window_ms: PARRY_QTE_WINDOW_MS,
+                    });
+                }
+            }
+        }
+    }
+
+    finish_duel_round_locked(
+        inner,
+        now,
+        PendingDuelExchange {
+            active_indices,
+            scores,
+            f0,
+            f1,
+            defender_slot: 0,
+        },
+        false,
+    )
+}
+
+fn finish_duel_round_locked(
+    inner: &mut RoomInner,
+    now: Instant,
+    pending: PendingDuelExchange,
+    parry_missed: bool,
+) -> String {
+    let PendingDuelExchange {
+        active_indices,
+        scores,
+        f0,
+        f1,
+        ..
+    } = pending;
+
+    for (&idx, sc) in active_indices.iter().zip(scores.iter()) {
         let r = &mut inner.racers[idx];
         r.rounds_scored += 1;
-        r.total_wpm_sum = r.total_wpm_sum.saturating_add(wpm);
-        r.total_acc_sum += acc;
-        r.best_round_wpm = r.best_round_wpm.max(wpm);
-        scores.push((wpm, acc, lit, clean_chars, finished_prompt));
+        r.total_wpm_sum = r.total_wpm_sum.saturating_add(sc.wpm);
+        r.total_acc_sum += sc.accuracy;
+        r.total_points_sum = r.total_points_sum.saturating_add(sc.points_preview);
+        r.best_round_wpm = r.best_round_wpm.max(sc.wpm);
     }
 
     let mut winner_id: Option<String> = None;
@@ -798,34 +1014,8 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
     let mut amplified = false;
     let mut lit_elements: Vec<Element> = Vec::new();
 
-    if active_indices.len() >= 2 {
-        let i0 = active_indices[0];
-        let i1 = active_indices[1];
-        let f0 = FighterState {
-            weapon: inner.racers[i0].weapon,
-            hp: inner.racers[i0].hp,
-            iai_armed: inner.racers[i0].iai_armed,
-            hammer_streak: inner.racers[i0].hammer_streak,
-            wpm: scores[0].0,
-            accuracy: scores[0].1,
-            lit_elements: scores[0].2.clone(),
-            clean_chars: scores[0].3,
-            finished_prompt: scores[0].4,
-            parry_success: true,
-        };
-        let f1 = FighterState {
-            weapon: inner.racers[i1].weapon,
-            hp: inner.racers[i1].hp,
-            iai_armed: inner.racers[i1].iai_armed,
-            hammer_streak: inner.racers[i1].hammer_streak,
-            wpm: scores[1].0,
-            accuracy: scores[1].1,
-            lit_elements: scores[1].2.clone(),
-            clean_chars: scores[1].3,
-            finished_prompt: scores[1].4,
-            parry_success: true,
-        };
-        let out = resolve_exchange(&f0, &f1);
+    if let (Some(ref a), Some(ref b)) = (f0, f1) {
+        let out = resolve_exchange(a, b);
         attack_kind = out.attack_kind;
         damage = out.damage;
         crit = out.crit;
@@ -856,7 +1046,7 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
     let fighters: Vec<DuelFighterResult> = active_indices
         .iter()
         .zip(scores.iter())
-        .map(|(&idx, (wpm, acc, _, _, _))| {
+        .map(|(&idx, sc)| {
             let r = &inner.racers[idx];
             DuelFighterResult {
                 id: r.id.clone(),
@@ -867,8 +1057,8 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 hammer_streak: r.hammer_streak,
                 hp: r.hp,
                 max_hp: DUEL_MAX_HP,
-                net_wpm: *wpm,
-                accuracy: (*acc * 10.0).round() / 10.0,
+                net_wpm: sc.wpm,
+                accuracy: (sc.accuracy * 10.0).round() / 10.0,
             }
         })
         .collect();
@@ -885,6 +1075,7 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
         attacker_weapon,
         defender_weapon,
         parried,
+        parry_missed,
         amplified,
         lit_elements,
         fighters,
@@ -907,11 +1098,7 @@ fn finalize_duel_match_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> S
             } else {
                 0.0
             };
-            let base_pts = if avg_wpm == 0 || avg_acc < 50.0 {
-                0
-            } else {
-                (f64::from(avg_wpm) * (avg_acc / 100.0)).round().max(1.0) as u32
-            };
+            let base_pts = r.total_points_sum;
             Standing {
                 rank: 0,
                 id: r.id.clone(),
@@ -938,13 +1125,16 @@ fn finalize_duel_match_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> S
             .then_with(|| b.net_wpm.cmp(&a.net_wpm))
     });
 
+    let is_practice = inner.practice_dummy_wpm.is_some();
     let today_days = db::utc_days_now();
     for (idx, s) in standings.iter_mut().enumerate() {
         s.rank = idx + 1;
-        if s.rank == 1 && s.hp > 0 {
-            s.points_preview = s.points_preview.saturating_add(30);
-        } else if s.rounds_won > 0 {
-            s.points_preview = s.points_preview.saturating_add(10);
+        if !is_practice {
+            if s.rank == 1 && s.hp > 0 {
+                s.points_preview = s.points_preview.saturating_add(30);
+            } else if s.rounds_won > 0 {
+                s.points_preview = s.points_preview.saturating_add(10);
+            }
         }
         if !s.is_bot && s.net_wpm > 0 {
             if let Some(racer) = inner.racers.iter().find(|r| r.id == s.id) {
@@ -953,8 +1143,8 @@ fn finalize_duel_match_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> S
                         pid,
                         s.points_preview,
                         db::RunLogInput {
-                            source: "battle",
-                            mode: Some("duel"),
+                            source: if is_practice { "solo" } else { "battle" },
+                            mode: Some(if is_practice { "train" } else { "duel" }),
                             duration_secs: 0,
                             net_wpm: s.net_wpm,
                             raw_wpm: s.raw_wpm.max(s.net_wpm),
@@ -1006,6 +1196,30 @@ impl Room {
         };
 
         let connected_humans = inner.racers.iter().filter(|r| !r.is_bot && r.connected).count();
+
+        if let Phase::DuelParryQte {
+            started_at,
+            delay_ms,
+            window_ms,
+            ..
+        } = inner.phase
+        {
+            if connected_humans == 0 {
+                action.prune_room = true;
+                return action;
+            }
+            let elapsed_ms = now.saturating_duration_since(started_at).as_millis() as u64;
+            if elapsed_ms > delay_ms + window_ms + PARRY_QTE_TAIL_GRACE_MS {
+                if let Phase::DuelParryQte { pending, .. } =
+                    std::mem::replace(&mut inner.phase, Phase::Finished { empty_since: None })
+                {
+                    action
+                        .broadcasts
+                        .push(finish_duel_round_locked(&mut inner, now, pending, true));
+                }
+            }
+            return action;
+        }
 
         match inner.phase.clone() {
             Phase::Waiting {
@@ -1189,6 +1403,7 @@ impl Room {
                     }
                 }
             }
+            Phase::DuelParryQte { .. } => unreachable!("handled before phase clone"),
             Phase::DuelIntermission { started_at, ko } => {
                 if connected_humans == 0 {
                     action.prune_room = true;
@@ -1347,6 +1562,7 @@ impl RoomHub {
             inner: Mutex::new(RoomInner {
                 code: code.clone(),
                 is_public,
+                practice_dummy_wpm: None,
                 duration_secs,
                 race_style: race_style.clone(),
                 phase: Phase::Waiting {
@@ -1542,6 +1758,65 @@ impl RoomHub {
         ))
     }
 
+    pub fn start_practice(
+        self: &Arc<Self>,
+        player_id: Option<String>,
+        name: &str,
+        cat_id: &str,
+        weapon: Option<&str>,
+        dummy_wpm: u32,
+        spawn_ticker: bool,
+    ) -> JoinResult {
+        let clamped_wpm = dummy_wpm.clamp(PRACTICE_MIN_WPM, PRACTICE_MAX_WPM);
+        let (safe_cat, hat_id, necklace_id) = self.resolve_human_cat(player_id.as_deref(), cat_id);
+        let now = Instant::now();
+        let (code, room) = {
+            let mut hub = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            self.create_room_locked(&mut hub, false, DUEL_ROUND_SECS, "duel".to_string(), now)?
+        };
+        let rx = room.tx.subscribe();
+        let (racer_id, state_msg) = {
+            let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.practice_dummy_wpm = Some(clamped_wpm);
+            let id = add_human_locked(
+                &mut inner,
+                player_id,
+                name,
+                &safe_cat,
+                hat_id,
+                necklace_id,
+                Weapon::from_opt(weapon),
+                true,
+            );
+            inner.host_id = Some(id.clone());
+            spawn_bot_locked(&mut inner, false);
+            if let Some(dummy) = inner.racers.last_mut() {
+                dummy.name = "DummyBot".to_string();
+                dummy.weapon = Weapon::Sword;
+                let mut rng = rand::thread_rng();
+                dummy.bot = Some(bots::new_practice_bot_state(clamped_wpm, &mut rng));
+            }
+            let msg = start_countdown_locked(
+                &mut inner,
+                now,
+                &self.word_pool,
+                &self.quote_pool,
+                &self.spell_pool,
+                self.countdown_secs,
+            );
+            (id, msg)
+        };
+        if spawn_ticker {
+            self.spawn_ticker(code, Arc::clone(&room));
+        }
+        Ok((
+            room,
+            racer_id.clone(),
+            rx,
+            vec![to_json(&ServerMsg::Welcome { you_id: racer_id }), state_msg],
+        ))
+    }
+
     pub fn join_private(
         self: &Arc<Self>,
         raw_code: &str,
@@ -1560,7 +1835,7 @@ impl RoomHub {
 
         let now = Instant::now();
         let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.is_public {
+        if inner.is_public || inner.practice_dummy_wpm.is_some() {
             return Err("room not found or expired");
         }
         match inner.phase {
@@ -1653,6 +1928,7 @@ impl RoomHub {
         let mut bcasts: Vec<String> = Vec::new();
 
         let is_public = inner.is_public;
+        let is_practice = inner.practice_dummy_wpm.is_some();
         let duration_secs = inner.duration_secs;
         let race_style = inner.race_style.clone();
         if remaining_humans == 0 {
@@ -1671,7 +1947,11 @@ impl RoomHub {
                 Phase::Finished {
                     ref mut empty_since,
                 } => {
-                    *empty_since = Some(now);
+                    if is_practice {
+                        prune_now = true;
+                    } else {
+                        *empty_since = Some(now);
+                    }
                 }
                 _ => {
                     prune_now = true;
@@ -1684,6 +1964,7 @@ impl RoomHub {
                 Phase::Countdown { .. }
                     | Phase::Racing { .. }
                     | Phase::Collecting { .. }
+                    | Phase::DuelParryQte { .. }
                     | Phase::DuelIntermission { .. }
             )
         {
@@ -1936,6 +2217,7 @@ impl RoomHub {
                         r.best_round_wpm = 0;
                         r.total_wpm_sum = 0;
                         r.total_acc_sum = 0.0;
+                        r.total_points_sum = 0;
                         r.rounds_scored = 0;
                     }
                     inner.round = 0;
@@ -1944,11 +2226,22 @@ impl RoomHub {
                     inner.spell_elements.clear();
                     inner.spell_max_chars = 0;
                     inner.last_results = None;
-                    inner.phase = Phase::Waiting {
-                        wait_deadline: None,
-                        empty_since: None,
-                    };
-                    bcast = Some(room_state_json(&inner, now));
+                    if inner.practice_dummy_wpm.is_some() {
+                        bcast = Some(start_countdown_locked(
+                            &mut inner,
+                            now,
+                            &self.word_pool,
+                            &self.quote_pool,
+                            &self.spell_pool,
+                            self.countdown_secs,
+                        ));
+                    } else {
+                        inner.phase = Phase::Waiting {
+                            wait_deadline: None,
+                            empty_since: None,
+                        };
+                        bcast = Some(room_state_json(&inner, now));
+                    }
                 }
             }
             ClientMsg::Progress { chars, wpm } => {
@@ -2062,6 +2355,39 @@ impl RoomHub {
                     }
                 }
             }
+            ClientMsg::ParryPress { round } => {
+                let qte_info = match inner.phase {
+                    Phase::DuelParryQte {
+                        started_at,
+                        delay_ms,
+                        window_ms,
+                        ref defender_id,
+                        ..
+                    } if inner.round == round && defender_id == racer_id => {
+                        Some((started_at, delay_ms, window_ms))
+                    }
+                    _ => None,
+                };
+                if let Some((started_at, delay_ms, window_ms)) = qte_info {
+                    let elapsed_ms = now.saturating_duration_since(started_at).as_millis() as u64;
+                    if elapsed_ms >= PARRY_QTE_STRAY_GRACE_MS {
+                        let parry_ok =
+                            elapsed_ms >= delay_ms && elapsed_ms <= delay_ms + window_ms + PARRY_QTE_TAIL_GRACE_MS;
+                        if let Phase::DuelParryQte { mut pending, .. } =
+                            std::mem::replace(&mut inner.phase, Phase::Finished { empty_since: None })
+                        {
+                            if pending.defender_slot == 0 {
+                                if let Some(ref mut f) = pending.f0 {
+                                    f.parry_success = parry_ok;
+                                }
+                            } else if let Some(ref mut f) = pending.f1 {
+                                f.parry_success = parry_ok;
+                            }
+                            bcast = Some(finish_duel_round_locked(&mut inner, now, pending, !parry_ok));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
 
@@ -2112,6 +2438,7 @@ fn add_human_locked(
         best_round_wpm: 0,
         total_wpm_sum: 0,
         total_acc_sum: 0.0,
+        total_points_sum: 0,
         rounds_scored: 0,
     });
     id
@@ -2189,6 +2516,19 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Opti
                                         }
                                     }
                                 }
+                                ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
+                                    hub.leave_room(room, racer_id);
+                                    current = None;
+                                    match hub.start_practice(player_id.clone(), &name, &cat_id, weapon.as_deref(), dummy_wpm, true) {
+                                        Ok((r, id, new_rx, init)) => {
+                                            for m in init { let _ = socket.send(Message::Text(m.into())).await; }
+                                            current = Some((r, id, new_rx));
+                                        }
+                                        Err(e) => {
+                                            let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: e.into() }).into())).await;
+                                        }
+                                    }
+                                }
                                 other => {
                                     if let Some(err_json) = hub.handle_room_action(room, racer_id, other) {
                                         let _ = socket.send(Message::Text(err_json.into())).await;
@@ -2252,6 +2592,9 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<RoomHub>, player_id: Opti
                         } => hub.create_private(duration_secs, player_id.clone(), &name, &cat_id, race_style.as_deref(), weapon.as_deref(), true),
                         ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
                             hub.join_private(&code, player_id.clone(), &name, &cat_id, weapon.as_deref())
+                        }
+                        ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
+                            hub.start_practice(player_id.clone(), &name, &cat_id, weapon.as_deref(), dummy_wpm, true)
                         }
                         ClientMsg::Leave => continue,
                         _ => Err("join or create a room first"),
@@ -2972,5 +3315,410 @@ mod tests {
         let after = room.inner.lock().unwrap().racers[0].submitted.clone().unwrap();
         assert_eq!(after.net_wpm, first.net_wpm);
         assert!(after.lit_elements.is_empty());
+    }
+
+    #[test]
+    fn duel_parry_qte_timing_anti_mash_forfeit_and_no_double_count() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, p1, mut rx, _) = hub
+            .create_private(10, None, "SwordCat", "mochi", Some("duel"), Some("sword"), false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "BladeCat", "mochi", Some("katana")).unwrap();
+        hub.handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true });
+        hub.handle_room_action(&room, &p1, ClientMsg::StartRace);
+        room.tick(
+            Instant::now() + Duration::from_secs(4),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        while rx.try_recv().is_ok() {}
+
+        // Early finish: p1 5s (fast), p2 9s (slower, 100% clean, finished_prompt=true) -> enters DuelParryQte
+        let qw = room.inner.lock().unwrap().words.clone();
+        let qchars: u32 = qw.iter().map(|w| w.len() as u32).sum::<u32>() + (qw.len() as u32 - 1);
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: qw.clone(),
+                current_word: String::new(),
+                elapsed_ms: 5_000,
+                keystrokes: Keystrokes { correct: qchars, incorrect: 0 },
+            },
+        );
+        hub.handle_room_action(
+            &room,
+            &p2,
+            ClientMsg::Submit {
+                completed_words: qw.clone(),
+                current_word: String::new(),
+                elapsed_ms: 9_000,
+                keystrokes: Keystrokes { correct: qchars, incorrect: 0 },
+            },
+        );
+        let qte_msg = rx.try_recv().unwrap();
+        assert!(qte_msg.contains("\"type\":\"duel_parry_qte\""), "got: {qte_msg}");
+        let (delay_ms, window_ms) = {
+            let inner = room.inner.lock().unwrap();
+            assert_eq!(inner.phase.as_str(), "duel_intermission");
+            assert_eq!(inner.racers[0].rounds_scored, 0);
+            assert_eq!(inner.racers[1].rounds_scored, 0);
+            match inner.phase {
+                Phase::DuelParryQte { delay_ms, window_ms, ref defender_id, .. } => {
+                    assert!((600..=1_200).contains(&delay_ms));
+                    assert_eq!(window_ms, 500);
+                    assert_eq!(defender_id, &p2);
+                    (delay_ms, window_ms)
+                }
+                ref other => panic!("expected DuelParryQte, got {other:?}"),
+            }
+        };
+
+        // Wrong sender, wrong round, and stray press (<250ms) are ignored
+        hub.handle_room_action(&room, &p1, ClientMsg::ParryPress { round: 1 });
+        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 2 });
+        {
+            let mut inner = room.inner.lock().unwrap();
+            if let Phase::DuelParryQte { ref mut started_at, .. } = inner.phase {
+                *started_at = Instant::now() - Duration::from_millis(100);
+            }
+        }
+        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
+        assert!(matches!(room.inner.lock().unwrap().phase, Phase::DuelParryQte { .. }));
+        assert!(rx.try_recv().is_err());
+
+        // Follow-up press inside window succeeds with no double-counting
+        {
+            let mut inner = room.inner.lock().unwrap();
+            if let Phase::DuelParryQte { ref mut started_at, .. } = inner.phase {
+                *started_at = Instant::now() - Duration::from_millis(delay_ms + 100);
+            }
+        }
+        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
+        let res_msg = rx.try_recv().unwrap();
+        assert!(res_msg.contains("\"type\":\"duel_round_result\""), "got: {res_msg}");
+        assert!(res_msg.contains("\"parried\":true"));
+        assert!(!res_msg.contains("\"parry_missed\":true"));
+        assert!(res_msg.contains("\"damage\":0"));
+        {
+            let inner = room.inner.lock().unwrap();
+            assert!(inner.racers[1].iai_armed);
+            assert_eq!(inner.racers[0].rounds_scored, 1);
+            assert_eq!(inner.racers[1].rounds_scored, 1);
+        }
+        // Duplicate press ignored
+        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
+        assert!(rx.try_recv().is_err());
+
+        // Round 2: early press (350ms, between 250 and delay_ms) whiffs immediately
+        room.tick(
+            Instant::now() + Duration::from_secs(3),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        room.tick(
+            Instant::now() + Duration::from_secs(7),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        while rx.try_recv().is_ok() {}
+        let qw2 = room.inner.lock().unwrap().words.clone();
+        let qchars2: u32 = qw2.iter().map(|w| w.len() as u32).sum::<u32>() + (qw2.len() as u32 - 1);
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: qw2.clone(),
+                current_word: String::new(),
+                elapsed_ms: 5_000,
+                keystrokes: Keystrokes { correct: qchars2, incorrect: 0 },
+            },
+        );
+        hub.handle_room_action(
+            &room,
+            &p2,
+            ClientMsg::Submit {
+                completed_words: qw2,
+                current_word: String::new(),
+                elapsed_ms: 9_000,
+                keystrokes: Keystrokes { correct: qchars2, incorrect: 0 },
+            },
+        );
+        let _ = rx.try_recv().unwrap(); // duel_parry_qte
+        {
+            let mut inner = room.inner.lock().unwrap();
+            if let Phase::DuelParryQte { ref mut started_at, .. } = inner.phase {
+                *started_at = Instant::now() - Duration::from_millis(350);
+            }
+        }
+        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 2 });
+        let whiff_msg = rx.try_recv().unwrap();
+        assert!(whiff_msg.contains("\"parried\":false"));
+        assert!(whiff_msg.contains("\"parry_missed\":true"));
+        assert!(room.inner.lock().unwrap().racers[1].hp < DUEL_MAX_HP);
+        assert!(!room.inner.lock().unwrap().racers[1].iai_armed);
+
+        // Round 3: timeout in Room::tick resolves with parry_missed = true
+        room.tick(
+            Instant::now() + Duration::from_secs(3),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        room.tick(
+            Instant::now() + Duration::from_secs(7),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        while rx.try_recv().is_ok() {}
+        let qw3 = room.inner.lock().unwrap().words.clone();
+        let qchars3: u32 = qw3.iter().map(|w| w.len() as u32).sum::<u32>() + (qw3.len() as u32 - 1);
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: qw3.clone(),
+                current_word: String::new(),
+                elapsed_ms: 5_000,
+                keystrokes: Keystrokes { correct: qchars3, incorrect: 1 },
+            },
+        );
+        hub.handle_room_action(
+            &room,
+            &p2,
+            ClientMsg::Submit {
+                completed_words: qw3,
+                current_word: String::new(),
+                elapsed_ms: 9_000,
+                keystrokes: Keystrokes { correct: qchars3, incorrect: 0 },
+            },
+        );
+        let _ = rx.try_recv().unwrap();
+        let delay3 = match room.inner.lock().unwrap().phase {
+            Phase::DuelParryQte { delay_ms, .. } => delay_ms,
+            _ => panic!("expected DuelParryQte"),
+        };
+        let t_timeout = Instant::now() + Duration::from_millis(delay3 + window_ms + 200);
+        let act = room.tick(
+            t_timeout,
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        assert!(act.broadcasts[0].contains("\"parry_missed\":true"));
+        assert!(act.broadcasts[0].contains("\"parried\":false"));
+
+        // Disconnect forfeit during DuelParryQte
+        room.inner.lock().unwrap().racers[1].hp = 3;
+        room.tick(
+            t_timeout + Duration::from_secs(3),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        room.tick(
+            t_timeout + Duration::from_secs(7),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        let qw4 = room.inner.lock().unwrap().words.clone();
+        let qchars4: u32 = qw4.iter().map(|w| w.len() as u32).sum::<u32>() + (qw4.len() as u32 - 1);
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: qw4.clone(),
+                current_word: String::new(),
+                elapsed_ms: 5_000,
+                keystrokes: Keystrokes { correct: qchars4, incorrect: 0 },
+            },
+        );
+        hub.handle_room_action(
+            &room,
+            &p2,
+            ClientMsg::Submit {
+                completed_words: qw4,
+                current_word: String::new(),
+                elapsed_ms: 9_000,
+                keystrokes: Keystrokes { correct: qchars4, incorrect: 0 },
+            },
+        );
+        assert!(matches!(room.inner.lock().unwrap().phase, Phase::DuelParryQte { .. }));
+        while rx.try_recv().is_ok() {}
+        hub.leave_room(&room, &p2);
+        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 0);
+        let mut saw_results = false;
+        while let Ok(m) = rx.try_recv() {
+            if m.contains("\"type\":\"race_results\"") {
+                saw_results = true;
+            }
+        }
+        assert!(saw_results);
+
+        // Bot Katana defender skips QTE, preserves base_wpm across round 2, and 0-human QTE prunes
+        let (rbot, pb, _, _) = hub
+            .create_private(10, None, "Hero", "mochi", Some("duel"), Some("sword"), false)
+            .unwrap();
+        hub.handle_room_action(&rbot, &pb, ClientMsg::AddBot);
+        hub.handle_room_action(&rbot, &pb, ClientMsg::StartRace);
+        let orig_bot_wpm = rbot.inner.lock().unwrap().racers[1].bot.as_ref().unwrap().base_wpm;
+        {
+            let mut inner = rbot.inner.lock().unwrap();
+            inner.racers[1].weapon = Weapon::Katana;
+            inner.racers[0].submitted = Some(SubmittedScore {
+                net_wpm: 80, raw_wpm: 80, accuracy: 95.0, laps: 0.0,
+                points_preview: 20, lit_elements: Vec::new(), clean_chars: true, finished_prompt: false,
+            });
+            inner.racers[1].submitted = Some(SubmittedScore {
+                net_wpm: 50, raw_wpm: 50, accuracy: 100.0, laps: 0.0,
+                points_preview: 16, lit_elements: Vec::new(), clean_chars: true, finished_prompt: false,
+            });
+            let out = resolve_duel_round_locked(&mut inner, Instant::now(), 10.0);
+            assert!(out.contains("\"type\":\"duel_round_result\""));
+            assert!(!out.contains("\"parry_missed\":true"));
+            inner.round += 1;
+            let _ = start_countdown_locked(
+                &mut inner, Instant::now(), &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3,
+            );
+            assert_eq!(inner.racers[1].bot.as_ref().unwrap().base_wpm, orig_bot_wpm);
+            // Force 0 connected humans inside DuelParryQte -> prune_room
+            inner.racers[0].connected = false;
+            inner.phase = Phase::DuelParryQte {
+                started_at: Instant::now(),
+                delay_ms: 800,
+                window_ms: 500,
+                defender_id: pb.clone(),
+                pending: PendingDuelExchange {
+                    active_indices: Vec::new(),
+                    scores: Vec::new(),
+                    f0: None,
+                    f1: None,
+                    defender_slot: 0,
+                },
+            };
+        }
+        let prune_act = rbot.tick(
+            Instant::now(), &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db,
+        );
+        assert!(prune_act.prune_room);
+    }
+
+    #[test]
+    fn practice_room_clamps_wpm_blocks_join_awards_base_points_only_and_prunes() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, _) = db.create_guest().unwrap();
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+
+        let (low_room, low_id, _, _) = hub
+            .start_practice(None, "Trainee", "mochi", Some("katana"), 5, false)
+            .unwrap();
+        let low_wpm = low_room.inner.lock().unwrap().racers[1].bot.as_ref().unwrap().base_wpm;
+        assert!((low_wpm - 20.0 / bots::BOT_HESITATION_FACTOR).abs() < 0.01);
+        hub.leave_room(&low_room, &low_id);
+
+        let (room, p1, mut rx, init) = hub
+            .start_practice(Some(pid.clone()), "Trainee", "mochi", Some("sword"), 999, false)
+            .unwrap();
+        assert!(init[1].contains("\"is_practice\":true"));
+        let code = {
+            let inner = room.inner.lock().unwrap();
+            assert_eq!(inner.phase.as_str(), "countdown");
+            assert_eq!(inner.racers[1].name, "DummyBot");
+            assert_eq!(inner.racers[1].weapon, Weapon::Sword);
+            let bw = inner.racers[1].bot.as_ref().unwrap().base_wpm;
+            assert!((bw - 160.0 / bots::BOT_HESITATION_FACTOR).abs() < 0.01);
+            inner.code.clone()
+        };
+        assert_eq!(
+            hub.join_private(&code, None, "Intruder", "mochi", None).err(),
+            Some("room not found or expired")
+        );
+
+        // Score 1 round, KO dummy (1 HP), verify round 2 dummy speed stays clamped at 160
+        let before_pts = db.get_profile(&pid, db::utc_days_now()).unwrap().points;
+        {
+            let mut inner = room.inner.lock().unwrap();
+            inner.round = 2;
+            let _ = start_countdown_locked(
+                &mut inner, Instant::now(), &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3,
+            );
+            let bw2 = inner.racers[1].bot.as_ref().unwrap().base_wpm;
+            assert!((bw2 - 160.0 / bots::BOT_HESITATION_FACTOR).abs() < 0.01);
+            inner.racers[0].total_points_sum = 100;
+            inner.racers[0].total_wpm_sum = 80;
+            inner.racers[0].total_acc_sum = 100.0;
+            inner.racers[0].rounds_scored = 1;
+            inner.racers[0].rounds_won = 1;
+            inner.racers[1].hp = 0;
+            let res_json = finalize_duel_match_locked(&mut inner, Instant::now(), &db);
+            assert!(res_json.contains("\"type\":\"race_results\""));
+        }
+        let after_prof = db.get_profile(&pid, db::utc_days_now()).unwrap();
+        let stats = db.get_stats(&pid, None, Some("solo")).unwrap();
+        assert_eq!(stats.runs.len(), 1);
+        assert_eq!(stats.runs[0].source, "solo");
+        assert_eq!(stats.runs[0].mode.as_deref(), Some("train"));
+        let practice_delta = after_prof.points - before_pts;
+
+        // Compare against identical regular 1v1 duel winner -> exactly +30 more than practice!
+        let (pid2, _) = db.create_guest().unwrap();
+        let before2 = db.get_profile(&pid2, db::utc_days_now()).unwrap().points;
+        let (reg, _, _, _) = hub
+            .create_private(10, Some(pid2.clone()), "Fighter", "mochi", Some("duel"), Some("sword"), false)
+            .unwrap();
+        hub.handle_room_action(&reg, "p1", ClientMsg::AddBot);
+        {
+            let mut inner = reg.inner.lock().unwrap();
+            inner.racers[0].total_points_sum = 100;
+            inner.racers[0].total_wpm_sum = 80;
+            inner.racers[0].total_acc_sum = 100.0;
+            inner.racers[0].rounds_scored = 1;
+            inner.racers[0].rounds_won = 1;
+            inner.racers[1].hp = 0;
+            let _ = finalize_duel_match_locked(&mut inner, Instant::now(), &db);
+        }
+        let after2 = db.get_profile(&pid2, db::utc_days_now()).unwrap().points;
+        assert_eq!((after2 - before2), practice_delta + 30);
+
+        // Rematch on practice room jumps straight to countdown (not waiting)
+        while rx.try_recv().is_ok() {}
+        assert!(hub.handle_room_action(&room, &p1, ClientMsg::Rematch).is_none());
+        assert_eq!(room.inner.lock().unwrap().phase.as_str(), "countdown");
+
+        // Leaving a finished practice room prunes immediately
+        room.inner.lock().unwrap().phase = Phase::Finished { empty_since: None };
+        hub.leave_room(&room, &p1);
+        assert!(!hub.inner.lock().unwrap().rooms.contains_key(&code));
     }
 }
