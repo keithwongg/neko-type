@@ -2241,6 +2241,7 @@ impl Db {
                         let tag = match (dur, mode.as_deref()) {
                             (0, Some("quote")) => "quote",
                             (0, Some("duel")) => "duel",
+                            (0, Some("train")) => "train",
                             (0, _) => "story",
                             (60, _) => "1m",
                             _ => "30s",
@@ -2871,5 +2872,28 @@ mod tests {
         assert_eq!(spent_board.entries[0].nickname, "ShopCat");
         assert_eq!(spent_board.entries[0].value, 230);
         assert_eq!(spent_board.entries[0].secondary, "2 purchases");
+
+        // Solo train PB (duration_secs = 0, mode = Some("train")) labels as "train", not "story"
+        let (p3, _) = db.create_guest().unwrap();
+        db.update_profile(&p3, Some("TrainCat"), None).unwrap();
+        db.credit_run_reward(
+            &p3,
+            90,
+            RunLogInput {
+                source: "solo",
+                mode: Some("train"),
+                duration_secs: 0,
+                net_wpm: 125,
+                raw_wpm: 125,
+                accuracy: 99.0,
+                laps: 0.0,
+                cat_id: None,
+            },
+            today,
+        )
+        .unwrap();
+        let wpm_after = db.get_leaderboard("wpm", "day", Some(&p3), today).unwrap();
+        assert_eq!(wpm_after.entries[0].nickname, "TrainCat");
+        assert_eq!(wpm_after.entries[0].secondary, "99.0% acc · train");
     }
 }
