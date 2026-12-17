@@ -129,8 +129,20 @@ fn with_optional_cookie<T: Serialize>(body: T, cookie: Option<HeaderValue>) -> R
     res
 }
 
-pub async fn get_catalog() -> Json<catalog::CatalogPayload> {
-    Json(catalog::full_catalog())
+#[derive(Serialize)]
+pub struct CatalogResponse {
+    #[serde(flatten)]
+    catalog: catalog::CatalogPayload,
+    events: Vec<db::EventStatus>,
+}
+
+pub async fn get_catalog(State(db): State<Arc<Db>>) -> Json<CatalogResponse> {
+    let mut catalog = catalog::full_catalog();
+    let events = db.list_events(None, false);
+    let active_unclaimed = catalog::active_event()
+        .filter(|ev| events.iter().any(|s| s.id == ev.id && s.claimed_by.is_none()));
+    catalog.gacha.rates = catalog::gacha_rates_for_event(active_unclaimed);
+    Json(CatalogResponse { catalog, events })
 }
 
 pub async fn get_profile(
@@ -274,6 +286,8 @@ pub async fn post_logout(State(db): State<Arc<Db>>, headers: HeaderMap) -> Respo
 #[derive(Deserialize)]
 pub struct GachaPullRequest {
     count: u8,
+    #[serde(default)]
+    expected_event_id: Option<String>,
 }
 
 pub async fn post_gacha_pull(
@@ -283,7 +297,7 @@ pub async fn post_gacha_pull(
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
     let (pid, cookie) = ensure_player(&db, &headers)?;
     let res = db
-        .pull_gacha(&pid, req.count)
+        .pull_gacha_with_event(&pid, req.count, req.expected_event_id.as_deref())
         .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
     Ok(with_optional_cookie(res, cookie))
 }
@@ -847,5 +861,92 @@ mod tests {
             serde_json::from_slice(&to_bytes(restore_res.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert_eq!(restore_body["mode"], "restored");
         assert_eq!(restore_body["profile"]["nickname"], "MochiHero");
+    }
+
+    #[tokio::test]
+    async fn api_catalog_and_leaderboard_reflect_event_lifecycle() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+
+        let before_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/catalog").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(before_res.status(), StatusCode::OK);
+        let before: serde_json::Value =
+            serde_json::from_slice(&to_bytes(before_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(before["events"][0]["id"], "xmas-2026");
+        assert!(before["events"][0]["claimed_by"].is_null());
+        assert_eq!(before["gacha"]["rates"]["common"], 64.89);
+        assert_eq!(before["gacha"]["rates"]["event"], 0.1);
+
+        let (p1, tok1) = db.create_guest().unwrap();
+        db.update_profile(&p1, Some("Alice"), None).unwrap();
+        let mut rng = StdRng::seed_from_u64(99);
+        db.pull_gacha_inner(&p1, 1, None, db::unix_secs_now(), Some(10_000), &mut rng, || {})
+            .unwrap();
+
+        let after_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/catalog").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let after: serde_json::Value =
+            serde_json::from_slice(&to_bytes(after_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let cb = &after["events"][0]["claimed_by"];
+        assert_eq!(cb["nickname"], "Alice");
+        assert!(cb.get("player_id").is_none());
+        assert!(cb.get("is_you").is_none());
+        assert_eq!(after["gacha"]["rates"]["common"], 64.99);
+        assert!(after["gacha"]["rates"].get("event").is_none());
+
+        let lb_me_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/leaderboard")
+                    .header(COOKIE, format!("{SESSION_COOKIE}={tok1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let lb_me: serde_json::Value =
+            serde_json::from_slice(&to_bytes(lb_me_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(lb_me["active_event"]["claimed_by"]["is_you"], true);
+
+        let lb_anon_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/leaderboard").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let lb_anon: serde_json::Value =
+            serde_json::from_slice(&to_bytes(lb_anon_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(lb_anon["active_event"]["claimed_by"]["is_you"], false);
+
+        // /api/gacha/pull accepts optional expected_event_id
+        let (_, tok2) = db.create_guest().unwrap();
+        let pull_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/gacha/pull")
+                    .header(CONTENT_TYPE, "application/json")
+                    .header(COOKIE, format!("{SESSION_COOKIE}={tok2}"))
+                    .body(Body::from(r#"{"count":1,"expected_event_id":"xmas-2026"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pull_res.status(), StatusCode::OK);
     }
 }
