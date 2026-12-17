@@ -481,7 +481,7 @@ body.is-typing .topbar {
 
 .duel-hp-bar {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 2px;
   height: 7px;
 }
@@ -1403,6 +1403,7 @@ body.is-typing .controls-row {
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+  flex: 1;
 }
 
 .roster-name,
@@ -1416,6 +1417,7 @@ body.is-typing .controls-row {
 
 .roster-tags {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 

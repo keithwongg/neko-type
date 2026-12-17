@@ -336,3 +336,63 @@ test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of 
   assert.deepEqual(calls[0][3], [{ index: 1, element: 'fire' }]);
   battle.exit();
 });
+
+test('host promotion during finished phase reveals rematch button for new host', async () => {
+  const env = setupBattleEnv('/room/FIN01');
+  const { createBattleController } = await import('../static/js/battle.js');
+  const battle = createBattleController({
+    typingHost: { clearBattleTyping() {} },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  try {
+    battle.enter({ durationSecs: 10, roomCode: 'FIN01' });
+    const sock = env.getSocket();
+    sock.emit('open');
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p2' }) });
+    const baseState = {
+      type: 'room_state',
+      code: 'FIN01',
+      is_public: false,
+      duration_secs: 10,
+      race_style: 'duel',
+      phase: 'finished',
+      wait_remaining_ms: 0,
+      countdown_secs: 0,
+      round: 2,
+      racers: [
+        { id: 'p1', name: 'Host', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        { id: 'p2', name: 'Guest', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: false, spectating: true, hp: 5, max_hp: 5, connected: true },
+      ],
+    };
+    sock.emit('message', { data: JSON.stringify({ ...baseState, host_id: 'p1' }) });
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'race_results',
+        standings: [{ rank: 1, id: 'p1', name: 'Host', cat_id: 'mochi', is_bot: false, net_wpm: 80, raw_wpm: 80, accuracy: 100, laps: 0, points_preview: 50, connected: true, hp: 5, rounds_won: 2 }],
+      }),
+    });
+    assert.equal(env.getEl('btn-rematch').hidden, true);
+    assert.equal(env.getEl('rematch-wait-note').hidden, false);
+
+    // Host leaves on results screen -> p2 promoted to host
+    sock.emit('message', { data: JSON.stringify({ ...baseState, host_id: 'p2' }) });
+    assert.equal(env.getEl('btn-rematch').hidden, false);
+    assert.equal(env.getEl('rematch-wait-note').hidden, true);
+  } finally {
+    battle.exit();
+  }
+});
+
+test('duel HP bar uses 5 columns and roster tags wrap beside ping button', () => {
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  const hpBlock = css.match(/\.duel-hp-bar\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(!hpBlock.includes('repeat(10'), '.duel-hp-bar must not keep 10 columns');
+  assert.match(hpBlock, /repeat\(5,\s*1fr\)|grid-auto-flow:\s*column/);
+  const tagsBlock = css.match(/\.roster-tags\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(tagsBlock, /flex-wrap:\s*wrap/);
+  const metaBlock = css.match(/\.roster-meta\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(metaBlock, /flex:\s*1/);
+});

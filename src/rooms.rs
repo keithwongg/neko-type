@@ -1641,7 +1641,7 @@ impl RoomHub {
         let remaining_humans = inner.racers.iter().filter(|r| !r.is_bot && r.connected).count();
         let mut clear_public: Option<(u16, String)> = None;
         let mut prune_now = false;
-        let mut bcast: Option<String> = None;
+        let mut bcasts: Vec<String> = Vec::new();
 
         let is_public = inner.is_public;
         let duration_secs = inner.duration_secs;
@@ -1681,7 +1681,9 @@ impl RoomHub {
             if let Some(left) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
                 left.hp = 0;
             }
-            bcast = Some(finalize_duel_match_locked(&mut inner, now, &self.db));
+            let res_msg = finalize_duel_match_locked(&mut inner, now, &self.db);
+            bcasts.push(room_state_json(&inner, now));
+            bcasts.push(res_msg);
         } else if matches!(inner.phase, Phase::Collecting { .. }) {
             let all_submitted = inner
                 .racers
@@ -1689,16 +1691,27 @@ impl RoomHub {
                 .filter(|r| !r.spectating && !r.is_bot && r.connected)
                 .all(|r| r.submitted.is_some());
             if all_submitted {
-                bcast = Some(finalize_race_locked(&mut inner, now, &self.db));
+                if inner.is_duel() {
+                    let dur = f64::from(inner.duration_secs);
+                    let round_msg = resolve_duel_round_locked(&mut inner, now, dur);
+                    bcasts.push(round_msg);
+                    bcasts.push(room_state_json(&inner, now));
+                } else {
+                    let res_msg = finalize_race_locked(&mut inner, now, &self.db);
+                    bcasts.push(room_state_json(&inner, now));
+                    bcasts.push(res_msg);
+                }
+            } else {
+                bcasts.push(room_state_json(&inner, now));
             }
         } else {
-            bcast = Some(room_state_json(&inner, now));
+            bcasts.push(room_state_json(&inner, now));
         }
 
         let code = inner.code.clone();
         drop(inner);
 
-        if let Some(msg) = bcast {
+        for msg in bcasts {
             let _ = room.tx.send(msg);
         }
         if clear_public.is_some() || prune_now {
@@ -1954,7 +1967,7 @@ impl RoomHub {
                     let sender_weapon = inner
                         .racers
                         .iter()
-                        .find(|r| r.id == racer_id && !r.spectating)
+                        .find(|r| r.id == racer_id && !r.spectating && r.submitted.is_none())
                         .map(|r| r.weapon);
                     if let Some(weapon) = sender_weapon {
                         let is_staff_spell =
@@ -1981,29 +1994,23 @@ impl RoomHub {
                         } else {
                             &inner.words
                         };
-                        let scored = match runs::score_run(target_words, inner.duration_secs, &req) {
-                            Ok(res) => SubmittedScore {
-                                net_wpm: res.net_wpm,
-                                raw_wpm: res.raw_wpm,
-                                accuracy: res.accuracy,
-                                laps: res.laps,
-                                points_preview: res.points_preview,
-                                lit_elements,
-                            },
-                            Err(err_msg) => {
-                                direct_err = Some(err_msg.to_string());
-                                SubmittedScore {
-                                    net_wpm: 0,
-                                    raw_wpm: 0,
-                                    accuracy: 0.0,
-                                    laps: 0.0,
-                                    points_preview: 0,
-                                    lit_elements: Vec::new(),
+                        match runs::score_run(target_words, inner.duration_secs, &req) {
+                            Ok(res) => {
+                                let scored = SubmittedScore {
+                                    net_wpm: res.net_wpm,
+                                    raw_wpm: res.raw_wpm,
+                                    accuracy: res.accuracy,
+                                    laps: res.laps,
+                                    points_preview: res.points_preview,
+                                    lit_elements,
+                                };
+                                if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
+                                    r.submitted = Some(scored);
                                 }
                             }
-                        };
-                        if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
-                            r.submitted = Some(scored);
+                            Err(err_msg) => {
+                                direct_err = Some(err_msg.to_string());
+                            }
                         }
                         if inner.is_duel() {
                             if let Phase::Racing { started_at, .. } = inner.phase {
@@ -2805,5 +2812,150 @@ mod tests {
         assert_eq!(inner.racers.iter().filter(|r| r.temp_bot).count(), 0);
         let spec = inner.racers.iter().find(|r| r.id == s2).unwrap();
         assert!(!spec.spectating && !spec.ready && spec.hp == DUEL_MAX_HP);
+    }
+
+    #[test]
+    fn spectator_leaving_during_duel_collecting_resolves_round_and_broadcasts_state() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+
+        // Case A: all_submitted == true -> must enter duel_intermission, NOT finalize_race_locked
+        let (room, h1, mut rx, _) = hub
+            .create_private(10, None, "Host", "mochi", Some("duel"), None, false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, spec, _, _) = hub.join_private(&code, None, "Spec", "mochi", None).unwrap();
+        assert!(hub.handle_room_action(&room, &h1, ClientMsg::StartRace).is_none());
+        let t_go = Instant::now() + Duration::from_secs(4);
+        room.tick(t_go, &hub.word_pool, &hub.quote_pool, &hub.spell_pool, 3, 2500, &db);
+        let words = room.inner.lock().unwrap().words.clone();
+        let chars: u32 = words.iter().map(|w| w.len() as u32).sum::<u32>() + (words.len() as u32 - 1);
+        hub.handle_room_action(
+            &room,
+            &h1,
+            ClientMsg::Submit {
+                completed_words: words,
+                current_word: String::new(),
+                elapsed_ms: 4_000,
+                keystrokes: Keystrokes { correct: chars, incorrect: 0 },
+            },
+        );
+        // Simulate 10s expiry into Collecting while temp_bot had not finished early
+        {
+            let mut inner = room.inner.lock().unwrap();
+            inner.phase = Phase::Collecting { started_at: t_go + Duration::from_secs(10) };
+        }
+        while rx.try_recv().is_ok() {}
+        hub.leave_room(&room, &spec);
+        assert_eq!(room.inner.lock().unwrap().phase.as_str(), "duel_intermission");
+        let msg = rx.try_recv().unwrap();
+        assert!(msg.contains("\"type\":\"duel_round_result\""));
+
+        // Case B: all_submitted == false in Collecting -> still broadcasts room_state on disconnect
+        let (room2, h2, mut rx2, _) = hub
+            .create_private(10, None, "Host2", "mochi", Some("duel"), None, false)
+            .unwrap();
+        let code2 = room2.inner.lock().unwrap().code.clone();
+        let (_, spec2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi", None).unwrap();
+        assert!(hub.handle_room_action(&room2, &h2, ClientMsg::StartRace).is_none());
+        room2.inner.lock().unwrap().phase = Phase::Collecting { started_at: Instant::now() };
+        while rx2.try_recv().is_ok() {}
+        hub.leave_room(&room2, &spec2);
+        let msg2 = rx2.try_recv().expect("must broadcast room_state when !all_submitted");
+        assert!(msg2.contains("\"type\":\"room_state\""));
+    }
+
+    #[test]
+    fn host_leaving_mid_duel_broadcasts_room_state_with_new_host_before_results() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, h1, mut rx, _) = hub
+            .create_private(10, None, "Host", "mochi", Some("duel"), None, false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, spec, _, _) = hub.join_private(&code, None, "Spec", "mochi", None).unwrap();
+        assert!(hub.handle_room_action(&room, &h1, ClientMsg::StartRace).is_none());
+        while rx.try_recv().is_ok() {}
+        hub.leave_room(&room, &h1);
+
+        let mut msgs = Vec::new();
+        while let Ok(m) = rx.try_recv() {
+            msgs.push(m);
+        }
+        assert!(msgs.len() >= 2, "expected room_state + race_results, got {msgs:?}");
+        assert!(msgs[0].contains("\"type\":\"room_state\""));
+        assert!(msgs[0].contains(&format!("\"host_id\":\"{spec}\"")));
+        assert!(msgs[1].contains("\"type\":\"race_results\""));
+    }
+
+    #[test]
+    fn submit_ignores_duplicate_and_does_not_lock_on_invalid_payload() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, p1, _, _) = hub
+            .create_private(10, None, "Mage", "mochi", Some("duel"), Some("staff"), false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Opp", "mochi", Some("sword")).unwrap();
+        hub.handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true });
+        hub.handle_room_action(&room, &p1, ClientMsg::StartRace);
+        room.tick(
+            Instant::now() + Duration::from_secs(4),
+            &hub.word_pool,
+            &hub.quote_pool,
+            &hub.spell_pool,
+            3,
+            2500,
+            &db,
+        );
+        let sw = room.inner.lock().unwrap().spell_words.clone();
+        // Oversized invalid submission returns error and does NOT lock r.submitted
+        let mut too_many = sw.clone();
+        too_many.push("extra".into());
+        assert!(hub
+            .handle_room_action(
+                &room,
+                &p1,
+                ClientMsg::Submit {
+                    completed_words: too_many,
+                    current_word: String::new(),
+                    elapsed_ms: 4_000,
+                    keystrokes: Keystrokes { correct: 50, incorrect: 0 },
+                }
+            )
+            .is_some());
+        assert!(room.inner.lock().unwrap().racers[0].submitted.is_none());
+
+        // First valid submission sticks (with 0 lit elements)
+        let bad_words: Vec<String> = sw.iter().map(|_| "zzz".to_string()).collect();
+        assert!(hub
+            .handle_room_action(
+                &room,
+                &p1,
+                ClientMsg::Submit {
+                    completed_words: bad_words,
+                    current_word: String::new(),
+                    elapsed_ms: 8_000,
+                    keystrokes: Keystrokes { correct: 10, incorrect: 30 },
+                }
+            )
+            .is_none());
+        let first = room.inner.lock().unwrap().racers[0].submitted.clone().unwrap();
+        assert!(first.lit_elements.is_empty());
+
+        // Second submission must NOT overwrite the first
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: sw.clone(),
+                current_word: String::new(),
+                elapsed_ms: 3_000,
+                keystrokes: Keystrokes { correct: 100, incorrect: 0 },
+            },
+        );
+        let after = room.inner.lock().unwrap().racers[0].submitted.clone().unwrap();
+        assert_eq!(after.net_wpm, first.net_wpm);
+        assert!(after.lit_elements.is_empty());
     }
 }

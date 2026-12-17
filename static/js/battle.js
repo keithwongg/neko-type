@@ -932,8 +932,13 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       standingsEl.appendChild(row);
     }
 
+    syncResultsActionButtons();
+  }
+
+  function syncResultsActionButtons() {
+    const isDuel = activeRaceStyle === 'duel' || roomState?.race_style === 'duel';
     const isPublic = !roomState || roomState.is_public;
-    const isHost = roomState && roomState.host_id === youId;
+    const isHost = Boolean(roomState && roomState.host_id === youId);
     rematchBtn.hidden = isPublic || !isHost;
     rematchWaitEl.hidden = isPublic || isHost;
     playAgainBtn.hidden = !isPublic;
@@ -955,6 +960,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         else if (msg.phase === 'finished') {
           onDurationLock(true, msg.duration_secs);
           if (!msg.is_public) setUrlPath(`/room/${msg.code}`);
+          syncResultsActionButtons();
         }
         break;
       case 'race_tick':
