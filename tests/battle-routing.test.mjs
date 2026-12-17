@@ -139,4 +139,6 @@ test('WebSocket close during /room/CODE handshake returns to mode hub and shows 
 test('typing-section starts hidden in index.html to prevent flash on landing/house boot', () => {
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   assert.match(html, /<section\s+id="typing-section"[^>]*\bhidden\b/);
+  assert.ok(!html.includes('btn-landing-restore-toggle'), 'landing sync input should be directly visible');
+  assert.match(html, /id="btn-landing-sync"[^>]*>log in<\/button>/);
 });

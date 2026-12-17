@@ -70,8 +70,6 @@ const landingScrollBtn = document.getElementById('btn-landing-scroll');
 const landingFeaturesEl = document.getElementById('landing-features');
 const landingNameInput = document.getElementById('landing-name-input');
 const landingStartBtn = document.getElementById('btn-landing-start');
-const landingRestoreToggle = document.getElementById('btn-landing-restore-toggle');
-const landingRestoreRow = document.getElementById('landing-restore-row');
 const landingSyncInput = document.getElementById('landing-sync-input');
 const landingSyncBtn = document.getElementById('btn-landing-sync');
 const landingBackupBtn = document.getElementById('btn-landing-backup-restore');
@@ -1413,14 +1411,13 @@ async function enterPlayFromLanding() {
 landingPlayTopBtn.addEventListener('click', enterPlayFromLanding);
 landingStartBtn.addEventListener('click', enterPlayFromLanding);
 
-landingRestoreToggle.addEventListener('click', () => {
-  landingRestoreRow.hidden = !landingRestoreRow.hidden;
-  landingSyncMsg.textContent = '';
-});
-
 landingSyncBtn.addEventListener('click', async () => {
   const code = landingSyncInput.value.trim().toUpperCase();
-  if (!code) return;
+  if (!code) {
+    landingSyncMsg.textContent = 'Paste your sync code first.';
+    landingSyncInput.focus();
+    return;
+  }
   landingSyncMsg.textContent = '';
   try {
     const res = await fetch('/api/profile/link', {
@@ -1438,6 +1435,10 @@ landingSyncBtn.addEventListener('click', async () => {
   } catch (err) {
     landingSyncMsg.textContent = err.message;
   }
+});
+
+landingSyncInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') landingSyncBtn.click();
 });
 
 landingBackupBtn.addEventListener('click', () => {

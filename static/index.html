@@ -157,10 +157,10 @@
           </div>
 
           <div class="landing-restore-block">
-            <button id="btn-landing-restore-toggle" type="button" class="btn-ghost">already have a sync code or .neko.json backup? restore on this device</button>
-            <div id="landing-restore-row" class="sync-row" hidden>
-              <input id="landing-sync-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
-              <button id="btn-landing-sync" type="button" class="btn-secondary">restore code</button>
+            <label class="field-label" for="landing-sync-input">already have a sync code or .neko.json backup?</label>
+            <div class="sync-row">
+              <input id="landing-sync-input" class="text-input sync-input" type="text" maxlength="26" placeholder="Paste NEKO-XXXX-XXXX-XXXX-XXXX" />
+              <button id="btn-landing-sync" type="button" class="btn-secondary">log in</button>
               <button id="btn-landing-backup-restore" type="button" class="btn-secondary">restore .neko.json</button>
               <input id="landing-backup-input" type="file" accept=".json,application/json" hidden />
             </div>

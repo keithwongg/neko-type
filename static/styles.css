@@ -2267,8 +2267,7 @@ body.is-typing .controls-row {
 }
 
 .landing-root[hidden],
-.stats-root[hidden],
-#landing-restore-row[hidden] {
+.stats-root[hidden] {
   display: none;
 }
 
