@@ -348,6 +348,16 @@ function drawRunnerAccessory(octx, acc) {
       octx.fillStyle = '#ffe156';
       octx.fillRect(11, 1, 1, 1);
       break;
+    case 'santa_hat':
+      octx.fillStyle = '#d93848';
+      octx.fillRect(10, 1, 3, 1);
+      octx.fillRect(9, 0, 3, 1);
+      octx.fillStyle = '#b02432';
+      octx.fillRect(9, 1, 1, 1);
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(9, 2, 4, 1);
+      octx.fillRect(8, 1, 1, 1);
+      break;
   }
 }
 
@@ -540,10 +550,14 @@ export function poseFrameCount(pose) {
 export function getCatGlowColor(cat, hueOffset = 0) {
   if (!cat) return null;
   if (cat.rarity === 'legendary') return 'rgba(245, 184, 46, 0.95)';
-  if (cat.rarity === 'god') {
+  if (cat.rarity === 'god' || cat.rarity === 'event') {
     const reduced = Boolean(globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-    const base = reduced ? 320 : ((globalThis.performance?.now?.() ?? 0) * 0.15) % 360;
-    return `hsl(${((base + hueOffset) % 360).toFixed(1)} 95% 60%)`;
+    const now = globalThis.performance?.now?.() ?? 0;
+    const isEvent = cat.rarity === 'event';
+    const base = reduced ? (isEvent ? 195 : 320) : (now * (isEvent ? 0.09 : 0.15)) % 360;
+    return isEvent
+      ? `hsl(${((base + hueOffset) % 360).toFixed(1)} 85% 78%)`
+      : `hsl(${((base + hueOffset) % 360).toFixed(1)} 95% 60%)`;
   }
   return null;
 }
@@ -552,6 +566,7 @@ export function applyCatGlow(canvas, cat) {
   if (!canvas?.classList) return;
   canvas.classList.toggle('cat-glow-legendary', cat?.rarity === 'legendary');
   canvas.classList.toggle('cat-glow-god', cat?.rarity === 'god');
+  canvas.classList.toggle('cat-glow-event', cat?.rarity === 'event');
 }
 
 export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false, outfit = null, glow = true }) {
@@ -571,7 +586,8 @@ export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 
     ctx.translate(dx, dy);
   }
   if (glowColor) {
-    ctx.shadowColor = cat.rarity === 'god' ? getCatGlowColor(cat, 140) : glowColor;
+    const outerOffset = cat.rarity === 'god' ? 140 : cat.rarity === 'event' ? 160 : 0;
+    ctx.shadowColor = outerOffset ? getCatGlowColor(cat, outerOffset) : glowColor;
     ctx.shadowBlur = 8;
     ctx.drawImage(sprite, 0, 0);
     ctx.shadowColor = glowColor;
@@ -826,6 +842,16 @@ function drawBongoAccessory(ctx, acc) {
       ctx.fillRect(21, 2, 2, 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(21, 1, 2, 1);
+      break;
+    case 'santa_hat':
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(18, 1, 7, 2);
+      ctx.fillRect(17, 0, 5, 1);
+      ctx.fillStyle = '#b02432';
+      ctx.fillRect(16, 1, 2, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(17, 3, 8, 1);
+      ctx.fillRect(15, 1, 2, 2);
       break;
   }
 }
