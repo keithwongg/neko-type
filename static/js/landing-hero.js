@@ -1,5 +1,6 @@
 import { drawCat, getCat, getCatGlowColor } from './cat-sprites.js';
 import { renderStylePreview } from './training-track.js';
+import { drawWeapon } from './weapons.js';
 
 const CARD_W = 160;
 const CARD_H = 64;
@@ -359,6 +360,13 @@ function stampPreviewScaled(ctx, style, catId, dx, dy, dw, dh) {
   ctx.drawImage(off, dx, dy, dw, dh);
 }
 
+function stampCardScaled(ctx, kind, catId, dx, dy, dw, dh) {
+  const off = document.createElement('canvas');
+  renderCardArt(off, kind, catId);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, dx, dy, dw, dh);
+}
+
 export function renderCardArt(canvas, kind, catId = 'mochi') {
   canvas.width = CARD_W;
   canvas.height = CARD_H;
@@ -366,10 +374,121 @@ export function renderCardArt(canvas, kind, catId = 'mochi') {
   ctx.imageSmoothingEnabled = false;
   const cat = getCat(catId);
 
-  if (kind === 'solo') {
+  if (kind === 'solo-speed') {
     stampPreviewScaled(ctx, 'track', cat.id, 0, 0, CARD_W, CARD_H);
     drawSparkle(ctx, 18, 14, '#fff8d6', true);
     drawSparkle(ctx, 142, 16, '#ffd166', false);
+    return;
+  }
+
+  if (kind === 'solo-chat') {
+    // Cozy cafe wall, sunlit window, wooden counter, steaming mugs & 2 chatting cats
+    ctx.fillStyle = '#f5dfc4'; ctx.fillRect(0, 0, CARD_W, 38);
+    ctx.fillStyle = '#e5c199'; ctx.fillRect(0, 36, CARD_W, 2);
+    ctx.fillStyle = '#9c6644'; ctx.fillRect(0, 38, CARD_W, 26);
+    ctx.fillStyle = '#7f4f24'; ctx.fillRect(0, 48, CARD_W, 2);
+    // Window
+    ctx.fillStyle = '#4a3728'; ctx.fillRect(58, 6, 44, 22);
+    ctx.fillStyle = '#bfe8f7'; ctx.fillRect(61, 9, 38, 16);
+    ctx.fillStyle = '#fff5c2'; ctx.fillRect(88, 11, 6, 6);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(79, 9, 2, 16); ctx.fillRect(61, 16, 38, 2);
+    // Pixel speech bubble
+    ctx.fillStyle = '#3b2b20'; ctx.fillRect(68, 24, 24, 11); ctx.fillRect(76, 35, 4, 3);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(70, 26, 20, 7);
+    ctx.fillStyle = '#d97742';
+    ctx.fillRect(73, 29, 3, 2); ctx.fillRect(79, 29, 3, 2); ctx.fillRect(85, 29, 3, 2);
+    // Two coffee mugs + steam on counter
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(62, 42, 7, 6); ctx.fillRect(91, 42, 7, 6);
+    ctx.fillStyle = '#6f4e37'; ctx.fillRect(63, 43, 5, 2); ctx.fillRect(92, 43, 5, 2);
+    ctx.fillStyle = 'rgba(255,250,242,0.8)';
+    ctx.fillRect(64, 39, 1, 2); ctx.fillRect(67, 38, 1, 2);
+    ctx.fillRect(93, 39, 1, 2); ctx.fillRect(96, 38, 1, 2);
+    // Cats facing across the mugs
+    ctx.save(); ctx.translate(22, 24); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 0, flipX: false });
+    ctx.restore();
+    ctx.save(); ctx.translate(106, 24); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'idle', frame: 1, cat: getCat(cat.id === 'matcha' ? 'mochi' : 'matcha'), x: 0, y: 0, flipX: true });
+    ctx.restore();
+    drawSparkle(ctx, 18, 12, '#ffd166', false);
+    drawSparkle(ctx, 140, 12, '#ff9ebb', false);
+    return;
+  }
+
+  if (kind === 'solo-train') {
+    // Twilight dojo with target dummy and cat swinging katana
+    ctx.fillStyle = '#241835'; ctx.fillRect(0, 0, CARD_W, 24);
+    ctx.fillStyle = '#47254a'; ctx.fillRect(0, 24, CARD_W, 14);
+    ctx.fillStyle = '#6e4530'; ctx.fillRect(0, 38, CARD_W, 26);
+    ctx.fillStyle = '#533221';
+    for (let y = 46; y < CARD_H; y += 8) ctx.fillRect(0, y, CARD_W, 1);
+    // Wooden shoji beams
+    ctx.fillStyle = '#2e1d26';
+    ctx.fillRect(16, 0, 4, 38); ctx.fillRect(140, 0, 4, 38); ctx.fillRect(0, 36, CARD_W, 2);
+    // Training dummy post + bullseye target
+    ctx.fillStyle = '#3b2417'; ctx.fillRect(114, 18, 10, 34); ctx.fillRect(102, 28, 34, 6);
+    ctx.fillStyle = '#d4a373'; ctx.fillRect(112, 12, 14, 12);
+    ctx.fillStyle = '#e85d5d'; ctx.fillRect(113, 15, 12, 3); // headband
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(114, 27, 10, 10);
+    ctx.fillStyle = '#e85d5d'; ctx.fillRect(116, 29, 6, 6);
+    ctx.fillStyle = '#ffe05c'; ctx.fillRect(118, 31, 2, 2);
+    // Cat lunging with katana + cyan parry spark
+    ctx.save(); ctx.translate(46, 24); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'sprint', frame: 0, cat, x: 0, y: 0, flipX: false });
+    ctx.restore();
+    drawWeapon(ctx, 'katana', { x: 80, y: 36, angle: -0.45, aura: 'iai', animTime: 0.4 });
+    drawSparkle(ctx, 94, 30, '#7cf7ff', true);
+    drawSparkle(ctx, 100, 22, '#ffffff', false);
+    return;
+  }
+
+  if (kind === 'solo-journey') {
+    // Sunny sky, rolling hills, winding dirt trail, milestone flags & cat explorer
+    ctx.fillStyle = '#89d4f5'; ctx.fillRect(0, 0, CARD_W, 28);
+    ctx.fillStyle = '#fff1a8'; ctx.fillRect(130, 6, 12, 12);
+    ctx.fillStyle = '#6ab04c'; ctx.fillRect(0, 24, 64, 10); ctx.fillRect(92, 22, 68, 12);
+    ctx.fillStyle = '#7ec850'; ctx.fillRect(0, 30, CARD_W, 34);
+    // Winding trail path
+    ctx.fillStyle = '#e6be8a';
+    ctx.fillRect(0, 48, 72, 10);
+    ctx.fillRect(62, 36, 12, 22);
+    ctx.fillRect(62, 36, 64, 8);
+    ctx.fillRect(118, 32, 42, 8);
+    ctx.fillStyle = '#c89b63';
+    ctx.fillRect(0, 56, 72, 2); ctx.fillRect(62, 42, 64, 2);
+    // Tiny pixel trees
+    for (const [tx, ty] of [[14, 18], [52, 20], [104, 16]]) {
+      ctx.fillStyle = '#7f4f24'; ctx.fillRect(tx + 3, ty + 8, 3, 5);
+      ctx.fillStyle = '#2d6a4f'; ctx.fillRect(tx, ty, 9, 9);
+      ctx.fillStyle = '#40916c'; ctx.fillRect(tx + 2, ty - 3, 5, 4);
+    }
+    // Milestone nodes & finish flag
+    for (const [nx, ny] of [[68, 40], [100, 39]]) {
+      ctx.fillStyle = '#3b2b20'; ctx.fillRect(nx - 3, ny - 3, 6, 6);
+      ctx.fillStyle = '#ffd166'; ctx.fillRect(nx - 2, ny - 2, 4, 4);
+    }
+    ctx.fillStyle = '#3b2b20'; ctx.fillRect(136, 18, 2, 18);
+    ctx.fillStyle = '#ff6b6b'; ctx.fillRect(138, 19, 10, 6);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(140, 21, 3, 2);
+    // Walking cat on trail
+    ctx.save(); ctx.translate(22, 30); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'run', frame: 0, cat, x: 0, y: 0, flipX: false });
+    ctx.restore();
+    drawSparkle(ctx, 84, 14, '#fff8d6', false);
+    return;
+  }
+
+  if (kind === 'solo') {
+    // 2x2 mosaic of the 4 Solo modes (Speed, Chat, Train, Journey)
+    const hw = CARD_W / 2;
+    const hh = CARD_H / 2;
+    stampCardScaled(ctx, 'solo-speed', cat.id, 0, 0, hw, hh);
+    stampCardScaled(ctx, 'solo-chat', cat.id, hw, 0, hw, hh);
+    stampCardScaled(ctx, 'solo-train', cat.id, 0, hh, hw, hh);
+    stampCardScaled(ctx, 'solo-journey', cat.id, hw, hh, hw, hh);
+    ctx.fillStyle = '#3b2b20';
+    ctx.fillRect(hw - 1, 0, 2, CARD_H);
+    ctx.fillRect(0, hh - 1, CARD_W, 2);
     return;
   }
 

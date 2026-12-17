@@ -227,6 +227,39 @@
       </div>
     </section>
 
+    <!-- Solo Mode Hub: 4-card 2x2 picker -->
+    <section id="solo-mode-hub" class="battle-panel mode-hub" aria-label="Choose solo mode" hidden>
+      <div class="mode-hub-head">
+        <div>
+          <span class="room-badge">SOLO · CHOOSE MODE</span>
+          <p class="room-status">Pick a speed sprint, cozy coffee chat, 1v1 dummy dojo, or the 8-chapter trail.</p>
+        </div>
+        <button id="btn-solo-hub-back" type="button" class="btn-ghost">← back</button>
+      </div>
+      <div class="mode-hub-grid">
+        <button type="button" class="mode-hub-card" data-solo-pick="free">
+          <canvas class="mode-hub-canvas" data-card-art="solo-speed" aria-hidden="true"></canvas>
+          <span class="mode-hub-title">Speed</span>
+          <span class="mode-hub-sub">Timed sprints (30s / 1m) on the sunny running track</span>
+        </button>
+        <button type="button" class="mode-hub-card" data-solo-pick="quotes">
+          <canvas class="mode-hub-canvas" data-card-art="solo-chat" aria-hidden="true"></canvas>
+          <span class="mode-hub-title">Chat</span>
+          <span class="mode-hub-sub">Cozy coffee-chat typing with short, medium &amp; long quotes</span>
+        </button>
+        <button type="button" class="mode-hub-card" data-solo-pick="train">
+          <canvas class="mode-hub-canvas" data-card-art="solo-train" aria-hidden="true"></canvas>
+          <span class="mode-hub-title">Train</span>
+          <span class="mode-hub-sub">Practice all 4 weapons &amp; Katana parry QTE vs a custom dummy</span>
+        </button>
+        <button type="button" class="mode-hub-card" data-solo-pick="journey">
+          <canvas class="mode-hub-canvas" data-card-art="solo-journey" aria-hidden="true"></canvas>
+          <span class="mode-hub-title">Journey</span>
+          <span class="mode-hub-sub">8 cozy pixel-world chapters &amp; the exclusive Explorer Cap</span>
+        </button>
+      </div>
+    </section>
+
     <!-- Solo mode selector (Free typing vs Quotes vs Story Journey) -->
     <div id="solo-submode-bar" class="solo-submode-bar" hidden>
       <div class="solo-submode-left">

@@ -6,6 +6,7 @@ function setupMockDom(reducedMotion = false) {
   let nextRafId = 1;
   const listeners = new Map();
   let fillCalls = 0;
+  let fillSig = [];
 
   function makeCanvas(w = 16, h = 16) {
     const ctx = {
@@ -18,8 +19,8 @@ function setupMockDom(reducedMotion = false) {
       scale() {},
       rotate() {},
       clearRect() {},
-      fillRect() { fillCalls += 1; },
-      drawImage() { fillCalls += 1; },
+      fillRect(x, y, rw, rh) { fillCalls += 1; if (fillSig.length < 40) fillSig.push(`${this.fillStyle}@${x},${y},${rw},${rh}`); },
+      drawImage() { fillCalls += 1; if (fillSig.length < 40) fillSig.push('img'); },
       createImageData(iw, ih) { return { width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }; },
       putImageData() { fillCalls += 1; },
     };
@@ -50,6 +51,8 @@ function setupMockDom(reducedMotion = false) {
     makeCanvas,
     rafQueue,
     getFillCalls: () => fillCalls,
+    resetSig() { fillSig = []; },
+    getSig: () => fillSig.join('|'),
     stepFrame(ts) {
       const entries = [...rafQueue.entries()];
       rafQueue.clear();
@@ -111,18 +114,26 @@ test('createLandingHero honors prefers-reduced-motion by painting static frame w
   hero.stop();
 });
 
-test('renderCardArt renders all 7 card banners at 160x64 without error', async () => {
+test('renderCardArt renders all 11 distinct card banners at 160x64 without error', async () => {
   const dom = setupMockDom(false);
   const { renderCardArt } = await import('../static/js/landing-hero.js');
-  const kinds = ['battle', 'gacha', 'house', 'solo', 'multi', '1v1', 'many'];
+  const kinds = [
+    'battle', 'gacha', 'house', 'solo', 'multi', '1v1', 'many',
+    'solo-speed', 'solo-chat', 'solo-train', 'solo-journey',
+  ];
+  const sigs = new Map();
   for (const kind of kinds) {
+    dom.resetSig();
     const before = dom.getFillCalls();
     const cv = dom.makeCanvas();
     renderCardArt(cv, kind, 'sora');
     assert.equal(cv.width, 160, `${kind} width`);
     assert.equal(cv.height, 64, `${kind} height`);
     assert.ok(dom.getFillCalls() > before, `${kind} should paint pixels`);
+    sigs.set(kind, dom.getSig());
   }
+  const uniqueSolo = new Set(['house', 'solo', 'solo-speed', 'solo-chat', 'solo-train', 'solo-journey'].map((k) => sigs.get(k)));
+  assert.equal(uniqueSolo.size, 6, 'house, solo mosaic, and 4 solo cards must each have distinct artwork');
 });
 
 test('pickHeroPreset and createLandingHero adapt canvas resolution for mobile, tablet, and desktop', async () => {

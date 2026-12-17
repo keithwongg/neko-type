@@ -559,7 +559,12 @@ test('enterPractice sends start_practice, preserves URL, shows practice results,
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   const tabs = [...html.matchAll(/data-solo-submode="([^"]+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2].trim()]);
   assert.deepEqual(tabs, [['free', 'speed'], ['quotes', 'chat'], ['train', 'train'], ['journey', 'journey']]);
-  for (const id of ['solo-train-panel', 'train-weapon-grid', 'train-dummy-wpm', 'btn-start-practice']) {
+  const picks = [...html.matchAll(/data-solo-pick="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(picks, ['free', 'quotes', 'train', 'journey']);
+  for (const art of ['solo-speed', 'solo-chat', 'solo-train', 'solo-journey']) {
+    assert.ok(html.includes(`data-card-art="${art}"`), `missing card art ${art}`);
+  }
+  for (const id of ['solo-mode-hub', 'btn-solo-hub-back', 'solo-train-panel', 'train-weapon-grid', 'train-dummy-wpm', 'btn-start-practice']) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
   const statsJs = fs.readFileSync(new URL('../static/js/stats.js', import.meta.url), 'utf8');
