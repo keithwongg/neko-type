@@ -4,6 +4,7 @@ import { createTrainingTrack } from './training-track.js';
 import { createCoffeeScene } from './coffee-scene.js';
 import { createJourneyScene, renderFinishFlag, renderJourneyStopIcon, THEME_COLORS } from './journey-scene.js';
 import { createBongoCat, getCat, hydrateCatalogCats, hydrateProfileOutfits, renderAccessoryPreview, renderCatPreview } from './cat-sprites.js';
+import { createLandingHero, renderCardArt } from './landing-hero.js';
 import { createBattleController, loadSavedCatId } from './battle.js';
 import { createLeaderboardController } from './leaderboard.js';
 import { createGachaController } from './gacha.js';
@@ -50,10 +51,23 @@ const nextTestBtn = document.getElementById('next-test-btn');
 const retryBtn = document.getElementById('retry-btn');
 const modeButtons = Array.from(document.querySelectorAll('[data-duration]'));
 const navButtons = Array.from(document.querySelectorAll('[data-nav]'));
+const brandHomeBtn = document.getElementById('btn-brand-home');
+const navPlayBtn = document.getElementById('btn-nav-play');
 
-// Landing / Guide view elements
+// Play hub (Solo / Multiplayer) & solo back button
+const playHubEl = document.getElementById('play-hub');
+const playSoloBtn = document.getElementById('btn-play-solo');
+const playMultiBtn = document.getElementById('btn-play-multi');
+const soloBackModesBtn = document.getElementById('btn-solo-back-modes');
+
+// Full-viewport Landing / Guide view elements
 const landingRootEl = document.getElementById('landing-root');
-const landingCatCanvas = document.getElementById('landing-cat-canvas');
+const landingHeroCanvas = document.getElementById('landing-hero-canvas');
+const landingCbBtn = document.getElementById('btn-landing-cb');
+const landingBackBtn = document.getElementById('btn-landing-back');
+const landingPlayTopBtn = document.getElementById('btn-landing-play-top');
+const landingScrollBtn = document.getElementById('btn-landing-scroll');
+const landingFeaturesEl = document.getElementById('landing-features');
 const landingNameInput = document.getElementById('landing-name-input');
 const landingStartBtn = document.getElementById('btn-landing-start');
 const landingRestoreToggle = document.getElementById('btn-landing-restore-toggle');
@@ -103,10 +117,12 @@ const coffeeScene = createCoffeeScene(
   initialCatId,
 );
 const bongoCat = createBongoCat(document.getElementById('bongo-canvas'), initialCatId);
+const landingHero = createLandingHero(landingHeroCanvas);
 
 let catalogData = null;
 let profileData = null;
-let navMode = 'solo'; // 'guide' | 'solo' | 'battle' | 'leaderboard' | 'gacha' | 'cats' | 'house' | 'stats'
+let navMode = 'guide'; // 'guide' | 'play' | 'solo' | 'battle' | 'leaderboard' | 'gacha' | 'cats' | 'house' | 'stats'
+let lastAppNav = 'house';
 let soloSubMode = 'free'; // 'free' | 'quotes' | 'journey'
 let quoteLength = 'all'; // 'all' | 'short' | 'medium' | 'long'
 let lastQuoteId = null;
@@ -138,6 +154,22 @@ function markWelcomeSeen() {
   } catch { /* ignore */ }
 }
 
+function clearWelcomeSeen() {
+  try {
+    localStorage.removeItem(STORAGE_SEEN_WELCOME);
+  } catch { /* ignore */ }
+}
+
+function shouldSkipLanding() {
+  return hasSeenWelcome() || Boolean(profileData?.is_synced) || (profileData?.total_runs ?? 0) > 0;
+}
+
+function refreshCardArt(catId = profileData ? profileData.active_cat_id : initialCatId) {
+  for (const cv of document.querySelectorAll('[data-card-art]')) {
+    renderCardArt(cv, cv.dataset.cardArt, catId);
+  }
+}
+
 function renderTopEconomy() {
   if (!profileData) return;
   topPointsEl.textContent = `★ ${profileData.points}`;
@@ -166,7 +198,8 @@ function applyProfileEverywhere(prof) {
   journeyScene.setCat(prof.active_cat_id);
   coffeeScene.setCats(prof.active_cat_id, pickCompanionCatId(prof.active_cat_id));
   bongoCat.setCat(prof.active_cat_id);
-  renderCatPreview(landingCatCanvas, prof.active_cat_id);
+  landingHero.refresh();
+  refreshCardArt(prof.active_cat_id);
   if (document.activeElement !== landingNameInput && prof.nickname) {
     landingNameInput.value = prof.nickname;
   }
@@ -211,13 +244,16 @@ async function bootstrapCatalogAndProfile() {
     if (catRes.ok) {
       catalogData = await catRes.json();
       hydrateCatalogCats(catalogData.cats);
+      landingHero.refresh();
+      refreshCardArt(initialCatId);
     }
     if (profRes.ok) {
       const prof = await profRes.json();
       applyProfileEverywhere(prof);
     }
   } catch {
-    renderCatPreview(landingCatCanvas, initialCatId);
+    landingHero.refresh();
+    refreshCardArt(initialCatId);
   }
 }
 
@@ -989,6 +1025,9 @@ const battle = createBattleController({
     equipCatServer(catId);
   },
   onProfileRefresh: refreshProfile,
+  onBackToPlay() {
+    switchNav('play');
+  },
 });
 
 const leaderboard = createLeaderboardController();
@@ -1009,16 +1048,31 @@ const house = createHouseController({
 
 const stats = createStatsController({
   onProfileRefresh: refreshProfile,
+  onLogout() {
+    clearWelcomeSeen();
+    lastAppNav = 'house';
+    switchNav('guide');
+  },
 });
 
 function switchNav(target, roomCode = null) {
   navMode = target;
+  if (target !== 'guide') {
+    lastAppNav = target;
+  }
+  const isLanding = target === 'guide';
+  const isPlayFlow = target === 'play' || target === 'solo' || target === 'battle';
+  document.body.classList.toggle('is-landing', isLanding);
+
   for (const btn of navButtons) {
     const active = btn.dataset.nav === target;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
-  guideBtn.classList.toggle('active', target === 'guide');
+  navPlayBtn.classList.toggle('active', isPlayFlow);
+  navPlayBtn.setAttribute('aria-pressed', String(isPlayFlow));
+  guideBtn.classList.toggle('active', isLanding);
+  playHubEl.hidden = target !== 'play';
   soloSubmodeBar.hidden = target !== 'solo';
   durationNavEl.hidden = !(target === 'solo' && soloSubMode === 'free');
   quoteLengthNavEl.hidden = !(target === 'solo' && soloSubMode === 'quotes');
@@ -1031,7 +1085,8 @@ function switchNav(target, roomCode = null) {
   if (target !== 'cats') cats.hide();
   if (target !== 'house') house.hide();
   if (target !== 'stats') stats.hide();
-  landingRootEl.hidden = target !== 'guide';
+  landingRootEl.hidden = !isLanding;
+  if (!isLanding) landingHero.stop();
 
   if (target === 'solo') {
     markWelcomeSeen();
@@ -1075,7 +1130,13 @@ function switchNav(target, roomCode = null) {
 
   if (target === 'guide') {
     landingSyncMsg.textContent = '';
-    renderCatPreview(landingCatCanvas, profileData ? profileData.active_cat_id : initialCatId);
+    landingBackBtn.hidden = !hasSeenWelcome();
+    refreshCardArt();
+    landingHero.start();
+    window.scrollTo?.({ top: 0, behavior: 'instant' });
+  } else if (target === 'play') {
+    markWelcomeSeen();
+    refreshCardArt();
   } else if (target === 'battle') {
     markWelcomeSeen();
     battle.enter({ durationSecs, roomCode });
@@ -1276,11 +1337,15 @@ for (const btn of modeButtons) {
 
 function applyCbMode(enabled) {
   document.documentElement.classList.toggle('cb-mode', enabled);
-  cbToggleBtn.classList.toggle('active', enabled);
-  cbToggleBtn.setAttribute('aria-pressed', String(enabled));
-  cbToggleBtn.title = enabled
+  const tip = enabled
     ? 'Color-Blind High-Contrast Mode: ON (click to disable)'
     : 'Toggle Color-Blind / High-Contrast Mode';
+  for (const btn of [cbToggleBtn, landingCbBtn]) {
+    if (!btn) continue;
+    btn.classList.toggle('active', enabled);
+    btn.setAttribute('aria-pressed', String(enabled));
+    btn.title = tip;
+  }
   try {
     localStorage.setItem(STORAGE_CB_MODE, enabled ? '1' : '0');
   } catch { /* ignore */ }
@@ -1292,15 +1357,44 @@ try {
   applyCbMode(false);
 }
 
-cbToggleBtn.addEventListener('click', () => {
-  applyCbMode(!document.documentElement.classList.contains('cb-mode'));
+const toggleCbMode = () => applyCbMode(!document.documentElement.classList.contains('cb-mode'));
+cbToggleBtn.addEventListener('click', toggleCbMode);
+landingCbBtn.addEventListener('click', toggleCbMode);
+
+brandHomeBtn.addEventListener('click', () => {
+  if (navMode !== 'house') switchNav('house');
+});
+
+navPlayBtn.addEventListener('click', () => {
+  if (navMode !== 'play') switchNav('play');
+});
+
+playSoloBtn.addEventListener('click', () => {
+  soloSubMode = 'free';
+  switchNav('solo');
+});
+
+playMultiBtn.addEventListener('click', () => {
+  switchNav('battle');
+});
+
+soloBackModesBtn.addEventListener('click', () => {
+  switchNav('play');
 });
 
 guideBtn.addEventListener('click', () => {
-  switchNav(navMode === 'guide' ? 'solo' : 'guide');
+  switchNav(navMode === 'guide' ? (lastAppNav || 'house') : 'guide');
 });
 
-landingStartBtn.addEventListener('click', async () => {
+landingBackBtn.addEventListener('click', () => {
+  switchNav(lastAppNav || 'house');
+});
+
+landingScrollBtn.addEventListener('click', () => {
+  landingFeaturesEl.scrollIntoView({ behavior: 'smooth' });
+});
+
+async function enterPlayFromLanding() {
   const nick = landingNameInput.value.trim().slice(0, 16);
   if (nick && (!profileData || nick !== profileData.nickname)) {
     try {
@@ -1310,11 +1404,14 @@ landingStartBtn.addEventListener('click', async () => {
         body: JSON.stringify({ nickname: nick }),
       });
       if (res.ok) applyProfileEverywhere(await res.json());
-    } catch { /* continue into solo */ }
+    } catch { /* continue into play hub */ }
   }
   markWelcomeSeen();
-  switchNav('solo');
-});
+  switchNav('play');
+}
+
+landingPlayTopBtn.addEventListener('click', enterPlayFromLanding);
+landingStartBtn.addEventListener('click', enterPlayFromLanding);
 
 landingRestoreToggle.addEventListener('click', () => {
   landingRestoreRow.hidden = !landingRestoreRow.hidden;
@@ -1337,6 +1434,7 @@ landingSyncBtn.addEventListener('click', async () => {
     landingSyncInput.value = '';
     landingSyncMsg.textContent = `Welcome back, ${data.nickname}! Your cats, house & stats are restored.`;
     markWelcomeSeen();
+    switchNav('house');
   } catch (err) {
     landingSyncMsg.textContent = err.message;
   }
@@ -1370,6 +1468,7 @@ landingBackupInput.addEventListener('change', async () => {
       ? `Welcome back, ${data.profile.nickname}! Linked to your live account.`
       : `Welcome back, ${data.profile.nickname}! Signed backup restored.`;
     markWelcomeSeen();
+    switchNav('house');
   } catch (err) {
     landingSyncMsg.textContent = err.message;
   }
@@ -1426,8 +1525,9 @@ await bootstrapCatalogAndProfile();
 const roomMatch = window.location.pathname.match(/^\/room\/([A-Za-z0-9]{4,10})\/?$/);
 if (roomMatch) {
   switchNav('battle', roomMatch[1].toUpperCase());
-} else if (!hasSeenWelcome()) {
-  switchNav('guide');
+} else if (shouldSkipLanding()) {
+  markWelcomeSeen();
+  switchNav('house');
 } else {
-  switchNav('solo');
+  switchNav('guide');
 }

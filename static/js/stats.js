@@ -34,7 +34,7 @@ function heatmapLevel(count) {
   return 4;
 }
 
-export function createStatsController({ onProfileRefresh }) {
+export function createStatsController({ onProfileRefresh, onLogout }) {
   const rootEl = document.getElementById('stats-root');
   const errorEl = document.getElementById('stats-error');
 
@@ -427,6 +427,7 @@ export function createStatsController({ onProfileRefresh }) {
       await onProfileRefresh();
       await fetchStats();
       syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
+      if (onLogout) onLogout();
     } catch (err) {
       syncMsgEl.textContent = err.message;
     }

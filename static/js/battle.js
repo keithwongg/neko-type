@@ -1,5 +1,6 @@
 import { CAT_ROSTER, getCat, renderCatPreview } from './cat-sprites.js';
 import { createDuelArena } from './duel-arena.js';
+import { renderCardArt } from './landing-hero.js';
 import { createRaceTrack, normalizeRaceTheme } from './race-track.js';
 import { createTrainingTrack, renderStylePreview } from './training-track.js';
 
@@ -55,16 +56,23 @@ function saveProfile(name, catId, style, multiStyle) {
   } catch { /* ignore */ }
 }
 
-export function createBattleController({ typingHost, onDurationLock, onCatChange, onProfileRefresh }) {
+export function createBattleController({ typingHost, onDurationLock, onCatChange, onProfileRefresh, onBackToPlay }) {
   const rootEl = document.getElementById('battle-root');
   const errorEl = document.getElementById('battle-error');
 
+  // Multiplayer format hub (1v1 vs Many)
+  const modeHubEl = document.getElementById('battle-mode-hub');
+  const modeBackBtn = document.getElementById('btn-battle-mode-back');
+  const multi1v1Btn = document.getElementById('btn-multi-1v1');
+  const multiManyBtn = document.getElementById('btn-multi-many');
+
   // Entry lobby
   const entryEl = document.getElementById('battle-entry');
+  const entryBadgeEl = document.getElementById('battle-entry-badge');
+  const entryBackBtn = document.getElementById('btn-battle-entry-back');
   const nameInput = document.getElementById('battle-name-input');
   const durGroupEl = document.getElementById('battle-dur-group');
   const catGridEl = document.getElementById('cat-picker-grid');
-  const modeButtons = Array.from(document.querySelectorAll('[data-battle-mode]'));
   const multiStyleSectionEl = document.getElementById('multi-style-section');
   const duelModeCardEl = document.getElementById('duel-mode-card');
   const styleButtons = Array.from(document.querySelectorAll('[data-battle-style]'));
@@ -223,11 +231,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function syncStyleSelectionUI() {
     const isDuel = profile.style === 'duel';
-    for (const btn of modeButtons) {
-      const on = btn.dataset.battleMode === (isDuel ? 'duel' : 'multi');
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-pressed', String(on));
-    }
+    if (entryBadgeEl) entryBadgeEl.textContent = isDuel ? 'MULTIPLAYER · 1V1 CAT DUEL' : 'MULTIPLAYER · MANY';
     if (durGroupEl) durGroupEl.hidden = isDuel;
     if (multiStyleSectionEl) multiStyleSectionEl.hidden = isDuel;
     if (duelModeCardEl) duelModeCardEl.hidden = !isDuel;
@@ -243,6 +247,9 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   function refreshStylePreviews() {
     for (const cv of document.querySelectorAll('[data-style-preview]')) {
       renderStylePreview(cv, cv.dataset.stylePreview, profile.catId);
+    }
+    for (const cv of rootEl.querySelectorAll('[data-card-art]')) {
+      renderCardArt(cv, cv.dataset.cardArt, profile.catId);
     }
   }
 
@@ -329,6 +336,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   }
 
   function showSubView(view, style = activeRaceStyle) {
+    modeHubEl.hidden = view !== 'mode';
     entryEl.hidden = view !== 'entry';
     waitingEl.hidden = view !== 'waiting';
     raceWrapEl.hidden = view !== 'race';
@@ -380,7 +388,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       if (active && roomState) {
         roomState = null;
         onDurationLock(false, preferredDuration);
-        showSubView('entry');
+        showSubView('mode');
         setUrlPath('/');
         showBattleError('Disconnected from battle server. Try rejoining.');
       }
@@ -773,7 +781,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
     onDurationLock(false, preferredDuration);
     setUrlPath('/');
-    showSubView('entry');
+    showSubView('mode');
   }
 
   function enter({ durationSecs, roomCode = null }) {
@@ -782,6 +790,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     rootEl.hidden = false;
     showBattleError('');
     syncStyleSelectionUI();
+    refreshStylePreviews();
 
     if (roomCode) {
       showSubView('entry');
@@ -792,7 +801,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         cat_id: profile.catId,
       });
     } else {
-      showSubView('entry');
+      showSubView('mode');
       onDurationLock(false, preferredDuration);
     }
   }
@@ -837,15 +846,24 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     syncQuickButtonText();
   }
 
-  for (const btn of modeButtons) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.battleMode;
-      profile.style = mode === 'duel' ? 'duel' : profile.multiStyle;
-      saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
-      syncStyleSelectionUI();
-      refreshStylePreviews();
-    });
+  function openEntryFormat(format) {
+    profile.style = format === 'duel' ? 'duel' : profile.multiStyle;
+    saveProfile(profile.name, profile.catId, profile.style, profile.multiStyle);
+    showBattleError('');
+    syncStyleSelectionUI();
+    refreshStylePreviews();
+    showSubView('entry');
   }
+
+  multi1v1Btn.addEventListener('click', () => openEntryFormat('duel'));
+  multiManyBtn.addEventListener('click', () => openEntryFormat('multi'));
+  modeBackBtn.addEventListener('click', () => {
+    if (onBackToPlay) onBackToPlay();
+  });
+  entryBackBtn.addEventListener('click', () => {
+    showBattleError('');
+    showSubView('mode');
+  });
 
   for (const btn of styleButtons) {
     btn.addEventListener('click', () => {

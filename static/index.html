@@ -11,94 +11,197 @@
   <main class="shell">
     <header class="topbar">
       <div class="topbar-row-top">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">=^._.^=</span>
+        <button id="btn-brand-home" type="button" class="brand" title="Go to Cat House">
+          <img class="brand-paw" src="/favicon.svg" alt="" width="24" height="24" />
           <span class="brand-name">neko type</span>
-        </div>
+        </button>
         <div class="topbar-meta">
           <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile">🔥 0d</button>
           <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance">★ 100</button>
           <button id="btn-toggle-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
-          <button id="btn-open-guide" type="button" class="meta-pill guide-pill" title="How Neko Type works">?</button>
+          <button id="btn-open-guide" type="button" class="meta-pill guide-pill" title="About Neko Type">?</button>
         </div>
       </div>
       <div class="topbar-controls">
         <nav class="mode-toggle" aria-label="Game section">
-          <button type="button" class="mode-pill active" data-nav="solo" aria-pressed="true">solo</button>
-          <button type="button" class="mode-pill" data-nav="battle" aria-pressed="false">battle</button>
-          <button type="button" class="mode-pill" data-nav="leaderboard" aria-pressed="false">ranks</button>
-          <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
+          <button type="button" class="mode-pill active" data-nav="house" aria-pressed="true">house</button>
           <button type="button" class="mode-pill" data-nav="cats" aria-pressed="false">cats</button>
-          <button type="button" class="mode-pill" data-nav="house" aria-pressed="false">house</button>
+          <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
           <button type="button" class="mode-pill" data-nav="stats" aria-pressed="false">profile</button>
+          <button type="button" class="mode-pill" data-nav="leaderboard" aria-pressed="false">leaderboard</button>
         </nav>
+        <button id="btn-nav-play" type="button" class="nav-play-btn" aria-pressed="false">
+          <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
+          <span>play</span>
+        </button>
       </div>
     </header>
 
-    <!-- First-Visit Welcome & How-It-Works Landing Guide -->
+    <!-- Full-Viewport Welcome & How-It-Works Landing Page -->
     <section id="landing-root" class="landing-root" hidden>
-      <div class="battle-panel landing-hero">
-        <div class="landing-hero-top">
-          <canvas id="landing-cat-canvas" class="landing-cat-canvas" aria-hidden="true"></canvas>
-          <div>
-            <span class="room-badge">WELCOME TO NEKO TYPE</span>
-            <h1 class="landing-title">Type fast, race cats, build a cozy cat house.</h1>
-            <p class="room-status">Zero sign-up required — jump straight in with 150 welcome Neko Points and your starter tabby Mochi.</p>
+      <div class="landing-hero-stage">
+        <canvas id="landing-hero-canvas" class="landing-hero-canvas" aria-hidden="true"></canvas>
+
+        <header class="landing-topbar">
+          <div class="landing-brand">
+            <img class="brand-paw" src="/favicon.svg" alt="" width="28" height="28" />
+            <span class="landing-brand-name">neko type</span>
           </div>
+          <div class="landing-topbar-actions">
+            <button id="btn-landing-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
+            <button id="btn-landing-back" type="button" class="btn-secondary landing-back-btn" hidden>← back</button>
+            <button id="btn-landing-play-top" type="button" class="btn-primary landing-play-btn">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
+              <span>Play</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="landing-centerpiece" aria-hidden="true">
+          <span class="landing-emblem-mark">=^._.^=</span>
+          <span class="landing-emblem-title">neko type</span>
+        </div>
+
+        <button id="btn-landing-scroll" type="button" class="landing-scroll-cue" aria-label="Scroll down to explore Neko Type">
+          <span>scroll down</span>
+          <svg class="scroll-chevron" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 7l6 6 6-6" />
+            <path d="M6 13l6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="landing-features" class="landing-body">
+        <div class="landing-intro">
+          <span class="room-badge">WELCOME TO NEKO TYPE</span>
+          <h1 class="landing-title">Type fast, race cats, build a cozy cat house.</h1>
+          <p class="landing-sub">No sign-up required — jump straight in with 150 welcome Neko Points and your starter tabby Mochi.</p>
         </div>
 
         <div class="landing-cards">
-          <div class="landing-card">
-            <strong>1. Solo &amp; Bongo Cat</strong>
-            <p>Crisp 30s &amp; 1m typing tests. Watch your cat run laps around the track while Bongo Cat types along with every keystroke.</p>
-          </div>
-          <div class="landing-card">
-            <strong>2. Cat Battles + QR</strong>
-            <p>Race Space, Running Track, Beach, or City multiplayer sprints, or face off in 10 HP 1v1 Cat Duels with 2× CRIT accuracy hits. Public rooms fill with bots after 15s; private rooms share via link or QR.</p>
-          </div>
-          <div class="landing-card">
-            <strong>3. Gacha, Streaks &amp; House</strong>
-            <p>Earn Neko Points &amp; daily streaks, roll 16 pixel cats with accessories, place cats in your house for bonus points, upgrade rooms, and decorate freely.</p>
-          </div>
+          <article class="landing-card">
+            <canvas class="landing-card-canvas" data-card-art="battle" aria-hidden="true"></canvas>
+            <div class="landing-card-head">
+              <span class="card-icon-badge" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+              </span>
+              <strong>Train and Battle</strong>
+            </div>
+            <p>Practice Solo Free tests, literary Quotes, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 10 HP 1v1 Cat Duels with 2× CRIT hits.</p>
+          </article>
+
+          <article class="landing-card">
+            <canvas class="landing-card-canvas" data-card-art="gacha" aria-hidden="true"></canvas>
+            <div class="landing-card-head">
+              <span class="card-icon-badge card-icon-gold" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.9L12 16.4 6.8 19.2l1-5.9-4.3-4.1 5.9-.9L12 3z"/></svg>
+              </span>
+              <strong>Gacha New Cats</strong>
+            </div>
+            <p>Earn Neko Points &amp; daily streaks from every test, roll 28 pixel cats across 4 rarities, track per-cat stats, and dress your favorites in hats &amp; necklaces.</p>
+          </article>
+
+          <article class="landing-card">
+            <canvas class="landing-card-canvas" data-card-art="house" aria-hidden="true"></canvas>
+            <div class="landing-card-head">
+              <span class="card-icon-badge card-icon-sage" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z"/></svg>
+              </span>
+              <strong>Decorate and Visit Houses</strong>
+              <span class="coming-soon-pill">Visit Coming soon</span>
+            </div>
+            <p>Upgrade house tiers to fit more cats for passive bonus points, decorate walls &amp; floors freely, share as a crisp 4× PNG, and visit friends' houses soon.</p>
+          </article>
         </div>
 
-        <div class="landing-sync-callout">
-          <span class="room-badge">HOW SAVING WORKS (NO LOGIN NEEDED)</span>
-          <p class="landing-callout-text">
-            Your progress saves automatically to this browser via a private cookie — no email or password needed.
-            To move or back up your cats, house, and typing stats to another device, open <strong>Profile</strong> and generate a secret <strong>Sync Code</strong> (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).
-            Keep your code private so only your devices can link to your account.
-          </p>
-        </div>
-
-        <div class="landing-start-row">
-          <div class="landing-name-group">
-            <label class="field-label" for="landing-name-input">display name</label>
-            <input id="landing-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
+        <div class="landing-sync-section">
+          <div class="landing-sync-head">
+            <span class="room-badge">LOCAL-FIRST · SYNC &amp; BACKUP</span>
+            <h2 class="landing-sync-title">Keep your cats safe — no email or password needed.</h2>
+            <p class="landing-sub">Progress saves automatically to this browser via a private cookie. Move devices or keep an offline backup in three quick steps:</p>
           </div>
-          <button id="btn-landing-start" type="button" class="btn-primary">start typing →</button>
-        </div>
 
-        <div class="landing-restore-block">
-          <button id="btn-landing-restore-toggle" type="button" class="btn-ghost">already have a sync code or backup file? restore on this device</button>
-          <div id="landing-restore-row" class="sync-row" hidden>
-            <input id="landing-sync-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
-            <button id="btn-landing-sync" type="button" class="btn-secondary">restore</button>
-            <button id="btn-landing-backup-restore" type="button" class="btn-secondary">restore .neko.json</button>
-            <input id="landing-backup-input" type="file" accept=".json,application/json" hidden />
+          <div class="sync-steps-grid">
+            <div class="sync-step-card">
+              <span class="sync-step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.9 12.1L19 4m0 0l2 2m-2-2l-2 2m-1.5 1.5l1.5 1.5"/></svg>
+              </span>
+              <strong>1. Generate Sync Code</strong>
+              <p>Open <strong>Profile</strong> and click <strong>Generate sync code</strong> to create your private key (<code>NEKO-XXXX-XXXX-XXXX-XXXX</code>).</p>
+            </div>
+            <div class="sync-step-card">
+              <span class="sync-step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </span>
+              <strong>2. Copy &amp; Link Anywhere</strong>
+              <p>Tap <strong>Copy</strong> to paste that code on another browser or phone. Sync attempts are rate-limited to protect your account.</p>
+            </div>
+            <div class="sync-step-card">
+              <span class="sync-step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </span>
+              <strong>3. Download &amp; Restore .json</strong>
+              <p>Export a signed <code>.neko.json</code> backup anytime in <strong>Profile</strong>, and upload it back below or in Profile to restore.</p>
+            </div>
           </div>
-          <p id="landing-sync-msg" class="room-status" aria-live="polite"></p>
+
+          <div class="landing-start-row">
+            <div class="landing-name-group">
+              <label class="field-label" for="landing-name-input">display name (optional)</label>
+              <input id="landing-name-input" class="text-input" type="text" maxlength="16" placeholder="Neko" />
+            </div>
+            <button id="btn-landing-start" type="button" class="btn-primary landing-play-btn">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
+              <span>Play now</span>
+            </button>
+          </div>
+
+          <div class="landing-restore-block">
+            <button id="btn-landing-restore-toggle" type="button" class="btn-ghost">already have a sync code or .neko.json backup? restore on this device</button>
+            <div id="landing-restore-row" class="sync-row" hidden>
+              <input id="landing-sync-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
+              <button id="btn-landing-sync" type="button" class="btn-secondary">restore code</button>
+              <button id="btn-landing-backup-restore" type="button" class="btn-secondary">restore .neko.json</button>
+              <input id="landing-backup-input" type="file" accept=".json,application/json" hidden />
+            </div>
+            <p id="landing-sync-msg" class="room-status" aria-live="polite"></p>
+          </div>
         </div>
       </div>
     </section>
 
+    <!-- Play Hub: Solo vs Multiplayer 2-card picker -->
+    <section id="play-hub" class="battle-panel mode-hub" aria-label="Choose game mode" hidden>
+      <div class="mode-hub-head">
+        <div>
+          <span class="room-badge">PLAY · CHOOSE MODE</span>
+          <p class="room-status">Pick a cozy solo session or race and duel other cats live.</p>
+        </div>
+      </div>
+      <div class="mode-hub-grid">
+        <button id="btn-play-solo" type="button" class="mode-hub-card">
+          <canvas class="mode-hub-canvas" data-card-art="solo" aria-hidden="true"></canvas>
+          <span class="mode-hub-title">Solo</span>
+          <span class="mode-hub-sub">Free typing (30s / 1m), literary quotes &amp; 8-chapter Journey</span>
+        </button>
+        <button id="btn-play-multi" type="button" class="mode-hub-card">
+          <canvas class="mode-hub-canvas" data-card-art="multi" aria-hidden="true"></canvas>
+          <span class="mode-hub-title">Multiplayer</span>
+          <span class="mode-hub-sub">1v1 Cat Duels (10 HP) or 4-map races with friends &amp; bots</span>
+        </button>
+      </div>
+    </section>
+
     <!-- Solo mode selector (Free typing vs Quotes vs Story Journey) -->
-    <div id="solo-submode-bar" class="solo-submode-bar">
-      <nav class="mode-toggle" aria-label="Solo mode">
-        <button type="button" class="mode-pill active" data-solo-submode="free" aria-pressed="true">free</button>
-        <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">quotes</button>
-        <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
-      </nav>
+    <div id="solo-submode-bar" class="solo-submode-bar" hidden>
+      <div class="solo-submode-left">
+        <button id="btn-solo-back-modes" type="button" class="btn-ghost solo-back-btn">← modes</button>
+        <nav class="mode-toggle" aria-label="Solo mode">
+          <button type="button" class="mode-pill active" data-solo-submode="free" aria-pressed="true">free</button>
+          <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">quotes</button>
+          <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
+        </nav>
+      </div>
       <div class="solo-submode-right">
         <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
           <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
@@ -115,7 +218,7 @@
     </div>
 
     <!-- Solo training track -->
-    <section id="solo-track-wrap" class="track-wrap" aria-label="Cat training track">
+    <section id="solo-track-wrap" class="track-wrap" aria-label="Cat training track" hidden>
       <canvas id="track-canvas" class="track-canvas"></canvas>
       <div id="track-badge" class="track-badge">MOCHI · LAPS 0</div>
     </section>
@@ -151,7 +254,38 @@
     <section id="battle-root" class="battle-root" hidden>
       <p id="battle-error" class="error-banner" role="alert" hidden></p>
 
-      <div id="battle-entry" class="battle-panel">
+      <div id="battle-mode-hub" class="battle-panel mode-hub">
+        <div class="mode-hub-head">
+          <div>
+            <span class="room-badge">MULTIPLAYER · CHOOSE FORMAT</span>
+            <p class="room-status">Duel one challenger in 10 HP rounds or sprint against many cats.</p>
+          </div>
+          <button id="btn-battle-mode-back" type="button" class="btn-ghost">← back</button>
+        </div>
+        <div class="mode-hub-grid">
+          <button id="btn-multi-1v1" type="button" class="mode-hub-card">
+            <canvas class="mode-hub-canvas" data-card-art="1v1" aria-hidden="true"></canvas>
+            <span class="mode-hub-title">1v1</span>
+            <span class="mode-hub-sub">Cat Duel · 10 HP · ~10s short-quote rounds · 2× CRIT on 100% acc</span>
+          </button>
+          <button id="btn-multi-many" type="button" class="mode-hub-card">
+            <canvas class="mode-hub-canvas" data-card-art="many" aria-hidden="true"></canvas>
+            <span class="mode-hub-title">Many</span>
+            <span class="mode-hub-sub">4-map sprint (Space, Track, Beach, City) · bots at 15s or private QR</span>
+          </button>
+        </div>
+        <div class="join-code-row">
+          <input id="join-code-input" class="text-input code-input" type="text" maxlength="6" placeholder="ROOM CODE" aria-label="Private room code" />
+          <button id="btn-join-code" type="button" class="btn-secondary">join room</button>
+        </div>
+      </div>
+
+      <div id="battle-entry" class="battle-panel" hidden>
+        <div class="mode-hub-head">
+          <span id="battle-entry-badge" class="room-badge">MULTIPLAYER · MANY</span>
+          <button id="btn-battle-entry-back" type="button" class="btn-ghost">← back</button>
+        </div>
+
         <div class="battle-profile-row">
           <div class="battle-inline-field">
             <label class="field-label" for="battle-name-input">nickname</label>
@@ -169,14 +303,6 @@
         <div class="cat-picker-section">
           <span class="field-label">select your battle cat (unlock more in gacha)</span>
           <div id="cat-picker-grid" class="cat-picker-grid"></div>
-        </div>
-
-        <div class="battle-mode-section">
-          <span class="field-label">battle mode</span>
-          <div class="mode-toggle battle-mode-bar" role="group" aria-label="Battle mode">
-            <button type="button" class="mode-pill active" data-battle-mode="multi" aria-pressed="true">Multiple - battle track</button>
-            <button type="button" class="mode-pill" data-battle-mode="duel" aria-pressed="false">1v1 - cat duel (10 HP)</button>
-          </div>
         </div>
 
         <div id="multi-style-section" class="style-picker-section">
@@ -216,11 +342,6 @@
         <div class="battle-actions-row">
           <button id="btn-quick-battle" type="button" class="btn-primary">quick battle (space · 30s)</button>
           <button id="btn-create-private" type="button" class="btn-secondary">create private room (link + QR)</button>
-        </div>
-
-        <div class="join-code-row">
-          <input id="join-code-input" class="text-input code-input" type="text" maxlength="6" placeholder="ROOM CODE" aria-label="Private room code" />
-          <button id="btn-join-code" type="button" class="btn-secondary">join room</button>
         </div>
       </div>
 
