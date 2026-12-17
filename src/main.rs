@@ -1,6 +1,7 @@
 mod bots;
 mod catalog;
 mod db;
+mod duel;
 mod profile;
 mod qr;
 mod quotes;

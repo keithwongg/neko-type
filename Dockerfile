@@ -5,6 +5,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY data/words.txt ./data/words.txt
 COPY data/quotes.json ./data/quotes.json
+COPY data/spells.txt ./data/spells.txt
 RUN cargo build --release
 
 FROM debian:bookworm-slim
