@@ -447,6 +447,16 @@ fn is_valid_typed_word(word: &str, target_len: usize) -> bool {
 }
 
 // ponytail: Phase 1 trusts elapsed_ms within duration window & keystroke counts; Phase 3 economy should add start-ping/timing checks before persisting points
+pub fn compute_base_points(correct_chars: u32, net_wpm: u32, accuracy: f64) -> u32 {
+    if net_wpm == 0 || accuracy < 50.0 {
+        0
+    } else {
+        ((f64::from(correct_chars) / 2.5) * (accuracy / 100.0))
+            .round()
+            .max(1.0) as u32
+    }
+}
+
 pub fn score_run(
     target_words: &[String],
     duration_secs: u16,
@@ -559,14 +569,7 @@ pub fn score_run(
         ((f64::from(req.keystrokes.correct) / f64::from(total_ks)) * 1000.0).round() / 10.0
     };
     let laps = ((f64::from(wpm_correct_chars) / LAP_CHARS) * 100.0).round() / 100.0;
-    let multiplier = if duration_secs == 60 { 2.0 } else { 1.0 };
-    let points_preview = if net_wpm == 0 || accuracy < 50.0 {
-        0
-    } else {
-        (f64::from(net_wpm) * (accuracy / 100.0) * multiplier)
-            .round()
-            .max(1.0) as u32
-    };
+    let points_preview = compute_base_points(wpm_correct_chars, net_wpm, accuracy);
 
     Ok(FinishRunResponse {
         net_wpm,
@@ -657,6 +660,18 @@ mod tests {
             },
         };
         assert_eq!(score_run(&target, 30, &low_acc).unwrap().points_preview, 0);
+    }
+
+    #[test]
+    fn compute_base_points_scales_by_chars_and_avoids_slow_quote_drift() {
+        assert_eq!(compute_base_points(200, 80, 100.0), 80);   // Speed 30s
+        assert_eq!(compute_base_points(400, 80, 100.0), 160);  // Speed 1m
+        assert_eq!(compute_base_points(86, 80, 100.0), 34);    // Chat short
+        assert_eq!(compute_base_points(217, 80, 100.0), 87);   // Chat medium
+        assert_eq!(compute_base_points(406, 80, 100.0), 162);  // Chat long
+        assert_eq!(compute_base_points(86, 2, 100.0), 34);     // 10-min slow quote: no rounding drift
+        assert_eq!(compute_base_points(200, 80, 49.9), 0);
+        assert_eq!(compute_base_points(200, 0, 100.0), 0);
     }
 
     #[test]

@@ -74,11 +74,14 @@ mod tests {
     #[test]
     fn embedded_quotes_dataset_is_valid_pure_ascii_and_tiered() {
         let quotes = load_quotes();
-        assert!(quotes.len() >= 120);
+        assert!(quotes.len() >= 184);
         let mut ids = HashSet::new();
+        let mut texts = HashSet::new();
         let (mut short, mut med, mut long) = (0usize, 0usize, 0usize);
         for q in &quotes {
             assert!(ids.insert(q.id), "duplicate quote id {}", q.id);
+            let norm: String = q.text.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            assert!(texts.insert(norm), "duplicate quote text {}", q.id);
             assert!(!q.source.trim().is_empty());
             assert!(q.text.split_whitespace().count() >= 8);
             assert!(
@@ -87,13 +90,16 @@ mod tests {
                 q.id
             );
             match q.tier.as_str() {
-                "short" => short += 1,
+                "short" => {
+                    assert!((60..=120).contains(&q.text.len()), "short quote {} len {}", q.id, q.text.len());
+                    short += 1;
+                }
                 "medium" => med += 1,
                 "long" => long += 1,
                 other => panic!("unexpected tier {other}"),
             }
         }
-        assert!(short >= 30 && med >= 40 && long >= 35);
+        assert!(short >= 100 && med >= 40 && long >= 35);
 
         let mut rng = StdRng::seed_from_u64(42);
         let q1 = pick_quote(&quotes, "short", None, &mut rng).unwrap();

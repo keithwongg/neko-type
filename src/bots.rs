@@ -11,6 +11,7 @@ const BOT_NAMES: [&str; 6] = [
     "PuddingBot",
 ];
 const LAP_CHARS: f64 = 150.0;
+pub const BOT_HESITATION_FACTOR: f64 = 0.913;
 
 #[derive(Clone, Debug)]
 pub struct BotState {
@@ -51,15 +52,25 @@ pub fn pick_bot_identity<R: Rng + ?Sized>(
     (name, cat.to_string())
 }
 
-pub fn new_bot_state<R: Rng + ?Sized>(slot_idx: usize, rng: &mut R) -> BotState {
-    let tier_base = match slot_idx % 3 {
-        0 => 46.0,
-        1 => 64.0,
-        _ => 79.0,
-    };
-    let jitter: f64 = rng.gen_range(-8.0..=9.0);
+fn random_tiered_wpm<R: Rng + ?Sized>(rng: &mut R) -> f64 {
+    match rng.gen_range(0..3) {
+        0 => rng.gen_range(50.0..=70.0),
+        1 => rng.gen_range(71.0..=90.0),
+        _ => rng.gen_range(91.0..=110.0),
+    }
+}
+
+fn roll_duel_accuracy<R: Rng + ?Sized>(rng: &mut R) -> f64 {
+    if rng.gen_range(0..100) < 20 {
+        100.0
+    } else {
+        rng.gen_range(93.0..=98.5)
+    }
+}
+
+pub fn new_bot_state<R: Rng + ?Sized>(rng: &mut R) -> BotState {
     BotState {
-        base_wpm: (tier_base + jitter).clamp(38.0, 88.0),
+        base_wpm: random_tiered_wpm(rng),
         accuracy: rng.gen_range(91.0..=98.5),
         phase: rng.gen_range(0.0..std::f64::consts::TAU),
         freq: rng.gen_range(0.45..=0.85),
@@ -96,14 +107,9 @@ pub struct BotFinalScore {
 }
 
 pub fn new_duel_bot_state<R: Rng + ?Sized>(rng: &mut R) -> BotState {
-    let accuracy = if rng.gen_range(0..100) < 20 {
-        100.0
-    } else {
-        rng.gen_range(93.0..=98.5)
-    };
     BotState {
-        base_wpm: rng.gen_range(46.0..=74.0),
-        accuracy,
+        base_wpm: random_tiered_wpm(rng),
+        accuracy: roll_duel_accuracy(rng),
         phase: rng.gen_range(0.0..std::f64::consts::TAU),
         freq: rng.gen_range(0.5..=0.9),
         pause_phase: rng.gen_range(0.0..std::f64::consts::TAU),
@@ -111,7 +117,36 @@ pub fn new_duel_bot_state<R: Rng + ?Sized>(rng: &mut R) -> BotState {
     }
 }
 
-pub fn finalize_bot_score_with_elapsed(bot: &BotState, elapsed_secs: f64, duration_secs: u16) -> BotFinalScore {
+pub fn new_practice_bot_state<R: Rng + ?Sized>(target_wpm: u32, rng: &mut R) -> BotState {
+    BotState {
+        base_wpm: f64::from(target_wpm) / BOT_HESITATION_FACTOR,
+        accuracy: roll_duel_accuracy(rng),
+        phase: rng.gen_range(0.0..std::f64::consts::TAU),
+        freq: rng.gen_range(0.5..=0.9),
+        pause_phase: rng.gen_range(0.0..std::f64::consts::TAU),
+        chars_f64: 0.0,
+    }
+}
+
+pub fn reset_duel_bot_round<R: Rng + ?Sized>(bot: &mut BotState, rng: &mut R) {
+    bot.accuracy = roll_duel_accuracy(rng);
+    bot.phase = rng.gen_range(0.0..std::f64::consts::TAU);
+    bot.freq = rng.gen_range(0.5..=0.9);
+    bot.pause_phase = rng.gen_range(0.0..std::f64::consts::TAU);
+    bot.chars_f64 = 0.0;
+}
+
+pub fn duel_bot_parry_chance(bot: &BotState) -> u8 {
+    if bot.base_wpm <= 70.0 {
+        40
+    } else if bot.base_wpm <= 90.0 {
+        60
+    } else {
+        80
+    }
+}
+
+pub fn finalize_bot_score_with_elapsed(bot: &BotState, elapsed_secs: f64) -> BotFinalScore {
     let minutes = elapsed_secs.max(1.0) / 60.0;
     let net_chars = bot.chars_f64.round();
     let net_wpm = ((net_chars / 5.0) / minutes).round() as u32;
@@ -122,14 +157,7 @@ pub fn finalize_bot_score_with_elapsed(bot: &BotState, elapsed_secs: f64, durati
         net_wpm
     };
     let laps = ((net_chars / LAP_CHARS) * 100.0).round() / 100.0;
-    let multiplier = if duration_secs == 60 { 2.0 } else { 1.0 };
-    let points_preview = if net_wpm == 0 || accuracy < 50.0 {
-        0
-    } else {
-        (f64::from(net_wpm) * (accuracy / 100.0) * multiplier)
-            .round()
-            .max(1.0) as u32
-    };
+    let points_preview = crate::runs::compute_base_points(net_chars as u32, net_wpm, accuracy);
     BotFinalScore {
         net_wpm,
         raw_wpm,
@@ -140,7 +168,7 @@ pub fn finalize_bot_score_with_elapsed(bot: &BotState, elapsed_secs: f64, durati
 }
 
 pub fn finalize_bot_score(bot: &BotState, duration_secs: u16) -> BotFinalScore {
-    finalize_bot_score_with_elapsed(bot, f64::from(duration_secs), duration_secs)
+    finalize_bot_score_with_elapsed(bot, f64::from(duration_secs))
 }
 
 #[cfg(test)]
@@ -157,8 +185,8 @@ mod tests {
         assert_ne!(c1, "mochi");
         assert!(catalog::find_cat(&c1).is_some());
 
-        let mut bot = new_bot_state(1, &mut rng);
-        assert!((38.0..=88.0).contains(&bot.base_wpm));
+        let mut bot = new_bot_state(&mut rng);
+        assert!((50.0..=110.0).contains(&bot.base_wpm));
 
         let mut elapsed = 0.0;
         for _ in 0..200 {
@@ -166,8 +194,47 @@ mod tests {
             step_bot(&mut bot, elapsed, 0.15, 2000);
         }
         let final_score = finalize_bot_score(&bot, 30);
-        assert!(final_score.net_wpm >= 30 && final_score.net_wpm <= 105);
+        assert!(final_score.net_wpm >= 35 && final_score.net_wpm <= 130);
         assert!(final_score.raw_wpm >= final_score.net_wpm);
         assert!(final_score.points_preview > 0);
+    }
+
+    #[test]
+    fn randomizes_three_tiers_preserves_duel_speed_and_scales_practice_dummy() {
+        let mut rng = StdRng::seed_from_u64(19);
+        let (mut easy, mut med, mut hard) = (0usize, 0usize, 0usize);
+        for _ in 0..300 {
+            let b = new_bot_state(&mut rng);
+            assert!((50.0..=110.0).contains(&b.base_wpm));
+            if b.base_wpm <= 70.0 {
+                easy += 1;
+                assert_eq!(duel_bot_parry_chance(&b), 40);
+            } else if b.base_wpm <= 90.0 {
+                med += 1;
+                assert_eq!(duel_bot_parry_chance(&b), 60);
+            } else {
+                hard += 1;
+                assert_eq!(duel_bot_parry_chance(&b), 80);
+            }
+        }
+        assert!(easy >= 50 && med >= 50 && hard >= 50);
+
+        let mut duel = new_duel_bot_state(&mut rng);
+        let orig = duel.base_wpm;
+        assert!((50.0..=110.0).contains(&orig));
+        duel.chars_f64 = 55.0;
+        reset_duel_bot_round(&mut duel, &mut rng);
+        assert_eq!(duel.base_wpm, orig);
+        assert_eq!(duel.chars_f64, 0.0);
+
+        let mut dummy = new_practice_bot_state(80, &mut rng);
+        assert!((dummy.base_wpm - 80.0 / BOT_HESITATION_FACTOR).abs() < 0.01);
+        let mut t = 0.0;
+        for _ in 0..400 {
+            t += 0.15;
+            step_bot(&mut dummy, t, 0.15, 5000);
+        }
+        let s = finalize_bot_score(&dummy, 60);
+        assert!((66..=94).contains(&s.net_wpm));
     }
 }

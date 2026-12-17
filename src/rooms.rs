@@ -549,12 +549,12 @@ fn start_countdown_locked(
         inner.quote_source = None;
         inner.last_results = None;
 
-        for (idx, r) in inner.racers.iter_mut().enumerate() {
+        for r in inner.racers.iter_mut() {
             r.chars = 0;
             r.wpm = 0;
             r.submitted = None;
             if r.is_bot && !r.spectating {
-                r.bot = Some(bots::new_bot_state(idx, &mut rng));
+                r.bot = Some(bots::new_bot_state(&mut rng));
             }
         }
         countdown_total
@@ -575,11 +575,10 @@ fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
     let (name, cat_id) = bots::pick_bot_identity(&existing_names, &existing_cats, &mut rng);
     inner.next_racer_num += 1;
     let id = format!("b{}", inner.next_racer_num);
-    let slot_idx = inner.racers.len();
     let bot = if inner.is_duel() {
         bots::new_duel_bot_state(&mut rng)
     } else {
-        bots::new_bot_state(slot_idx, &mut rng)
+        bots::new_bot_state(&mut rng)
     };
     let weapon = if inner.is_duel() {
         Weapon::random(&mut rng)
@@ -758,7 +757,6 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 let s = bots::finalize_bot_score_with_elapsed(
                     bot,
                     round_elapsed_secs.min(f64::from(dur_secs)),
-                    dur_secs,
                 );
                 let lit = if r.weapon == Weapon::Staff && !inner.spell_words.is_empty() {
                     estimate_bot_lit_elements(
@@ -1079,7 +1077,6 @@ impl Room {
                 let max_chars = inner.max_chars;
                 let spell_max_chars = inner.spell_max_chars;
                 let is_duel = inner.is_duel();
-                let dur_secs = inner.duration_secs;
                 let spell_words = inner.spell_words.clone();
                 let spell_elements = inner.spell_elements.clone();
 
@@ -1098,7 +1095,7 @@ impl Room {
                             r.chars = chars;
                             r.wpm = wpm;
                             if is_duel && cap > 0 && usize::try_from(chars).unwrap_or(0) >= cap {
-                                let s = bots::finalize_bot_score_with_elapsed(bot, elapsed_secs, dur_secs);
+                                let s = bots::finalize_bot_score_with_elapsed(bot, elapsed_secs);
                                 let lit_elements = if r.weapon == Weapon::Staff && !spell_words.is_empty() {
                                     estimate_bot_lit_elements(
                                         &spell_words,
