@@ -1152,7 +1152,7 @@ export function createDuelArena(canvas, hud = {}) {
         amplified: Boolean(msg.amplified),
         litElements: Array.isArray(msg.lit_elements) ? msg.lit_elements : [],
         ko: Boolean(msg.ko),
-        t: fromQte ? Math.max(0, burstTFor(attackKind) - 0.04) : 0,
+        t: fromQte ? burstTFor(attackKind) : 0,
         burstDone: false,
       };
     }

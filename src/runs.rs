@@ -447,11 +447,13 @@ fn is_valid_typed_word(word: &str, target_len: usize) -> bool {
 }
 
 // ponytail: Phase 1 trusts elapsed_ms within duration window & keystroke counts; Phase 3 economy should add start-ping/timing checks before persisting points
+const POINTS_PER_CHAR: f64 = 1.2;
+
 pub fn compute_base_points(correct_chars: u32, net_wpm: u32, accuracy: f64) -> u32 {
     if net_wpm == 0 || accuracy < 50.0 {
         0
     } else {
-        ((f64::from(correct_chars) / 2.5) * (accuracy / 100.0))
+        (f64::from(correct_chars) * POINTS_PER_CHAR * (accuracy / 100.0))
             .round()
             .max(1.0) as u32
     }
@@ -628,7 +630,7 @@ mod tests {
             }
         );
         assert_eq!(res.laps, 0.04);
-        assert_eq!(res.points_preview, 2);
+        assert_eq!(res.points_preview, 6);
     }
 
     #[test]
@@ -645,9 +647,9 @@ mod tests {
             },
         };
         let res_60 = score_run(&target, 60, &req_60).unwrap();
-        // 25 * 4 = 100 chars -> 20 WPM -> 20 * 1.0 * 2.0 = 40 points
+        // 25 * 4 = 100 chars -> 20 WPM -> 100 * 1.2 = 120 points
         assert_eq!(res_60.net_wpm, 20);
-        assert_eq!(res_60.points_preview, 40);
+        assert_eq!(res_60.points_preview, 120);
 
         let low_acc = FinishRunRequest {
             run_id: "r".into(),
@@ -664,12 +666,13 @@ mod tests {
 
     #[test]
     fn compute_base_points_scales_by_chars_and_avoids_slow_quote_drift() {
-        assert_eq!(compute_base_points(200, 80, 100.0), 80);   // Speed 30s
-        assert_eq!(compute_base_points(400, 80, 100.0), 160);  // Speed 1m
-        assert_eq!(compute_base_points(86, 80, 100.0), 34);    // Chat short
-        assert_eq!(compute_base_points(217, 80, 100.0), 87);   // Chat medium
-        assert_eq!(compute_base_points(406, 80, 100.0), 162);  // Chat long
-        assert_eq!(compute_base_points(86, 2, 100.0), 34);     // 10-min slow quote: no rounding drift
+        assert_eq!(compute_base_points(91, 90, 100.0), 109);   // Chat short (~91 ch)
+        assert_eq!(compute_base_points(91, 90, 95.0), 104);    // Chat short @ 95% acc
+        assert_eq!(compute_base_points(91, 2, 100.0), 109);    // 10-min slow quote: no drift
+        assert_eq!(compute_base_points(218, 90, 100.0), 262);  // Chat medium
+        assert_eq!(compute_base_points(407, 90, 100.0), 488);  // Chat long
+        assert_eq!(compute_base_points(225, 90, 100.0), 270);  // Speed 30s @ 90 WPM
+        assert_eq!(compute_base_points(450, 90, 100.0), 540);  // Speed 1m @ 90 WPM
         assert_eq!(compute_base_points(200, 80, 49.9), 0);
         assert_eq!(compute_base_points(200, 0, 100.0), 0);
     }

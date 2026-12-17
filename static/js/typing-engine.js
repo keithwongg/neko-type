@@ -55,10 +55,9 @@ export function scoreRun(targetWords, durationSecs, completedWords, currentWord,
   const rawWpm = Math.round((totalKs / 5) / minutes);
   const accuracy = totalKs === 0 ? 0 : Math.round((keystrokes.correct / totalKs) * 1000) / 10;
   const laps = Math.round((wpmCorrectChars / LAP_CHARS) * 100) / 100;
-  const multiplier = durationSecs === 60 ? 2 : 1;
   const pointsPreview = netWpm === 0 || accuracy < 50
     ? 0
-    : Math.max(1, Math.round(netWpm * (accuracy / 100) * multiplier));
+    : Math.max(1, Math.round(wpmCorrectChars * 1.2 * (accuracy / 100)));
 
   return {
     net_wpm: netWpm,

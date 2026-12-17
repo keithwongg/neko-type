@@ -1032,7 +1032,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         duelArena.triggerParryQte(msg);
         break;
       case 'duel_round_result':
-        clearParryQte();
+        activeParryQte = null;
         duelArena.triggerRoundResult(msg);
         break;
       case 'ready_ping': {

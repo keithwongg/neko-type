@@ -83,8 +83,13 @@ test('tick finishes test at duration and matches canonical Rust scoring formula'
     accuracy: 78.6,
     chars: { correct: 10, incorrect: 1, extra: 0, missed: 2 },
     laps: 0.04,
-    points_preview: 2,
+    points_preview: 6,
   });
+
+  // Untimed short quote mirrors Rust compute_base_points (1.2 pts/char) with no slow-quote drift
+  const shortWords = Array.from({ length: 13 }, () => 'abcdef'); // 13 * 7 = 91 chars incl. spaces
+  assert.equal(scoreRun(shortWords, 0, shortWords, '', 12_000, { correct: 91, incorrect: 0 }).points_preview, 109);
+  assert.equal(scoreRun(shortWords, 0, shortWords, '', 600_000, { correct: 91, incorrect: 0 }).points_preview, 109);
 });
 
 test('startNow begins battle timer immediately without waiting for first keypress', () => {

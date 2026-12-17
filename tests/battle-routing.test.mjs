@@ -570,3 +570,71 @@ test('enterPractice sends start_practice, preserves URL, shows practice results,
   assert.match(appJs, /soloTrainPanel\.hidden = true/);
   assert.match(appJs, /battle\.exit\(\)/);
 });
+
+test('duel_round_result after duel_parry_qte immediately renders parry impact instead of replaying approach', async () => {
+  const env = setupBattleEnv('/');
+  const duelCanvas = env.getEl('duel-canvas');
+  const fills = [];
+  const trackedCtx = {
+    imageSmoothingEnabled: false,
+    fillStyle: '',
+    globalAlpha: 1,
+    save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+    clearRect() {},
+    fillRect(x, y, w, h) { fills.push({ style: this.fillStyle, x, y, w, h }); },
+    drawImage() {},
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() {},
+  };
+  duelCanvas.getContext = () => trackedCtx;
+  let rafCb = null;
+  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+
+  const { createBattleController } = await import('../static/js/battle.js');
+  const battle = createBattleController({
+    typingHost: { clearBattleTyping() {}, lockBattleTyping() {}, prepareBattleWords() {}, startBattleTyping() {} },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  try {
+    battle.enterPractice({ weapon: 'katana', dummyWpm: 100 });
+    const sock = env.getSocket();
+    sock.emit('open');
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'room_state', code: 'PRAC99', is_public: false, is_practice: true,
+        duration_secs: 10, race_style: 'duel', phase: 'racing', countdown_secs: 0, round: 1,
+        words: ['the', 'cat'], racers: [
+          { id: 'p1', name: 'Mochi', cat_id: 'mochi', is_bot: false, weapon: 'katana', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+          { id: 'b2', name: 'DummyBot', cat_id: 'tuxedo', is_bot: true, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        ],
+      }),
+    });
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'duel_parry_qte', round: 1, attacker_id: 'b2', defender_id: 'p1',
+        attacker_weapon: 'sword', lit_elements: [], delay_ms: 800, window_ms: 500,
+      }),
+    });
+    let now = 0;
+    for (let i = 0; i < 20; i++) { now += 50; rafCb(now); } // attacker finishes wind-up at contact
+
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'duel_round_result', round: 1, winner_id: 'b2', loser_id: 'p1',
+        damage: 0, attack_kind: 'parry', attacker_weapon: 'sword', defender_weapon: 'katana',
+        parried: true, fighters: [{ id: 'p1', name: 'Mochi', hp: 5, iai_armed: true }, { id: 'b2', name: 'DummyBot', hp: 5 }],
+      }),
+    });
+    fills.length = 0;
+    now += 16;
+    rafCb(now); // very first frame after parry must already burst cyan parry sparks/FX (no 360ms approach replay)
+    const cyanParryMarks = fills.filter((f) => f.style === '#7cf7ff');
+    assert.ok(cyanParryMarks.length >= 9, `expected immediate parry sparks/FX on frame 1, got ${cyanParryMarks.length}`);
+  } finally {
+    battle.exit();
+  }
+});
