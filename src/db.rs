@@ -10,7 +10,10 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::catalog::{self, Rarity, GACHA_COST_FIVE, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT};
+use crate::catalog::{
+    self, Rarity, EVENT_RACE_COMPENSATION_POINTS, EVENT_RACE_WINDOW_SECS, GACHA_COST_FIVE,
+    GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT,
+};
 
 const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const DEV_BACKUP_SECRET: &[u8] = b"neko-type-dev-backup-secret-change-in-prod";
@@ -285,12 +288,43 @@ pub struct RewardOutcome {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct EventClaimant {
+    pub nickname: String,
+    pub claimed_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_you: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EventStatus {
+    pub id: &'static str,
+    pub season_label: &'static str,
+    pub title: &'static str,
+    pub theme: &'static str,
+    pub cat_id: &'static str,
+    pub rate_pct: f32,
+    pub active: bool,
+    pub claimed_by: Option<EventClaimant>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EventRaceLoss {
+    pub event_id: &'static str,
+    pub cat_id: &'static str,
+    pub cat_name: &'static str,
+    pub winner_nickname: String,
+    pub compensation_points: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct GachaPullItem {
     pub cat_id: &'static str,
     pub name: &'static str,
     pub rarity: Rarity,
     pub is_new: bool,
     pub refund_points: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub event_race_lost: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -298,6 +332,8 @@ pub struct GachaPullResponse {
     pub pulls: Vec<GachaPullItem>,
     pub total_points: u32,
     pub total_refund: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_race_loss: Option<EventRaceLoss>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -346,6 +382,7 @@ pub struct LeaderboardPayload {
     pub period: String,
     pub entries: Vec<LeaderboardEntry>,
     pub me: Option<LeaderboardEntry>,
+    pub active_event: Option<EventStatus>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -548,6 +585,13 @@ CREATE TABLE IF NOT EXISTS point_spends (
 
 CREATE INDEX IF NOT EXISTS idx_point_spends_time
     ON point_spends (created_at DESC, player_id);
+
+CREATE TABLE IF NOT EXISTS event_claims (
+    event_id   TEXT PRIMARY KEY,
+    cat_id     TEXT NOT NULL UNIQUE,
+    player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    claimed_at INTEGER NOT NULL
+);
 "#;
 
 impl Db {
@@ -1238,14 +1282,78 @@ impl Db {
         })
     }
 
+    pub fn list_events(&self, viewer_id: Option<&str>, include_is_you: bool) -> Vec<EventStatus> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        list_events_with_conn(&conn, viewer_id, include_is_you)
+    }
+
     pub fn pull_gacha(&self, player_id: &str, count: u8) -> Result<GachaPullResponse, &'static str> {
+        self.pull_gacha_with_event(player_id, count, None)
+    }
+
+    pub fn pull_gacha_with_event(
+        &self,
+        player_id: &str,
+        count: u8,
+        expected_event_id: Option<&str>,
+    ) -> Result<GachaPullResponse, &'static str> {
+        let mut rng = rand::thread_rng();
+        self.pull_gacha_inner(player_id, count, expected_event_id, unix_secs_now(), None, &mut rng, || {})
+    }
+
+    pub(crate) fn pull_gacha_inner<R: Rng + ?Sized, F: FnOnce()>(
+        &self,
+        player_id: &str,
+        count: u8,
+        expected_event_id: Option<&str>,
+        now: i64,
+        rate_bps_override: Option<u32>,
+        rng: &mut R,
+        before_claim: F,
+    ) -> Result<GachaPullResponse, &'static str> {
         let cost = match count {
             1 => GACHA_COST_SINGLE,
             5 => GACHA_COST_FIVE,
             _ => return Err("count must be 1 or 5"),
         };
-        let now = unix_secs_now();
 
+        // 1. Briefly read active event claim status without holding a write transaction.
+        let eligible_event = if let Some(ev) = catalog::active_event() {
+            let claim: Option<(String, i64)> = {
+                let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.query_row(
+                    "SELECT player_id, claimed_at FROM event_claims WHERE event_id = ?1",
+                    params![ev.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|_| "db query failed")?
+            };
+            let is_eligible = match claim {
+                None => true,
+                Some((winner_id, claimed_at)) => {
+                    winner_id != player_id
+                        && now.saturating_sub(claimed_at) <= EVENT_RACE_WINDOW_SECS
+                        && expected_event_id == Some(ev.id)
+                }
+            };
+            if is_eligible {
+                let bps = rate_bps_override
+                    .map(|b| b.min(10_000))
+                    .unwrap_or_else(|| catalog::effective_event_rate_bps(ev));
+                Some((ev, bps))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // 2. Roll outside the mutex so concurrent claims can overlap naturally (and barrier-sync in tests).
+        let rolled = catalog::roll_gacha_batch_with_event(count, eligible_event, rng);
+        before_claim();
+
+        // 3. Re-acquire mutex and atomically deduct points & claim event_claims via UNIQUE constraint.
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1258,12 +1366,84 @@ impl Db {
             return Err("not enough Neko Points");
         }
 
-        let mut rng = rand::thread_rng();
-        let rolled = catalog::roll_gacha_batch(count, &mut rng);
         let mut pulls = Vec::with_capacity(rolled.len());
         let mut total_refund: u32 = 0;
+        let mut event_race_loss: Option<EventRaceLoss> = None;
 
         for cat in rolled {
+            if cat.rarity == Rarity::Event {
+                let ev = eligible_event.expect("event rolled without eligible event").0;
+                let changed = tx
+                    .execute(
+                        "INSERT OR IGNORE INTO event_claims (event_id, cat_id, player_id, claimed_at)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![ev.id, cat.id, player_id, now],
+                    )
+                    .map_err(|_| "db insert failed")?;
+                if changed == 1 {
+                    tx.execute(
+                        "INSERT INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
+                         VALUES (?1, ?2, 1, 0, ?3)",
+                        params![player_id, cat.id, now],
+                    )
+                    .map_err(|_| "db insert failed")?;
+                    pulls.push(GachaPullItem {
+                        cat_id: cat.id,
+                        name: cat.name,
+                        rarity: cat.rarity,
+                        is_new: true,
+                        refund_points: 0,
+                        event_race_lost: false,
+                    });
+                } else {
+                    let (winner_id, winner_nickname): (String, String) = tx
+                        .query_row(
+                            "SELECT c.player_id, p.nickname
+                             FROM event_claims c
+                             JOIN players p ON p.id = c.player_id
+                             WHERE c.event_id = ?1",
+                            params![ev.id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .map_err(|_| "db query failed")?;
+                    if winner_id == player_id {
+                        let r = cat.rarity.dupe_refund();
+                        tx.execute(
+                            "UPDATE player_cats SET count = count + 1 WHERE player_id = ?1 AND cat_id = ?2",
+                            params![player_id, cat.id],
+                        )
+                        .map_err(|_| "db update failed")?;
+                        total_refund = total_refund.saturating_add(r);
+                        pulls.push(GachaPullItem {
+                            cat_id: cat.id,
+                            name: cat.name,
+                            rarity: cat.rarity,
+                            is_new: false,
+                            refund_points: r,
+                            event_race_lost: false,
+                        });
+                    } else {
+                        total_refund = total_refund.saturating_add(EVENT_RACE_COMPENSATION_POINTS);
+                        pulls.push(GachaPullItem {
+                            cat_id: cat.id,
+                            name: cat.name,
+                            rarity: cat.rarity,
+                            is_new: false,
+                            refund_points: EVENT_RACE_COMPENSATION_POINTS,
+                            event_race_lost: true,
+                        });
+                        event_race_loss = Some(EventRaceLoss {
+                            event_id: ev.id,
+                            cat_id: cat.id,
+                            cat_name: cat.name,
+                            winner_nickname,
+                            compensation_points: EVENT_RACE_COMPENSATION_POINTS,
+                        });
+                    }
+                }
+                continue;
+            }
+
             let existing: Option<u32> = tx
                 .query_row(
                     "SELECT count FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
@@ -1298,6 +1478,7 @@ impl Db {
                 rarity: cat.rarity,
                 is_new,
                 refund_points: refund,
+                event_race_lost: false,
             });
         }
 
@@ -1318,6 +1499,7 @@ impl Db {
             pulls,
             total_points: new_points,
             total_refund,
+            event_race_loss,
         })
     }
 
@@ -2065,7 +2247,32 @@ impl Db {
             .map_err(|_| "failed to restore player")?;
 
             let mut inserted_active = false;
+            let mut active_event_blocked = false;
             for cat in &data.cats {
+                if matches!(catalog::find_cat(&cat.cat_id), Some(def) if def.rarity == Rarity::Event) {
+                    if let Some(ev) = catalog::find_event_by_cat(&cat.cat_id) {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO event_claims (event_id, cat_id, player_id, claimed_at)
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![ev.id, cat.cat_id, data.player_id, cat.discovered_at],
+                        )
+                        .map_err(|_| "failed to restore event claim")?;
+                    }
+                    let owner: Option<String> = tx
+                        .query_row(
+                            "SELECT player_id FROM event_claims WHERE cat_id = ?1",
+                            params![cat.cat_id],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(|_| "db query failed")?;
+                    if owner.as_deref() != Some(data.player_id.as_str()) {
+                        if cat.cat_id == data.active_cat_id {
+                            active_event_blocked = true;
+                        }
+                        continue;
+                    }
+                }
                 if cat.cat_id == data.active_cat_id {
                     inserted_active = true;
                 }
@@ -2084,7 +2291,34 @@ impl Db {
                 )
                 .map_err(|_| "failed to restore cats")?;
             }
-            if !inserted_active {
+            if !inserted_active
+                && matches!(catalog::find_cat(&data.active_cat_id), Some(def) if def.rarity == Rarity::Event)
+            {
+                let owner: Option<String> = tx
+                    .query_row(
+                        "SELECT player_id FROM event_claims WHERE cat_id = ?1",
+                        params![data.active_cat_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|_| "db query failed")?;
+                if owner.as_deref() != Some(data.player_id.as_str()) {
+                    active_event_blocked = true;
+                }
+            }
+            if active_event_blocked {
+                tx.execute(
+                    "UPDATE players SET active_cat_id = 'mochi' WHERE id = ?1",
+                    params![data.player_id],
+                )
+                .map_err(|_| "failed to reset active cat")?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
+                     VALUES (?1, 'mochi', 1, 1, ?2)",
+                    params![data.player_id, data.created_at],
+                )
+                .map_err(|_| "failed to restore fallback cat")?;
+            } else if !inserted_active {
                 tx.execute(
                     "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
                      VALUES (?1, ?2, 1, 1, ?3)",
@@ -2352,13 +2586,68 @@ impl Db {
             }
         }
 
+        let active_event = list_events_with_conn(&conn, viewer_id, true)
+            .into_iter()
+            .find(|e| e.active);
+
         Ok(LeaderboardPayload {
             metric: norm_metric.to_string(),
             period: norm_period.to_string(),
             entries,
             me,
+            active_event,
         })
     }
+}
+
+fn list_events_with_conn(
+    conn: &Connection,
+    viewer_id: Option<&str>,
+    include_is_you: bool,
+) -> Vec<EventStatus> {
+    let mut claims: HashMap<String, (String, String, i64)> = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT c.event_id, c.player_id, p.nickname, c.claimed_at
+         FROM event_claims c
+         JOIN players p ON p.id = c.player_id",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        }) {
+            for row in rows.flatten() {
+                claims.insert(row.0, (row.1, row.2, row.3));
+            }
+        }
+    }
+    catalog::EVENTS
+        .iter()
+        .map(|ev| {
+            let claimed_by = claims.get(ev.id).map(|(pid, nick, claimed_at)| EventClaimant {
+                nickname: nick.clone(),
+                claimed_at: *claimed_at,
+                is_you: if include_is_you {
+                    Some(viewer_id == Some(pid.as_str()))
+                } else {
+                    None
+                },
+            });
+            EventStatus {
+                id: ev.id,
+                season_label: ev.season_label,
+                title: ev.title,
+                theme: ev.theme,
+                cat_id: ev.cat_id,
+                rate_pct: catalog::effective_event_rate_bps(ev) as f32 / 100.0,
+                active: ev.active,
+                claimed_by,
+            }
+        })
+        .collect()
 }
 
 // One-time idempotent backfill for pre-Phase-6 DBs so All-Time "points spent" reflects past house/wardrobe/decor purchases without polluting weekly/daily rankings.
@@ -2895,5 +3184,166 @@ mod tests {
         let wpm_after = db.get_leaderboard("wpm", "day", Some(&p3), today).unwrap();
         assert_eq!(wpm_after.entries[0].nickname, "TrainCat");
         assert_eq!(wpm_after.entries[0].secondary, "99.0% acc · train");
+    }
+
+    #[test]
+    fn event_race_condition_grace_window_and_backup_guard() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        use std::sync::Barrier;
+        use std::thread;
+
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (p1, _) = db.create_guest().unwrap();
+        let (p2, _) = db.create_guest().unwrap();
+        db.update_profile(&p1, Some("Alice"), None).unwrap();
+        db.update_profile(&p2, Some("Bob"), None).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("UPDATE players SET points = 500 WHERE id IN (?1, ?2)", params![p1, p2]).unwrap();
+        }
+
+        // Before claim: leaderboard reports active_event with claimed_by = None
+        let lb_before = db.get_leaderboard("wpm", "all", Some(&p1), 20_800).unwrap();
+        assert_eq!(lb_before.active_event.as_ref().unwrap().id, "xmas-2026");
+        assert!(lb_before.active_event.as_ref().unwrap().claimed_by.is_none());
+
+        // True concurrent 2-thread race synchronized between roll and claim lock
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for (pid, seed) in [(p1.clone(), 1u64), (p2.clone(), 2u64)] {
+            let db_c = Arc::clone(&db);
+            let b_c = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let res = db_c
+                    .pull_gacha_inner(&pid, 1, None, 1_000, Some(10_000), &mut rng, || {
+                        b_c.wait();
+                    })
+                    .unwrap();
+                (pid, res)
+            }));
+        }
+        let results: Vec<(String, GachaPullResponse)> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let (winner_id, winner_res) = results.iter().find(|(_, r)| r.event_race_loss.is_none()).unwrap();
+        let (loser_id, loser_res) = results.iter().find(|(_, r)| r.event_race_loss.is_some()).unwrap();
+        let winner_nick = if winner_id == &p1 { "Alice" } else { "Bob" };
+
+        assert_eq!(winner_res.pulls[0].cat_id, "santa");
+        assert!(winner_res.pulls[0].is_new);
+        assert!(!winner_res.pulls[0].event_race_lost);
+        assert_eq!(winner_res.total_points, 350);
+
+        let loss = loser_res.event_race_loss.as_ref().unwrap();
+        assert_eq!(loss.event_id, "xmas-2026");
+        assert_eq!(loss.cat_id, "santa");
+        assert_eq!(loss.winner_nickname, winner_nick);
+        assert_eq!(loss.compensation_points, 2_000);
+        assert!(loser_res.pulls[0].event_race_lost);
+        assert_eq!(loser_res.total_points, 2_350);
+
+        let winner_prof = db.get_profile(winner_id, 20_800).unwrap();
+        let loser_prof = db.get_profile(loser_id, 20_800).unwrap();
+        assert!(winner_prof.cats.iter().any(|c| c.cat_id == "santa"));
+        assert!(!loser_prof.cats.iter().any(|c| c.cat_id == "santa"));
+        let claim_count: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM event_claims", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(claim_count, 1);
+
+        // Leaderboard exposes winner + is_you
+        let lb_w = db.get_leaderboard("wpm", "all", Some(winner_id), 20_800).unwrap();
+        let cb_w = lb_w.active_event.unwrap().claimed_by.unwrap();
+        assert_eq!(cb_w.nickname, winner_nick);
+        assert_eq!(cb_w.is_you, Some(true));
+        let lb_l = db.get_leaderboard("wpm", "all", Some(loser_id), 20_800).unwrap();
+        assert_eq!(lb_l.active_event.unwrap().claimed_by.unwrap().is_you, Some(false));
+        let lb_a = db.get_leaderboard("wpm", "all", None, 20_800).unwrap();
+        assert_eq!(lb_a.active_event.unwrap().claimed_by.unwrap().is_you, Some(false));
+
+        // 5-second grace window: within 5s with expected_event_id -> compensated
+        let (p3, _) = db.create_guest().unwrap();
+        let (p4, _) = db.create_guest().unwrap();
+        db.conn.lock().unwrap().execute("UPDATE players SET points = 500 WHERE id IN (?1, ?2)", params![p3, p4]).unwrap();
+        let mut rng = StdRng::seed_from_u64(3);
+        let r3 = db.pull_gacha_inner(&p3, 1, Some("xmas-2026"), 1_004, Some(10_000), &mut rng, || {}).unwrap();
+        assert!(r3.event_race_loss.is_some());
+        assert_eq!(r3.total_points, 2_350);
+
+        // Without expected_event_id -> normal roll
+        let r4a = db.pull_gacha_inner(&p4, 1, None, 1_004, Some(10_000), &mut rng, || {}).unwrap();
+        assert!(r4a.event_race_loss.is_none());
+        assert_ne!(r4a.pulls[0].cat_id, "santa");
+
+        // After 5s window -> normal roll
+        let r4b = db.pull_gacha_inner(&p4, 1, Some("xmas-2026"), 1_006, Some(10_000), &mut rng, || {}).unwrap();
+        assert!(r4b.event_race_loss.is_none());
+        assert_ne!(r4b.pulls[0].cat_id, "santa");
+
+        // Winner cannot trigger compensation within 5s
+        let rw = db.pull_gacha_inner(winner_id, 1, Some("xmas-2026"), 1_002, Some(10_000), &mut rng, || {}).unwrap();
+        assert!(rw.event_race_loss.is_none());
+        assert_ne!(rw.pulls[0].cat_id, "santa");
+
+        // Same-player double-click: 1 claim, 1 dupe refund, no event_race_loss
+        let db_dc = Arc::new(Db::open_in_memory().unwrap());
+        let (pd, _) = db_dc.create_guest().unwrap();
+        db_dc.conn.lock().unwrap().execute("UPDATE players SET points = 1000 WHERE id = ?1", params![pd]).unwrap();
+        let b2 = Arc::new(Barrier::new(2));
+        let mut hs2 = Vec::new();
+        for seed in [10u64, 11u64] {
+            let db_c = Arc::clone(&db_dc);
+            let b_c = Arc::clone(&b2);
+            let pd_c = pd.clone();
+            hs2.push(thread::spawn(move || {
+                let mut rng = StdRng::seed_from_u64(seed);
+                db_c.pull_gacha_inner(&pd_c, 1, None, 2_000, Some(10_000), &mut rng, || { b_c.wait(); }).unwrap()
+            }));
+        }
+        let dc_res: Vec<GachaPullResponse> = hs2.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(dc_res.iter().all(|r| r.event_race_loss.is_none()));
+        assert_eq!(dc_res.iter().filter(|r| r.pulls[0].is_new).count(), 1);
+        assert_eq!(dc_res.iter().filter(|r| !r.pulls[0].is_new && r.pulls[0].refund_points == 2_000).count(), 1);
+
+        // Broke player cannot claim event_claims
+        let db_br = Db::open_in_memory().unwrap();
+        let (pb, _) = db_br.create_guest().unwrap();
+        db_br.conn.lock().unwrap().execute("UPDATE players SET points = 100 WHERE id = ?1", params![pb]).unwrap();
+        assert_eq!(
+            db_br.pull_gacha_inner(&pb, 1, None, 3_000, Some(10_000), &mut rng, || {}).unwrap_err(),
+            "not enough Neko Points"
+        );
+        let br_cnt: i64 = db_br.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM event_claims", [], |r| r.get(0)).unwrap();
+        assert_eq!(br_cnt, 0);
+
+        // Backup restore guard: conflict skips santa & resets active_cat_id; empty DB re-populates event_claims
+        let secret = BackupSecret::from_bytes(b"test-secret".to_vec());
+        db.update_profile(winner_id, None, Some("santa")).unwrap();
+        let (winner_backup, _) = db.export_signed_backup(winner_id, &secret).unwrap();
+
+        let db_conflict = Db::open_in_memory().unwrap();
+        let (other_id, _) = db_conflict.create_guest().unwrap();
+        db_conflict.pull_gacha_inner(&other_id, 1, None, 4_000, Some(10_000), &mut rng, || {}).unwrap();
+        db_conflict.restore_signed_backup(&winner_backup, &secret, None).unwrap();
+        let restored_prof = db_conflict.get_profile(winner_id, 20_800).unwrap();
+        assert_eq!(restored_prof.active_cat_id, "mochi");
+        assert!(!restored_prof.cats.iter().any(|c| c.cat_id == "santa"));
+        assert!(restored_prof.cats.iter().any(|c| c.cat_id == "mochi"));
+        let claim_owner: String = db_conflict.conn.lock().unwrap().query_row(
+            "SELECT player_id FROM event_claims WHERE cat_id = 'santa'", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(claim_owner, other_id);
+
+        let db_empty = Db::open_in_memory().unwrap();
+        db_empty.restore_signed_backup(&winner_backup, &secret, None).unwrap();
+        let restored_owner: String = db_empty.conn.lock().unwrap().query_row(
+            "SELECT player_id FROM event_claims WHERE cat_id = 'santa'", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(restored_owner, *winner_id);
+        assert_eq!(db_empty.get_profile(winner_id, 20_800).unwrap().active_cat_id, "santa");
     }
 }
