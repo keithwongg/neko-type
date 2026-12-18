@@ -638,3 +638,33 @@ test('createStealthController reparents cleanly, locks mid-run controls, redirec
     Object.assign(globalThis, saved);
   }
 });
+
+test('app.js wires stealth controller, Alt+Shift+S, scene guards, reload restoration, and accuracy fallback', () => {
+  const src = fs.readFileSync('static/js/app.js', 'utf8');
+  assert.ok(src.includes("from './stealth.js'"), 'app.js must import from ./stealth.js');
+  assert.ok(src.includes("STORAGE_STEALTH_ACTIVE = 'neko_stealth_active'"), 'missing STORAGE_STEALTH_ACTIVE');
+  assert.ok(src.includes("STORAGE_STEALTH_SKIN = 'neko_stealth_skin'"), 'missing STORAGE_STEALTH_SKIN');
+  assert.ok(
+    /e\.altKey\s*&&\s*e\.shiftKey[\s\S]{0,60}e\.code\s*===\s*'KeyS'/.test(src),
+    'app.js must bind Alt+Shift+S via e.code === KeyS',
+  );
+  for (const fn of ['journeyScene.start()', 'coffeeScene.start()', 'landingHero.start()', 'track.start()']) {
+    const escaped = fn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.ok(
+      new RegExp(`if\\s*\\(!stealth\\.isActive\\(\\)\\)\\s*${escaped}`).test(src),
+      `${fn} must be guarded by if (!stealth.isActive())`,
+    );
+  }
+  assert.ok(src.includes('getLocalResult().accuracy'), 'stealth status must read accuracy from getLocalResult()');
+  assert.ok(/requestAnimationFrame\(\(\)\s*=>\s*view\.syncLayout\(\)\)/.test(src), 'must call view.syncLayout inside rAF');
+
+  const bootIdx = src.indexOf('await bootstrapCatalogAndProfile();');
+  assert.ok(bootIdx > 0, 'missing bootstrapCatalogAndProfile boot call');
+  const bootTail = src.slice(bootIdx);
+  assert.ok(bootTail.includes('document.documentElement.dataset.stealth'), 'boot must check dataset.stealth');
+  assert.ok(bootTail.includes('roomCode'), 'boot stealth restoration must preserve roomCode');
+  assert.ok(
+    src.indexOf('createStealthController(') < src.indexOf("localStorage.getItem(STORAGE_CB_MODE)"),
+    'stealth must be instantiated before applyCbMode boot call',
+  );
+});

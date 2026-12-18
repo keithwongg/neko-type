@@ -11,10 +11,13 @@ import { createGachaController } from './gacha.js';
 import { createCatsController } from './cats.js';
 import { createHouseController } from './house.js';
 import { createStatsController } from './stats.js';
+import { createStealthController, isStealthBlockedState, sanitizeStealthSkin } from './stealth.js';
 
 const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
 const STORAGE_CB_MODE = 'neko_cb_mode';
 const STORAGE_DARK_MODE = 'neko_dark_mode';
+const STORAGE_STEALTH_ACTIVE = 'neko_stealth_active';
+const STORAGE_STEALTH_SKIN = 'neko_stealth_skin';
 const STORAGE_DISMISSED_EVENTS = 'neko_dismissed_event_banners';
 const dismissedEventsMem = new Set();
 const appEventBannerEl = document.getElementById('app-event-banner');
@@ -57,6 +60,10 @@ const topPointsEl = document.getElementById('hud-top-points');
 const topStreakEl = document.getElementById('hud-top-streak');
 const cbToggleBtn = document.getElementById('btn-toggle-cb');
 const darkToggleBtn = document.getElementById('btn-toggle-dark');
+const stealthShellEl = document.getElementById('stealth-shell');
+const stealthMenuWrap = document.getElementById('stealth-menu-wrap');
+const stealthMenuBtn = document.getElementById('btn-stealth-menu');
+const stealthMenuPopover = document.getElementById('stealth-menu-popover');
 const guideBtn = document.getElementById('btn-open-guide');
 const restartBtn = document.getElementById('restart-btn');
 const nextTestBtn = document.getElementById('next-test-btn');
@@ -240,6 +247,10 @@ function applyProfileEverywhere(prof) {
   stats.setProfile(prof);
   if (navMode === 'solo' && soloSubMode === 'journey' && !journeyMapPanel.hidden) {
     renderJourneyMap();
+  }
+  if (stealth.isActive()) {
+    stealth.syncNav(navOpts());
+    syncStealthStatus();
   }
 }
 
@@ -806,6 +817,7 @@ async function startJourneyChapter(chapterId) {
   track.stop();
   coffeeScene.stop();
   finishing = false;
+  resetStealthRunMeta();
   activeStoryChapter = ch;
   activeQuoteMeta = null;
   nextUnlockedChapterId = null;
@@ -829,7 +841,7 @@ async function startJourneyChapter(chapterId) {
 
   journeyScene.setCat(profileData ? profileData.active_cat_id : initialCatId);
   journeyScene.setChapter(ch);
-  journeyScene.start();
+  if (!stealth.isActive()) journeyScene.start();
 
   try {
     const res = await fetch('/api/runs/start', {
@@ -847,11 +859,13 @@ async function startJourneyChapter(chapterId) {
     inputEl.value = '';
     inputEl.focus();
     view.setFocused(true);
+    afterSoloRunLoaded();
   } catch (err) {
     if (navMode !== 'solo' || soloSubMode !== 'journey') return;
     engine = null;
     view.showError(err.message || 'Could not start story chapter.');
     retryBtn.hidden = false;
+    markStealthOffline();
   }
 }
 
@@ -860,6 +874,7 @@ async function loadQuoteRun(len = quoteLength) {
   track.stop();
   journeyScene.stop();
   finishing = false;
+  resetStealthRunMeta();
   quoteLength = len;
   activeStoryChapter = null;
   activeQuoteMeta = null;
@@ -889,7 +904,7 @@ async function loadQuoteRun(len = quoteLength) {
   const activeCatId = profileData ? profileData.active_cat_id : initialCatId;
   coffeeScene.setCats(activeCatId, pickCompanionCatId(activeCatId));
   coffeeScene.reset();
-  coffeeScene.start();
+  if (!stealth.isActive()) coffeeScene.start();
 
   try {
     const res = await fetch('/api/runs/start', {
@@ -913,11 +928,13 @@ async function loadQuoteRun(len = quoteLength) {
     inputEl.value = '';
     inputEl.focus();
     view.setFocused(true);
+    afterSoloRunLoaded();
   } catch (err) {
     if (navMode !== 'solo' || soloSubMode !== 'quotes') return;
     engine = null;
     view.showError(err.message || 'Could not load quote.');
     retryBtn.hidden = false;
+    markStealthOffline();
   }
 }
 
@@ -929,6 +946,11 @@ function startTickLoop() {
     const justFinished = engine.tick(now);
     const snap = engine.getSnapshot(now);
     view.updateHud(snap);
+    // ponytail: 5 Hz tick keeps getLocalResult() cheap while typing; drop throttle if engine tracks live accuracy
+    if (stealth.isActive() && now - lastStealthTickMs >= 200) {
+      lastStealthTickMs = now;
+      syncStealthStatus();
+    }
 
     if (isJourneyRun()) {
       journeyScene.updateTelemetry({
@@ -960,6 +982,7 @@ function startTickLoop() {
       } else {
         battleTypingLocked = true;
         inputEl.blur();
+        syncStealthLock();
         if (battleCallbacks) battleCallbacks.onFinish();
       }
       return;
@@ -976,6 +999,7 @@ function startTickLoop() {
 async function finishSoloRun() {
   if (finishing || !engine || !currentRun) return;
   finishing = true;
+  syncStealthLock();
   stopTickLoop();
   bongoCat.reset();
   coffeeScene.reset();
@@ -1019,13 +1043,24 @@ async function finishSoloRun() {
     view.showResults(canonical, samples, '');
     renderStoryResult(canonical.story || null, storyChapter);
     showQuoteMeta(canonical.quote || quoteMeta);
+    lastStealthDelta = canonical.points_awarded ?? canonical.points_preview ?? 0;
+    lastStealthStory = canonical.story || null;
+    lastStealthAcc = canonical.accuracy;
+    lastStealthWpm = canonical.net_wpm;
+    syncStealthStatus();
     refreshProfile();
   } catch {
     view.showResults(localFallback, samples, 'Offline or session expired — showing local score.');
     renderStoryResult(null, storyChapter);
     showQuoteMeta(quoteMeta);
+    lastStealthDelta = localFallback.points_preview ?? 0;
+    lastStealthStory = null;
+    lastStealthAcc = localFallback.accuracy;
+    lastStealthWpm = localFallback.net_wpm;
+    syncStealthStatus();
   } finally {
     finishing = false;
+    syncStealthLock();
   }
 }
 
@@ -1034,6 +1069,7 @@ async function loadSoloRun(dur = durationSecs) {
   journeyScene.stop();
   coffeeScene.stop();
   finishing = false;
+  resetStealthRunMeta();
   activeStoryChapter = null;
   activeQuoteMeta = null;
   nextUnlockedChapterId = null;
@@ -1068,12 +1104,14 @@ async function loadSoloRun(dur = durationSecs) {
     inputEl.value = '';
     inputEl.focus();
     view.setFocused(true);
+    afterSoloRunLoaded();
     prefetchRun(dur);
   } catch {
     if (navMode !== 'solo' || soloSubMode !== 'free') return;
     engine = null;
     view.showError('Could not reach the Neko Type server.');
     retryBtn.hidden = false;
+    markStealthOffline();
   }
 }
 
@@ -1096,11 +1134,13 @@ const typingHost = {
     view.updateHud(engine.getSnapshot(performance.now()));
     view.setFocused(true);
     inputEl.value = '';
+    syncStealthLock();
   },
   startBattleTyping(callbacks) {
     if (!engine) return;
     battleCallbacks = callbacks;
     battleTypingLocked = false;
+    syncStealthLock();
     const now = performance.now();
     engine.startNow(now);
     view.updateHud(engine.getSnapshot(now));
@@ -1114,6 +1154,7 @@ const typingHost = {
     stopTickLoop();
     bongoCat.reset();
     inputEl.blur();
+    syncStealthLock();
   },
   collectSubmission() {
     if (!engine) return null;
@@ -1121,6 +1162,7 @@ const typingHost = {
     stopTickLoop();
     bongoCat.reset();
     inputEl.blur();
+    syncStealthLock();
     return engine.getSubmission('');
   },
   forceCollectSubmission(durSecs) {
@@ -1129,6 +1171,7 @@ const typingHost = {
     stopTickLoop();
     bongoCat.reset();
     inputEl.blur();
+    syncStealthLock();
     const now = performance.now();
     engine.tick(now);
     const sub = engine.getSubmission('');
@@ -1149,6 +1192,7 @@ const typingHost = {
       document.body.classList.remove('is-typing');
       inputEl.blur();
     }
+    syncStealthLock();
   },
 };
 
@@ -1299,6 +1343,7 @@ function switchNav(target, roomCode = null) {
     } else {
       enterSoloSubmode(soloSubMode, { force: true });
     }
+    syncStealthLock();
     return;
   }
 
@@ -1332,7 +1377,7 @@ function switchNav(target, roomCode = null) {
     landingGenSyncBtn.hidden = Boolean(profileData?.is_synced);
     landingBackBtn.hidden = !hasSeenWelcome();
     refreshCardArt();
-    landingHero.start();
+    if (!stealth.isActive()) landingHero.start();
     window.scrollTo?.({ top: 0, behavior: 'instant' });
   } else if (target === 'play') {
     markWelcomeSeen();
@@ -1360,6 +1405,7 @@ function switchNav(target, roomCode = null) {
     stats.show();
     refreshProfile();
   }
+  syncStealthLock();
 }
 
 function isInputAllowed() {
@@ -1374,6 +1420,11 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   const snap = engine.getSnapshot(now);
   view.syncSnapshot(snap, touchedIndices);
   bongoCat.hit();
+  syncStealthLock();
+  if (stealth.isActive()) {
+    lastStealthTickMs = now;
+    syncStealthStatus();
+  }
 
   if (isJourneyRun()) {
     journeyScene.updateTelemetry({
@@ -1418,6 +1469,7 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
       battleTypingLocked = true;
       bongoCat.reset();
       inputEl.blur();
+      syncStealthLock();
       battleCallbacks.onFinish();
     }
   }
@@ -1535,6 +1587,285 @@ for (const btn of modeButtons) {
   });
 }
 
+const QUOTE_LENGTH_ORDER = ['all', 'short', 'medium', 'long'];
+let stealthPrevView = null;
+let lastStealthDelta = null;
+let lastStealthStory = null;
+let lastStealthAcc = null;
+let lastStealthWpm = null;
+let stealthOffline = false;
+let lastStealthTickMs = 0;
+
+function readSavedStealthSkin() {
+  try {
+    return sanitizeStealthSkin(localStorage.getItem(STORAGE_STEALTH_SKIN));
+  } catch {
+    return 'vscode';
+  }
+}
+
+function persistStealth(active, skin) {
+  try {
+    localStorage.setItem(STORAGE_STEALTH_ACTIVE, active ? '1' : '0');
+    if (skin) localStorage.setItem(STORAGE_STEALTH_SKIN, sanitizeStealthSkin(skin));
+  } catch { /* ignore */ }
+}
+
+function closeStealthMenu() {
+  if (!stealthMenuPopover || !stealthMenuBtn) return;
+  stealthMenuPopover.hidden = true;
+  stealthMenuBtn.setAttribute('aria-expanded', 'false');
+}
+
+function getUnlockedChapterSet() {
+  const cleared = new Set((profileData?.story_progress || []).map((p) => p.chapter_id));
+  const unlocked = new Set([1]);
+  for (let id = 2; id <= 8; id++) {
+    if (cleared.has(id - 1)) unlocked.add(id);
+  }
+  return unlocked;
+}
+
+function highestUnlockedChapter() {
+  return Math.max(...getUnlockedChapterSet());
+}
+
+function currentStealthModeId() {
+  if (isJourneyRun()) return `journey-${activeStoryChapter.id}`;
+  if (isQuoteRun()) return 'quotes';
+  return durationSecs === 60 ? 'speed-60' : 'speed-30';
+}
+
+function isStealthBlocked() {
+  return isStealthBlockedState({
+    finishing,
+    engineStatus: engine ? engine.getSnapshot(performance.now()).status : null,
+    isBattleTyping: isBattleTypingMode(),
+    battleTypingLocked,
+  });
+}
+
+function buildStealthStatus() {
+  const snap = engine ? engine.getSnapshot(performance.now()) : null;
+  const phase = snap?.status || 'idle';
+  return {
+    phase,
+    seconds: snap ? snap.remainingSecs : (soloSubMode === 'free' ? durationSecs : 0),
+    wpm: phase === 'finished' && lastStealthWpm != null ? lastStealthWpm : (snap?.liveWpm ?? 0),
+    acc: phase === 'finished' && lastStealthAcc != null
+      ? lastStealthAcc
+      : (engine && phase !== 'idle' ? engine.getLocalResult().accuracy : 0),
+    totalPoints: profileData?.points ?? 0,
+    lastDelta: lastStealthDelta,
+    story: lastStealthStory,
+    offline: stealthOffline,
+  };
+}
+
+function currentActiveLine() {
+  if (currentRun?.words && engine) {
+    const idx = engine.getSnapshot(performance.now()).activeIndex;
+    const slice = currentRun.words.slice(idx, idx + 8).join(' ');
+    if (slice) return slice;
+  }
+  return 'Q4 notes';
+}
+
+function navOpts() {
+  return {
+    modeId: currentStealthModeId(),
+    unlockedChapters: getUnlockedChapterSet(),
+    quoteLength,
+    cbMode: document.documentElement.classList.contains('cb-mode'),
+    status: buildStealthStatus(),
+    activeLine: currentActiveLine(),
+  };
+}
+
+function resetStealthRunMeta() {
+  lastStealthDelta = null;
+  lastStealthStory = null;
+  lastStealthAcc = null;
+  lastStealthWpm = null;
+  stealthOffline = false;
+  syncStealthLock();
+}
+
+function syncStealthStatus() {
+  if (!stealth.isActive()) return;
+  stealth.updateStatus(buildStealthStatus(), currentActiveLine());
+}
+
+function afterSoloRunLoaded() {
+  syncStealthLock();
+  if (!stealth.isActive()) return;
+  stealth.syncNav(navOpts());
+  syncStealthStatus();
+  requestAnimationFrame(() => view.syncLayout());
+}
+
+function markStealthOffline() {
+  stealthOffline = true;
+  syncStealthStatus();
+}
+
+const stealth = createStealthController({
+  shellEl: stealthShellEl,
+  stageEl,
+  inputEl,
+  onSelectMode(modeId) {
+    if (isStealthBlocked()) return;
+    if (modeId === 'speed-30' || modeId === 'speed-60') {
+      durationSecs = modeId === 'speed-60' ? 60 : 30;
+      if (navMode === 'solo' && soloSubMode === 'free') loadSoloRun(durationSecs);
+      else enterSoloSubmode('free', { force: true });
+    } else if (modeId === 'quotes') {
+      enterSoloSubmode('quotes', { force: true });
+    } else if (modeId.startsWith('journey-')) {
+      const chId = Number(modeId.slice('journey-'.length));
+      if (!getUnlockedChapterSet().has(chId)) return;
+      soloSubMode = 'journey';
+      if (soloModeHubEl) soloModeHubEl.hidden = true;
+      soloSubmodeBar.hidden = false;
+      updateSoloSubmodeButtons();
+      startJourneyChapter(chId);
+    }
+    stealth.syncNav(navOpts());
+  },
+  onCycleQuoteLength() {
+    if (isStealthBlocked() || !isQuoteRun()) return;
+    const nextIdx = (QUOTE_LENGTH_ORDER.indexOf(quoteLength) + 1) % QUOTE_LENGTH_ORDER.length;
+    quoteLength = QUOTE_LENGTH_ORDER[nextIdx];
+    loadQuoteRun(quoteLength);
+    stealth.syncNav(navOpts());
+  },
+  onSelectSkin(skin) {
+    if (isStealthBlocked()) return;
+    persistStealth(true, skin);
+    stealth.setSkin(skin, navOpts());
+    syncStealthStatus();
+  },
+  onToggleCb() {
+    toggleCbMode();
+  },
+  onRestart() {
+    if (
+      isJourneyRun()
+      && engine?.getSnapshot(performance.now()).status === 'finished'
+      && nextUnlockedChapterId
+      && nextUnlockedChapterId <= 8
+    ) {
+      startJourneyChapter(nextUnlockedChapterId);
+    } else {
+      reloadCurrentSolo();
+    }
+  },
+  onExit() {
+    exitStealth();
+  },
+  onLayoutSync() {
+    requestAnimationFrame(() => view.syncLayout());
+  },
+});
+
+function syncStealthLock() {
+  const blocked = isStealthBlocked();
+  if (stealthMenuBtn) stealthMenuBtn.disabled = blocked;
+  if (blocked) closeStealthMenu();
+  stealth.setLocked(blocked);
+}
+
+function enterStealth(rawSkin, { fromReload = false, roomCode = null } = {}) {
+  if (!fromReload && isStealthBlocked()) return;
+  const skin = sanitizeStealthSkin(rawSkin);
+  closeStealthMenu();
+  stealthPrevView = fromReload
+    ? { navMode: roomCode ? 'battle' : 'house', roomCode, soloSubMode: 'free', chapterId: null }
+    : { navMode, roomCode: null, soloSubMode, chapterId: activeStoryChapter?.id ?? null };
+  track.stop();
+  coffeeScene.stop();
+  journeyScene.stop();
+  landingHero.stop();
+  persistStealth(true, skin);
+  stealth.enter(skin, navOpts());
+
+  if (!fromReload && navMode === 'solo' && (soloSubMode === 'free' || soloSubMode === 'quotes') && engine) {
+    // Keep active idle/finished run intact
+  } else if (!fromReload && navMode === 'solo' && soloSubMode === 'journey' && journeyMapPanel.hidden && activeStoryChapter && engine) {
+    // Keep active idle/finished Journey chapter intact
+  } else if (!fromReload && navMode === 'solo' && soloSubMode === 'journey' && !journeyMapPanel.hidden) {
+    startJourneyChapter(highestUnlockedChapter());
+  } else {
+    markWelcomeSeen();
+    durationSecs = 30;
+    soloSubMode = 'free';
+    switchNav('solo');
+  }
+  stealth.syncNav(navOpts());
+  syncStealthStatus();
+  syncStealthLock();
+}
+
+function exitStealth() {
+  if (!stealth.isActive() || isStealthBlocked()) return;
+  persistStealth(false, stealth.getSkin());
+  const saved = stealthPrevView;
+  stealthPrevView = null;
+  stealth.exit();
+
+  if (!saved || saved.navMode !== 'solo') {
+    switchNav(saved?.navMode || 'house', saved?.roomCode || null);
+  } else if (saved.soloSubMode === 'hub' || saved.soloSubMode === 'train') {
+    soloSubMode = saved.soloSubMode;
+    switchNav('solo');
+  } else if (saved.soloSubMode === 'journey' && saved.chapterId == null) {
+    soloSubMode = 'journey';
+    switchNav('solo');
+  } else if (saved.soloSubMode === soloSubMode && (soloSubMode !== 'journey' || activeStoryChapter?.id === saved.chapterId)) {
+    if (document.getElementById('results-card').hidden) {
+      if (isJourneyRun()) journeyScene.start();
+      else if (isQuoteRun()) coffeeScene.start();
+      else track.start();
+    }
+    requestAnimationFrame(() => view.syncLayout());
+  } else if (saved.soloSubMode === 'journey') {
+    soloSubMode = 'journey';
+    updateSoloSubmodeButtons();
+    startJourneyChapter(saved.chapterId);
+  } else {
+    enterSoloSubmode(saved.soloSubMode, { force: true });
+  }
+  syncStealthLock();
+}
+
+stealthMenuBtn?.addEventListener('click', () => {
+  if (isStealthBlocked() || !stealthMenuPopover) return;
+  const open = stealthMenuPopover.hidden;
+  stealthMenuPopover.hidden = !open;
+  stealthMenuBtn.setAttribute('aria-expanded', String(open));
+});
+
+stealthMenuPopover?.addEventListener('click', (e) => {
+  const item = e.target?.closest?.('[data-stealth-skin]');
+  if (!item) return;
+  closeStealthMenu();
+  enterStealth(item.dataset.stealthSkin);
+});
+
+document.addEventListener('click', (e) => {
+  if (stealthMenuWrap && !stealthMenuWrap.contains(e.target)) closeStealthMenu();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeStealthMenu();
+  if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyS') {
+    e.preventDefault();
+    if (isStealthBlocked()) return;
+    if (stealth.isActive()) exitStealth();
+    else enterStealth(readSavedStealthSkin());
+  }
+}, { capture: true });
+
 function applyCbMode(enabled) {
   document.documentElement.classList.toggle('cb-mode', enabled);
   const tip = enabled
@@ -1549,6 +1880,7 @@ function applyCbMode(enabled) {
   try {
     localStorage.setItem(STORAGE_CB_MODE, enabled ? '1' : '0');
   } catch { /* ignore */ }
+  if (stealth.isActive()) stealth.syncNav(navOpts());
 }
 
 try {
@@ -1628,6 +1960,7 @@ function openSoloHub() {
   retryBtn.hidden = true;
   inputEl.blur();
   refreshCardArt();
+  syncStealthLock();
 }
 
 function enterSoloSubmode(next, { force = false } = {}) {
@@ -1652,7 +1985,7 @@ function enterSoloSubmode(next, { force = false } = {}) {
   } else {
     journeyScene.stop();
     coffeeScene.stop();
-    track.start();
+    if (!stealth.isActive()) track.start();
     loadSoloRun(durationSecs);
   }
 }
@@ -1883,7 +2216,10 @@ retryBtn.addEventListener('click', reloadCurrentSolo);
 await bootstrapCatalogAndProfile();
 
 const roomMatch = window.location.pathname.match(/^\/room\/([A-Za-z0-9]{4,10})\/?$/);
-if (roomMatch) {
+const initialStealth = document.documentElement.dataset.stealth;
+if (initialStealth) {
+  enterStealth(initialStealth, { fromReload: true, roomCode: roomMatch ? roomMatch[1].toUpperCase() : null });
+} else if (roomMatch) {
   switchNav('battle', roomMatch[1].toUpperCase());
 } else if (shouldSkipLanding()) {
   markWelcomeSeen();
