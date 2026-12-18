@@ -9,6 +9,7 @@ const STAGE_Y = 82;
 const CAT_SCALE = 2;
 const MAX_SPARKS = 40;
 const DEFAULT_MAX_HP = 5;
+const DEFAULT_MAX_PARRIES = 2;
 
 // Tiny 3x5 pixel bitmap glyphs for razor-sharp floating combat text
 export const PIXEL_FONT = {
@@ -992,8 +993,12 @@ export function createDuelArena(canvas, hud = {}) {
     if (!f) return '';
     const w = sanitizeWeapon(f.weapon);
     let html = `<span class="duel-weapon-tag">${weaponLabel(w)}</span>`;
-    if (w === 'katana' && f.iai_armed) {
-      html += ' <span class="duel-status-pill is-iai">IAI READY</span>';
+    if (w === 'katana') {
+      const left = Number.isInteger(f.parries_left) ? f.parries_left : DEFAULT_MAX_PARRIES;
+      html += ` <span class="duel-status-pill is-parry${left <= 0 ? ' is-empty' : ''}">PARRY ${left}/${DEFAULT_MAX_PARRIES}</span>`;
+      if (f.iai_armed) {
+        html += ' <span class="duel-status-pill is-iai">IAI READY</span>';
+      }
     } else if (w === 'hammer' && f.hammer_streak > 0) {
       const label = f.hammer_streak >= 3 ? 'MAX' : `×${f.hammer_streak}`;
       html += ` <span class="duel-status-pill is-hammer">${label}</span>`;
@@ -1014,7 +1019,7 @@ export function createDuelArena(canvas, hud = {}) {
     const rProg = Math.min(100, Math.round(((r?.chars || 0) / cap) * 100));
     const lMax = l?.max_hp || DEFAULT_MAX_HP;
     const rMax = r?.max_hp || DEFAULT_MAX_HP;
-    const key = `${round}|${lIsYou}|${l?.name}:${l?.hp}:${l?.prevHp}:${l?.weapon}:${l?.iai_armed}:${l?.hammer_streak}:${Boolean(l?.marked)}:${lProg}|${r?.name}:${r?.hp}:${r?.prevHp}:${r?.weapon}:${r?.iai_armed}:${r?.hammer_streak}:${Boolean(r?.marked)}:${rProg}`;
+    const key = `${round}|${lIsYou}|${l?.name}:${l?.hp}:${l?.prevHp}:${l?.weapon}:${l?.iai_armed}:${l?.parries_left}:${l?.hammer_streak}:${Boolean(l?.marked)}:${lProg}|${r?.name}:${r?.hp}:${r?.prevHp}:${r?.weapon}:${r?.iai_armed}:${r?.parries_left}:${r?.hammer_streak}:${Boolean(r?.marked)}:${rProg}`;
     if (!force && key === lastHudKey) return;
     lastHudKey = key;
 
@@ -1045,14 +1050,24 @@ export function createDuelArena(canvas, hud = {}) {
 
     if (mine) {
       const prevHp = leftFighter && leftFighter.id === mine.id ? leftFighter.prevHp : mine.hp;
-      leftFighter = { ...mine, marked: Boolean(mine.marked), prevHp: prevHp ?? mine.hp };
+      leftFighter = {
+        ...mine,
+        marked: Boolean(mine.marked),
+        parries_left: Number.isInteger(mine.parries_left) ? mine.parries_left : DEFAULT_MAX_PARRIES,
+        prevHp: prevHp ?? mine.hp,
+      };
     } else {
       leftFighter = null;
     }
 
     if (opp) {
       const prevHp = rightFighter && rightFighter.id === opp.id ? rightFighter.prevHp : opp.hp;
-      rightFighter = { ...opp, marked: Boolean(opp.marked), prevHp: prevHp ?? opp.hp };
+      rightFighter = {
+        ...opp,
+        marked: Boolean(opp.marked),
+        parries_left: Number.isInteger(opp.parries_left) ? opp.parries_left : DEFAULT_MAX_PARRIES,
+        prevHp: prevHp ?? opp.hp,
+      };
     } else {
       rightFighter = null;
     }
@@ -1140,14 +1155,21 @@ export function createDuelArena(canvas, hud = {}) {
         max_hp: f.max_hp || DEFAULT_MAX_HP,
         weapon: f.weapon ? sanitizeWeapon(f.weapon) : undefined,
         iai_armed: Boolean(f.iai_armed),
+        parries_left: Number.isInteger(f.parries_left) ? f.parries_left : undefined,
         hammer_streak: f.hammer_streak || 0,
         marked: Boolean(f.marked),
       };
       if (leftFighter && leftFighter.id === f.id) {
-        Object.assign(leftFighter, patch, { weapon: patch.weapon || leftFighter.weapon });
+        Object.assign(leftFighter, patch, {
+          weapon: patch.weapon || leftFighter.weapon,
+          parries_left: patch.parries_left ?? leftFighter.parries_left,
+        });
       }
       if (rightFighter && rightFighter.id === f.id) {
-        Object.assign(rightFighter, patch, { weapon: patch.weapon || rightFighter.weapon });
+        Object.assign(rightFighter, patch, {
+          weapon: patch.weapon || rightFighter.weapon,
+          parries_left: patch.parries_left ?? rightFighter.parries_left,
+        });
       }
     }
 
@@ -1186,7 +1208,8 @@ export function createDuelArena(canvas, hud = {}) {
       if (attackKind === 'clash') {
         text = `ROUND ${msg.round}: CLASH! 0 DMG`;
       } else if (attackKind === 'parry') {
-        text = `PARRY! ${dName} blocked · IAI ARMED!`;
+        const leftTag = Number.isInteger(loser?.parries_left) ? ` (${loser.parries_left} left)` : '';
+        text = `PARRY! ${dName} blocked · IAI ARMED!${leftTag}`;
       } else if (attackKind === 'iai') {
         text = `IAI SLASH! ${wName} deals ${msg.damage} dmg${koTag}`;
       } else if (attackKind === 'arrow') {

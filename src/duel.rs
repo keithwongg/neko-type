@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 
 pub const DUEL_MAX_HP: u8 = 5;
 pub const PARRY_MIN_WPM: u32 = 30;
-pub const PARRY_MIN_OPPONENT_PCT: u32 = 50;
+pub const PARRY_MIN_OPPONENT_PCT: u32 = 75;
+pub const KATANA_MAX_PARRIES: u8 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +68,7 @@ pub struct FighterState {
     pub weapon: Weapon,
     pub hp: u8,
     pub iai_armed: bool,
+    pub parries_left: u8,
     pub hammer_streak: u8,
     pub marked: bool,
     pub wpm: u32,
@@ -80,6 +82,7 @@ pub struct FighterState {
 pub struct FighterOutcome {
     pub hp: u8,
     pub iai_armed: bool,
+    pub parries_left: u8,
     pub hammer_streak: u8,
     pub marked: bool,
 }
@@ -111,6 +114,7 @@ pub fn pick_duel_winner(a: &FighterState, b: &FighterState) -> Option<(usize, us
 pub fn can_attempt_parry(atk: &FighterState, def: &FighterState) -> bool {
     def.weapon == Weapon::Katana
         && !def.iai_armed
+        && def.parries_left > 0
         && def.accuracy >= 100.0
         && def.clean_chars
         && (def.finished_prompt
@@ -124,6 +128,7 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
     let mut fighters = [0usize, 1].map(|i| FighterOutcome {
         hp: inputs[i].hp,
         iai_armed: false,
+        parries_left: inputs[i].parries_left,
         hammer_streak: inputs[i].hammer_streak,
         marked: false,
     });
@@ -148,6 +153,7 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
                 fighters[wi].hammer_streak = 0;
             }
             fighters[li].iai_armed = true;
+            fighters[li].parries_left = def.parries_left.saturating_sub(1);
         } else {
             let (kind, dmg) = match atk.weapon {
                 Weapon::Sword => {
@@ -208,6 +214,7 @@ mod tests {
             weapon,
             hp: DUEL_MAX_HP,
             iai_armed: false,
+            parries_left: KATANA_MAX_PARRIES,
             hammer_streak: 0,
             marked: false,
             wpm,
@@ -223,13 +230,19 @@ mod tests {
         let atk = fighter(Weapon::Sword, 80, 95.0);
         let mut def = fighter(Weapon::Katana, 10, 100.0);
         assert!(!can_attempt_parry(&atk, &def));
+        // Absolute 30 WPM floor (vs 40 WPM opponent, 75% is 30)
         def.wpm = 29;
-        assert!(!can_attempt_parry(&fighter(Weapon::Sword, 50, 95.0), &def));
+        assert!(!can_attempt_parry(&fighter(Weapon::Sword, 40, 95.0), &def));
         def.wpm = 30;
+        assert!(can_attempt_parry(&fighter(Weapon::Sword, 40, 95.0), &def));
+        // Relative 75% opponent WPM floor
+        def.wpm = 37;
+        assert!(!can_attempt_parry(&fighter(Weapon::Sword, 50, 95.0), &def));
+        def.wpm = 38;
         assert!(can_attempt_parry(&fighter(Weapon::Sword, 50, 95.0), &def));
-        def.wpm = 39;
+        def.wpm = 59;
         assert!(!can_attempt_parry(&atk, &def));
-        def.wpm = 40;
+        def.wpm = 60;
         assert!(can_attempt_parry(&atk, &def));
         def.clean_chars = false;
         assert!(!can_attempt_parry(&atk, &def));
@@ -238,22 +251,39 @@ mod tests {
         def.finished_prompt = true;
         assert!(can_attempt_parry(&atk, &def));
 
-        def.wpm = 40;
+        def.wpm = 60;
         def.finished_prompt = false;
         def.parry_success = false;
         let miss = resolve_exchange(&atk, &def);
         assert!(!miss.parried);
         assert_eq!(miss.damage, 1);
-        def.parry_success = true;
-        assert!(resolve_exchange(&atk, &def).parried);
+        assert_eq!(miss.fighters[1].parries_left, KATANA_MAX_PARRIES);
 
-        // Armed Iai prevents parrying (and thus skips QTE) and drops on hit
+        // Up to 2 successful parries per duel; 0 remaining blocks parrying
+        def.parry_success = true;
+        let p1 = resolve_exchange(&atk, &def);
+        assert!(p1.parried);
+        assert_eq!(p1.fighters[1].parries_left, 1);
+        def.parries_left = 1;
+        let p2 = resolve_exchange(&atk, &def);
+        assert!(p2.parried);
+        assert_eq!(p2.fighters[1].parries_left, 0);
+        def.parries_left = 0;
+        assert!(!can_attempt_parry(&atk, &def));
+        let spent = resolve_exchange(&atk, &def);
+        assert!(!spent.parried);
+        assert_eq!(spent.damage, 1);
+        assert_eq!(spent.fighters[1].parries_left, 0);
+        def.parries_left = KATANA_MAX_PARRIES;
+
+        // Armed Iai prevents parrying (and thus skips QTE) and drops on hit without spending a charge
         def.iai_armed = true;
         assert!(!can_attempt_parry(&atk, &def));
         let armed_hit = resolve_exchange(&atk, &def);
         assert!(!armed_hit.parried);
         assert_eq!(armed_hit.damage, 1);
         assert!(!armed_hit.fighters[1].iai_armed);
+        assert_eq!(armed_hit.fighters[1].parries_left, KATANA_MAX_PARRIES);
     }
 
     #[test]
@@ -307,14 +337,14 @@ mod tests {
         assert!(!clash.fighters[0].marked);
         assert!(!clash.fighters[1].marked);
 
-        let mut k_marked = fighter(Weapon::Katana, 45, 100.0);
+        let mut k_marked = fighter(Weapon::Katana, 68, 100.0);
         k_marked.marked = true;
         let pm = resolve_exchange(&fighter(Weapon::Bow, 90, 100.0), &k_marked);
         assert!(pm.parried);
         assert_eq!(pm.damage, 0);
         assert!(!pm.marked_hit);
         assert!(!pm.fighters[1].marked);
-        let pu = resolve_exchange(&fighter(Weapon::Bow, 90, 100.0), &fighter(Weapon::Katana, 45, 100.0));
+        let pu = resolve_exchange(&fighter(Weapon::Bow, 90, 100.0), &fighter(Weapon::Katana, 68, 100.0));
         assert!(pu.parried);
         assert!(!pu.fighters[1].marked);
 
@@ -394,12 +424,13 @@ mod tests {
             hammer2,
             katana_iai,
         ] {
-            let r = resolve_exchange(&atk, &fighter(Weapon::Katana, 45, 100.0));
+            let r = resolve_exchange(&atk, &fighter(Weapon::Katana, 68, 100.0));
             assert_eq!(r.attack_kind, AttackKind::Parry);
             assert!(r.parried);
             assert_eq!(r.damage, 0);
             assert_eq!(r.fighters[1].hp, DUEL_MAX_HP);
             assert!(r.fighters[1].iai_armed);
+            assert_eq!(r.fighters[1].parries_left, 1);
             assert!(!r.fighters[1].marked);
             assert_eq!(r.fighters[0].hammer_streak, 0);
             assert!(!r.fighters[0].iai_armed);
@@ -428,7 +459,7 @@ mod tests {
 
         // Armed Katana losing @ 100% -> cannot parry, takes hit, loses Iai
         let sword = fighter(Weapon::Sword, 80, 95.0);
-        let mut k_def = fighter(Weapon::Katana, 50, 100.0);
+        let mut k_def = fighter(Weapon::Katana, 68, 100.0);
         k_def.iai_armed = true;
         assert!(!can_attempt_parry(&sword, &k_def));
         let r = resolve_exchange(&sword, &k_def);

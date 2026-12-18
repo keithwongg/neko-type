@@ -14,7 +14,7 @@ use crate::bots::{self, BotState};
 use crate::db::{self, Db};
 use crate::duel::{
     can_attempt_parry, pick_duel_winner, resolve_exchange, AttackKind, FighterState, Weapon,
-    DUEL_MAX_HP,
+    DUEL_MAX_HP, KATANA_MAX_PARRIES,
 };
 use crate::profile;
 use crate::quotes::{self, QuoteDef};
@@ -31,9 +31,9 @@ const DUEL_INTERMISSION_MS: u64 = 2_400;
 const DUEL_NEXT_COUNTDOWN_SECS: u64 = 2;
 const PARRY_QTE_DELAY_MIN_MS: u64 = 600;
 const PARRY_QTE_DELAY_MAX_MS: u64 = 1_200;
-const PARRY_QTE_WINDOW_MS: u64 = 500;
+const PARRY_QTE_WINDOW_MS: u64 = 300;
 const PARRY_QTE_STRAY_GRACE_MS: u64 = 250;
-const PARRY_QTE_TAIL_GRACE_MS: u64 = 150;
+const PARRY_QTE_TAIL_GRACE_MS: u64 = 100;
 const PRACTICE_MIN_WPM: u32 = 20;
 const PRACTICE_MAX_WPM: u32 = 160;
 const PING_COOLDOWN_SECS: u64 = 5;
@@ -130,6 +130,7 @@ struct Racer {
     connected: bool,
     weapon: Weapon,
     iai_armed: bool,
+    parries_left: u8,
     hammer_streak: u8,
     marked: bool,
     ready: bool,
@@ -283,6 +284,7 @@ struct RacerSummary {
     is_bot: bool,
     weapon: Weapon,
     iai_armed: bool,
+    parries_left: u8,
     hammer_streak: u8,
     marked: bool,
     ready: bool,
@@ -308,6 +310,7 @@ pub struct DuelFighterResult {
     pub cat_id: String,
     pub weapon: Weapon,
     pub iai_armed: bool,
+    pub parries_left: u8,
     pub hammer_streak: u8,
     pub marked: bool,
     pub hp: u8,
@@ -485,6 +488,7 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
             is_bot: r.is_bot,
             weapon: r.weapon,
             iai_armed: r.iai_armed,
+            parries_left: r.parries_left,
             hammer_streak: r.hammer_streak,
             marked: r.marked,
             ready: r.ready,
@@ -528,6 +532,7 @@ fn start_countdown_locked(
             for r in inner.racers.iter_mut() {
                 r.hp = DUEL_MAX_HP;
                 r.iai_armed = false;
+                r.parries_left = KATANA_MAX_PARRIES;
                 r.hammer_streak = 0;
                 r.marked = false;
                 r.rounds_won = 0;
@@ -624,6 +629,7 @@ fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
         connected: true,
         weapon,
         iai_armed: false,
+        parries_left: KATANA_MAX_PARRIES,
         hammer_streak: 0,
         marked: false,
         ready: true,
@@ -824,6 +830,7 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 weapon: inner.racers[i0].weapon,
                 hp: inner.racers[i0].hp,
                 iai_armed: inner.racers[i0].iai_armed,
+                parries_left: inner.racers[i0].parries_left,
                 hammer_streak: inner.racers[i0].hammer_streak,
                 marked: inner.racers[i0].marked,
                 wpm: scores[0].wpm,
@@ -836,6 +843,7 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 weapon: inner.racers[i1].weapon,
                 hp: inner.racers[i1].hp,
                 iai_armed: inner.racers[i1].iai_armed,
+                parries_left: inner.racers[i1].parries_left,
                 hammer_streak: inner.racers[i1].hammer_streak,
                 marked: inner.racers[i1].marked,
                 wpm: scores[1].wpm,
@@ -964,6 +972,7 @@ fn finish_duel_round_locked(
             let r = &mut inner.racers[active_indices[slot]];
             r.hp = fo.hp;
             r.iai_armed = fo.iai_armed;
+            r.parries_left = fo.parries_left;
             r.hammer_streak = fo.hammer_streak;
             r.marked = fo.marked;
         }
@@ -994,6 +1003,7 @@ fn finish_duel_round_locked(
                 cat_id: r.cat_id.clone(),
                 weapon: r.weapon,
                 iai_armed: r.iai_armed,
+                parries_left: r.parries_left,
                 hammer_streak: r.hammer_streak,
                 marked: r.marked,
                 hp: r.hp,
@@ -2118,6 +2128,7 @@ impl RoomHub {
                         r.submitted = None;
                         r.hp = DUEL_MAX_HP;
                         r.iai_armed = false;
+                        r.parries_left = KATANA_MAX_PARRIES;
                         r.hammer_streak = 0;
                         r.marked = false;
                         r.spectating = false;
@@ -2309,6 +2320,7 @@ fn add_human_locked(
         connected: true,
         weapon,
         iai_armed: false,
+        parries_left: KATANA_MAX_PARRIES,
         hammer_streak: 0,
         marked: false,
         ready,
@@ -3320,7 +3332,7 @@ mod tests {
             match inner.phase {
                 Phase::DuelParryQte { delay_ms, window_ms, ref defender_id, .. } => {
                     assert!((600..=1_200).contains(&delay_ms));
-                    assert_eq!(window_ms, 500);
+                    assert_eq!(window_ms, 300);
                     assert_eq!(defender_id, &p2);
                     (delay_ms, window_ms)
                 }
@@ -3354,9 +3366,11 @@ mod tests {
         assert!(res_msg.contains("\"parried\":true"));
         assert!(!res_msg.contains("\"parry_missed\":true"));
         assert!(res_msg.contains("\"damage\":0"));
+        assert!(res_msg.contains("\"parries_left\":1"));
         {
             let inner = room.inner.lock().unwrap();
             assert!(inner.racers[1].iai_armed);
+            assert_eq!(inner.racers[1].parries_left, 1);
             assert_eq!(inner.racers[0].rounds_scored, 1);
             assert_eq!(inner.racers[1].rounds_scored, 1);
         }
@@ -3526,6 +3540,34 @@ mod tests {
         );
         assert!(act.broadcasts[0].contains("\"parry_missed\":true"));
         assert!(act.broadcasts[0].contains("\"parried\":false"));
+        assert_eq!(room.inner.lock().unwrap().racers[1].parries_left, 1);
+
+        // With 0 parries left (and unarmed), losing @ 100% skips DuelParryQte and takes damage
+        {
+            let mut inner = room.inner.lock().unwrap();
+            inner.racers[1].hp = 3;
+            inner.racers[1].iai_armed = false;
+            inner.racers[1].parries_left = 0;
+        }
+        room.tick(t_timeout + Duration::from_secs(3), &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t_timeout + Duration::from_secs(7), &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        while rx.try_recv().is_ok() {}
+        let qw_spent = room.inner.lock().unwrap().words.clone();
+        let qc_spent: u32 = qw_spent.iter().map(|w| w.len() as u32).sum::<u32>() + (qw_spent.len() as u32 - 1);
+        hub.handle_room_action(&room, &p1, ClientMsg::Submit { completed_words: qw_spent.clone(), current_word: String::new(), elapsed_ms: 5_000, keystrokes: Keystrokes { correct: qc_spent, incorrect: 1 } });
+        hub.handle_room_action(&room, &p2, ClientMsg::Submit { completed_words: qw_spent, current_word: String::new(), elapsed_ms: 9_000, keystrokes: Keystrokes { correct: qc_spent, incorrect: 0 } });
+        let spent_msg = rx.try_recv().unwrap();
+        assert!(spent_msg.contains("\"type\":\"duel_round_result\""), "got: {spent_msg}");
+        assert!(spent_msg.contains("\"parried\":false"));
+        assert!(!spent_msg.contains("\"parry_missed\":true"));
+        assert!(spent_msg.contains("\"parries_left\":0"));
+        {
+            let mut inner = room.inner.lock().unwrap();
+            assert!(!matches!(inner.phase, Phase::DuelParryQte { .. }));
+            assert_eq!(inner.racers[1].hp, 2);
+            assert_eq!(inner.racers[1].parries_left, 0);
+            inner.racers[1].parries_left = KATANA_MAX_PARRIES;
+        }
 
         // Disconnect forfeit during DuelParryQte
         room.inner.lock().unwrap().racers[1].hp = 3;

@@ -107,7 +107,7 @@ test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', asy
   const expectedSummaries = {
     sword: '1 dmg · 2 dmg @ 100%',
     bow: '1 dmg + Mark · 2–3 next',
-    katana: 'Parry QTE → 5 dmg Iai',
+    katana: '2× Parry QTE → 5 dmg Iai',
     hammer: '1→2→3 dmg win streak',
   };
   for (const w of WEAPONS) {
@@ -253,12 +253,34 @@ test('createDuelArena spectator HUD omits local arrow, tracks shared maxChars, a
     attacker_weapon: 'bow',
     defender_weapon: 'katana',
     fighters: [
-      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false },
-      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: true, hammer_streak: 0, marked: false },
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false, parries_left: 2 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: true, hammer_streak: 0, marked: false, parries_left: 1 },
     ],
   });
-  assert.equal(hud.bannerEl.textContent, 'PARRY! Bot blocked · IAI ARMED!');
+  assert.equal(hud.bannerEl.textContent, 'PARRY! Bot blocked · IAI ARMED! (1 left)');
+  assert.match(hud.rightStatusEl.innerHTML, /PARRY 1\/2/);
   assert.match(hud.rightStatusEl.innerHTML, /IAI READY/);
+  assert.equal(/PARRY /.test(hud.leftStatusEl.innerHTML), false);
+
+  // Depleted Katana parry charge renders PARRY 0/2 with is-empty class and (0 left) banner
+  arena.triggerRoundResult({
+    round: 2,
+    winner_id: 'p1',
+    loser_id: 'p2',
+    damage: 0,
+    crit: false,
+    ko: false,
+    parried: true,
+    attack_kind: 'parry',
+    attacker_weapon: 'bow',
+    defender_weapon: 'katana',
+    fighters: [
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false, parries_left: 2 },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: true, hammer_streak: 0, marked: false, parries_left: 0 },
+    ],
+  });
+  assert.equal(hud.bannerEl.textContent, 'PARRY! Bot blocked · IAI ARMED! (0 left)');
+  assert.match(hud.rightStatusEl.innerHTML, /is-parry is-empty">PARRY 0\/2</);
 
   arena.triggerRoundResult({
     round: 2,
@@ -353,7 +375,12 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   const { createDuelArena } = await import('../static/js/duel-arena.js');
 
   assert.equal(WEAPONS.find((w) => w.id === 'bow').summary, '1 dmg + Mark · 2–3 next');
-  assert.equal(WEAPONS.find((w) => w.id === 'katana').summary, 'Parry QTE → 5 dmg Iai');
+  const katana = WEAPONS.find((w) => w.id === 'katana');
+  assert.equal(katana.summary, '2× Parry QTE → 5 dmg Iai');
+  assert.match(katana.description, /75%/);
+  assert.match(katana.description, /2 successful parries/i);
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.duel-status-pill.is-parry'));
 
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('Sword, Bow, Katana &amp; Hammer'));

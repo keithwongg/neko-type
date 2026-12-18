@@ -666,6 +666,7 @@ body.is-typing .topbar {
 
 .duel-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-height: 15px;
@@ -692,6 +693,16 @@ body.is-typing .topbar {
   letter-spacing: 0.03em;
   border: 1px solid #1b1124;
   color: #1b1124;
+}
+
+.duel-status-pill.is-parry {
+  background: #d8f8ff;
+}
+
+.duel-status-pill.is-parry.is-empty {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: rgba(255, 248, 232, 0.68);
 }
 
 .duel-status-pill.is-iai {

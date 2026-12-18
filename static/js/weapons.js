@@ -14,8 +14,8 @@ export const WEAPONS = [
   {
     id: 'katana',
     label: 'Katana',
-    summary: 'Parry QTE → 5 dmg Iai',
-    description: 'High-risk counter blade. Normal wins deal 1 dmg. If you lose a round with 100% accuracy (finishing the prompt, or typing ≥30 WPM and ≥50% of your opponent\'s WPM), press Space during the parry window to block all damage and arm Iai. Iai lasts for the very next round only, and you cannot parry while armed: win that round at 100% accuracy for a 5 dmg one-shot (99% or less deals 1 dmg); otherwise Iai expires if you get hit or clash.',
+    summary: '2× Parry QTE → 5 dmg Iai',
+    description: 'High-risk counter blade. Normal wins deal 1 dmg. If you lose a round with 100% accuracy (finishing the prompt, or typing ≥30 WPM and ≥75% of your opponent\'s WPM), press Space during the brief parry window to block all damage and arm Iai — up to 2 successful parries per duel (missed parries do not spend a charge). Iai lasts for the very next round only, and you cannot parry while armed: win that round at 100% accuracy for a 5 dmg one-shot (99% or less deals 1 dmg); otherwise Iai expires if you get hit or clash.',
   },
   {
     id: 'hammer',
