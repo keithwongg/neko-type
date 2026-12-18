@@ -1879,6 +1879,8 @@ body.is-typing .controls-row {
   padding: 6px 12px;
   font-size: 0.84rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-restart:hover,
@@ -2771,19 +2773,14 @@ body.is-typing .controls-row {
   gap: 14px;
 }
 
-.house-cat-chip {
-  text-align: left;
+.house-cat-card .btn-dex-equipped {
+  cursor: pointer;
 }
 
-.house-cat-meta {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
-}
-
-.house-cat-meta small {
-  font-size: 0.68rem;
-  color: var(--subtle);
+.house-cat-card .btn-dex-equipped:hover {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
 }
 
 .house-decor-block {

@@ -1,0 +1,279 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+function makeMockEl(id = '', tagName = 'DIV') {
+  const listeners = new Map();
+  const classes = new Set();
+  const attrs = new Map();
+  return {
+    id,
+    tagName: tagName.toUpperCase(),
+    hidden: false,
+    disabled: false,
+    type: '',
+    value: '',
+    textContent: '',
+    innerHTML: '',
+    width: 0,
+    height: 0,
+    dataset: {},
+    style: {},
+    children: [],
+    childElementCount: 0,
+    get className() { return [...classes].join(' '); },
+    set className(v) {
+      classes.clear();
+      for (const c of String(v || '').split(/\s+/)) if (c) classes.add(c);
+    },
+    classList: {
+      add(...cs) { for (const c of cs) classes.add(c); },
+      remove(...cs) { for (const c of cs) classes.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) classes.has(c) ? classes.delete(c) : classes.add(c);
+        else if (force) classes.add(c);
+        else classes.delete(c);
+      },
+      contains(c) { return classes.has(c); },
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? ''; },
+    removeAttribute(k) { attrs.delete(k); },
+    remove() {},
+    insertAdjacentHTML() {},
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    async click() {
+      for (const fn of listeners.get('click') || []) await fn({ target: this, stopPropagation() {} });
+    },
+    replaceChildren(...xs) { this.children = [...xs]; this.childElementCount = this.children.length; },
+    append(...xs) { this.children.push(...xs); this.childElementCount = this.children.length; },
+    appendChild(x) { this.children.push(x); this.childElementCount = this.children.length; return x; },
+    querySelectorAll() { return []; },
+    closest() { return null; },
+    getContext() {
+      return {
+        imageSmoothingEnabled: false,
+        fillStyle: '',
+        globalAlpha: 1,
+        save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+        clearRect() {}, fillRect() {}, drawImage() {},
+        createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+      };
+    },
+  };
+}
+
+function installMockEnv() {
+  const els = new Map();
+  const getEl = (id) => {
+    if (!els.has(id)) els.set(id, makeMockEl(id));
+    return els.get(id);
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ stats: [] }) });
+  const location = { protocol: 'http:', host: '127.0.0.1:3123', origin: 'http://127.0.0.1:3123', pathname: '/' };
+  globalThis.window = {
+    location,
+    history: { replaceState() {} },
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    body: makeMockEl('body', 'BODY'),
+    getElementById: getEl,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: (tag = 'div') => makeMockEl('', tag),
+  };
+  return { getEl };
+}
+
+function walk(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  out.push(node);
+  for (const c of node.children || []) walk(c, out);
+  return out;
+}
+
+const SAMPLE_CATS = [
+  { id: 'tux', name: 'Tux', rarity: 'common', house_bonus_pct: 1, palette: { f: '#111' }, trail: ['#fff'] },
+  { id: 'mochi', name: 'Mochi', rarity: 'common', house_bonus_pct: 1, palette: { f: '#e89c52' }, trail: ['#fff'] },
+  { id: 'matcha', name: 'Matcha', rarity: 'rare', house_bonus_pct: 2, palette: { f: '#6c6' }, trail: ['#fff'] },
+  { id: 'boba', name: 'Boba', rarity: 'epic', house_bonus_pct: 4, palette: { f: '#95e' }, trail: ['#fff'] },
+  { id: 'sora', name: 'Sora', rarity: 'legendary', house_bonus_pct: 7, palette: { f: '#fb3' }, trail: ['#fff'] },
+  { id: 'prismatic', name: 'Prismatic', rarity: 'god', house_bonus_pct: 10, palette: { f: '#4cf' }, trail: ['#fff'] },
+  { id: 'santa', name: 'Santa', rarity: 'event', house_bonus_pct: 12, palette: { f: '#f55' }, trail: ['#fff'] },
+];
+
+const EXPECTED_ALL = ['Santa', 'Prismatic', 'Sora', 'Boba', 'Matcha', 'Mochi', 'Tux'];
+const EXPECTED_REGULAR = ['Prismatic', 'Sora', 'Boba', 'Matcha', 'Mochi', 'Tux'];
+
+const BASE_CATALOG = {
+  cats: SAMPLE_CATS,
+  events: [{ cat_id: 'santa', active: true }],
+  gacha: { cost_single: 100, cost_five: 450, cost_hundred: 8500, rates: { common: 50, rare: 25, epic: 15, legendary: 7, god: 2.9, event: 0.1 } },
+  house_tiers: [{ tier: 1, name: 'Studio', capacity: 2, cost: 0 }],
+  decor_items: [],
+  wall_themes: [{ id: 'cream', name: 'Cream', cost: 0, primary: '#f6ebd8', secondary: '#ead9be' }],
+  floor_themes: [{ id: 'oak', name: 'Oak', cost: 0, primary: '#d7a978', secondary: '#c69460' }],
+  accessories: [],
+};
+
+function makeProfile(overrides = {}) {
+  return {
+    player_id: 'p1',
+    nickname: 'Tester',
+    is_synced: true,
+    active_cat_id: 'tux', // common active cat to verify order is standardized
+    points: 500,
+    house_tier: 1,
+    house_bonus_pct: 19,
+    wall_theme: 'cream',
+    floor_theme: 'oak',
+    owned_walls: ['cream'],
+    owned_floors: ['oak'],
+    owned_decor: {},
+    placements: [],
+    accessories: [],
+    cats: SAMPLE_CATS.map((c) => ({
+      cat_id: c.id,
+      count: 1,
+      in_house: c.id === 'santa' || c.id === 'sora',
+      runs: 0,
+      friendship_bonus_pct: c.id === 'sora' ? 2 : 0,
+      hat_id: null,
+      necklace_id: null,
+    })),
+    ...overrides,
+  };
+}
+
+test('RARITY_RANK and compareCatsByRarity sort event > god > legendary > epic > rare > common then name', async () => {
+  const { RARITY_RANK, compareCatsByRarity } = await import('../static/js/cat-sprites.js');
+  assert.deepEqual(RARITY_RANK, { event: 5, god: 4, legendary: 3, epic: 2, rare: 1, common: 0 });
+  const sorted = [...SAMPLE_CATS].sort(compareCatsByRarity).map((c) => c.name);
+  assert.deepEqual(sorted, EXPECTED_ALL);
+  assert.equal(compareCatsByRarity({ name: 'Alpha', rarity: 'unknown' }, { name: 'Beta' }) < 0, true);
+});
+
+test('gacha dex, cats wardrobe, house cats, and multiplayer pickers all share standardized rarity-desc order', async () => {
+  const env = installMockEnv();
+  const { hydrateCatalogCats } = await import('../static/js/cat-sprites.js');
+  const { createGachaController } = await import('../static/js/gacha.js');
+  const { createCatsController } = await import('../static/js/cats.js');
+  const { createHouseController } = await import('../static/js/house.js');
+  const { createBattleController } = await import('../static/js/battle.js');
+
+  hydrateCatalogCats([...SAMPLE_CATS]);
+  const profile = makeProfile();
+  const catalogSnapshot = BASE_CATALOG.cats.map((c) => c.id);
+
+  // 1. Gacha Cat Discovery Dex (regular & event)
+  const gacha = createGachaController({ onProfileRefresh() {}, onCatalogRefresh() {}, onEquipCat() {} });
+  gacha.setData(BASE_CATALOG, profile);
+  gacha.show();
+  const dexNames = env.getEl('cat-dex-grid').children.map((card) => walk(card).find((n) => n.classList.contains('dex-name'))?.textContent);
+  assert.deepEqual(dexNames, EXPECTED_REGULAR);
+  const evDexNames = env.getEl('event-dex-grid').children.map((card) => walk(card).find((n) => n.classList.contains('dex-name'))?.textContent);
+  assert.deepEqual(evDexNames, ['Santa']);
+  assert.deepEqual(BASE_CATALOG.cats.map((c) => c.id), catalogSnapshot, 'catalog.cats must not be mutated');
+
+  // 2. Cats & Wardrobe (standardized even with common active cat)
+  const cats = createCatsController({ onProfileRefresh() {}, onEquipCat() {} });
+  cats.setData(BASE_CATALOG, profile);
+  cats.show();
+  const ownedCards = env.getEl('cats-owned-grid').children;
+  const ownedNames = ownedCards.map((card) => walk(card).find((n) => n.classList.contains('dex-name'))?.textContent);
+  assert.deepEqual(ownedNames, EXPECTED_ALL);
+  assert.equal(ownedCards[ownedCards.length - 1].classList.contains('is-equipped'), true);
+
+  // 3. House > cats in house: dex-card layout, rarity classes, inside/full/place states, standardized order
+  const posted = [];
+  globalThis.fetch = async (url, opts) => {
+    posted.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  let refreshed = 0;
+  const house = createHouseController({ onProfileRefresh: async () => { refreshed += 1; } });
+  house.setData(BASE_CATALOG, profile);
+  house.show();
+  const houseCards = env.getEl('house-cats-grid').children;
+  assert.equal(houseCards.length, SAMPLE_CATS.length);
+  const houseNames = houseCards.map((card) => walk(card).find((n) => n.classList.contains('dex-name'))?.textContent);
+  assert.deepEqual(houseNames, EXPECTED_ALL);
+  for (let i = 0; i < houseCards.length; i += 1) {
+    const card = houseCards[i];
+    const cat = SAMPLE_CATS.find((c) => c.name === EXPECTED_ALL[i]);
+    assert.ok(card.classList.contains('dex-card'), `${cat.name} must use .dex-card`);
+    assert.ok(card.classList.contains('house-cat-card'));
+    assert.ok(card.classList.contains(`rarity-${cat.rarity}`), `${cat.name} missing .rarity-${cat.rarity}`);
+    const pill = walk(card).find((n) => n.classList.contains('rarity-pill'));
+    assert.ok(pill && pill.classList.contains(`rarity-${cat.rarity}`) && pill.textContent === cat.rarity);
+    const cv = walk(card).find((n) => n.classList.contains('cat-preview-canvas'));
+    assert.ok(cv, `${cat.name} missing .cat-preview-canvas`);
+  }
+  // Capacity 2/2: Santa & Sora are inside (enabled 'remove'); Prismatic is outside (disabled 'full')
+  const santaBtn = walk(houseCards[0]).find((n) => n.tagName === 'BUTTON');
+  assert.equal(houseCards[0].classList.contains('is-equipped'), true);
+  assert.equal(santaBtn.textContent, 'remove');
+  assert.equal(santaBtn.disabled, false);
+  const prismaticBtn = walk(houseCards[1]).find((n) => n.tagName === 'BUTTON');
+  assert.equal(houseCards[1].classList.contains('is-equipped'), false);
+  assert.equal(prismaticBtn.textContent, 'full');
+  assert.equal(prismaticBtn.disabled, true);
+  // Clicking remove on Santa posts remaining ['sora']
+  await santaBtn.click();
+  assert.deepEqual(posted[0], { url: '/api/house/cats', body: { cat_ids: ['sora'] } });
+  assert.equal(refreshed, 1);
+
+  // Under capacity 1/2: Prismatic shows enabled 'place' and clicking posts ['sora', 'prismatic']
+  house.setData(BASE_CATALOG, makeProfile({
+    cats: profile.cats.map((c) => ({ ...c, in_house: c.cat_id === 'sora' })),
+  }));
+  const prismaticBtnOpen = walk(env.getEl('house-cats-grid').children[1]).find((n) => n.tagName === 'BUTTON');
+  assert.equal(prismaticBtnOpen.textContent, 'place');
+  assert.equal(prismaticBtnOpen.disabled, false);
+  await prismaticBtnOpen.click();
+  assert.deepEqual(posted[1].body.cat_ids.sort(), ['prismatic', 'sora']);
+  house.hide();
+  cats.hide();
+  gacha.hide();
+
+  // 4. Multiplayer cat grid and waiting strip
+  const battle = createBattleController({
+    typingHost: { clearBattleTyping() {}, lockBattleTyping() {}, prepareBattleWords() {}, startBattleTyping() {} },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  battle.syncFromProfile(profile);
+  const entryCatNames = env.getEl('cat-picker-grid').children.map((b) => walk(b).find((n) => n.classList.contains('cat-card-name'))?.textContent);
+  const waitCatNames = env.getEl('wait-cat-strip').children.map((b) => walk(b).find((n) => n.classList.contains('cat-card-name'))?.textContent);
+  assert.deepEqual(entryCatNames, EXPECTED_ALL);
+  assert.deepEqual(waitCatNames, EXPECTED_ALL);
+  battle.exit();
+});
+
+test('house-cats-grid uses cat-dex-grid and solo hub back button stays single-line', () => {
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="house-cats-grid" class="cat-dex-grid"'));
+  assert.ok(html.includes('id="btn-solo-hub-back" type="button" class="btn-ghost">←&nbsp;back</button>'));
+
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  const ghostRule = css.match(/\.btn-restart,\s*\.btn-ghost\s*\{[^}]*\}/)?.[0]
+    || css.match(/^\.btn-ghost\s*\{[^}]*\}/m)?.[0]
+    || '';
+  assert.match(ghostRule, /white-space:\s*nowrap/);
+  assert.match(ghostRule, /flex-shrink:\s*0/);
+  assert.match(css, /\.house-cat-card \.btn-dex-equipped\s*\{[^}]*cursor:\s*pointer/);
+  assert.equal(css.includes('.house-cat-chip'), false);
+  assert.equal(css.includes('.house-cat-meta'), false);
+});

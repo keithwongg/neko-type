@@ -1,4 +1,4 @@
-import { drawCat, getCat, poseFrameCount, renderCatPreview, SPRITE_H, SPRITE_W } from './cat-sprites.js';
+import { compareCatsByRarity, drawCat, getCat, poseFrameCount, renderCatPreview, SPRITE_H, SPRITE_W } from './cat-sprites.js';
 
 const W = 360;
 const H = 160;
@@ -723,27 +723,47 @@ export function createHouseController({ onProfileRefresh }) {
   function renderCatsPanel(tierDef) {
     houseCatsGridEl.replaceChildren();
     const inHouseIds = new Set(profile.cats.filter((c) => c.in_house).map((c) => c.cat_id));
+    const isFull = inHouseIds.size >= tierDef.capacity;
+    const sorted = [...profile.cats].sort((a, b) => compareCatsByRarity(getCat(a.cat_id), getCat(b.cat_id)));
 
-    for (const owned of profile.cats) {
+    for (const owned of sorted) {
       const cat = getCat(owned.cat_id);
       const isIn = inHouseIds.has(owned.cat_id);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `cat-chip house-cat-chip${isIn ? ' selected' : ''}`;
-      btn.disabled = !isIn && inHouseIds.size >= tierDef.capacity;
+      const card = document.createElement('div');
+      card.className = `dex-card house-cat-card rarity-${cat.rarity}${isIn ? ' is-equipped' : ''}`;
+
+      const top = document.createElement('div');
+      top.className = 'dex-card-top';
+      const rar = document.createElement('span');
+      rar.className = `rarity-pill rarity-${cat.rarity}`;
+      rar.textContent = cat.rarity;
+      top.appendChild(rar);
+      if (isIn) {
+        const badge = document.createElement('span');
+        badge.className = 'tag tag-host';
+        badge.textContent = 'inside';
+        top.appendChild(badge);
+      }
 
       const cv = document.createElement('canvas');
-      cv.className = 'cat-chip-canvas';
-      renderCatPreview(cv, cat);
+      cv.className = 'cat-preview-canvas';
+      renderCatPreview(cv, cat, { hat_id: owned.hat_id, necklace_id: owned.necklace_id });
 
-      const meta = document.createElement('span');
-      meta.className = 'house-cat-meta';
+      const name = document.createElement('span');
+      name.className = 'dex-name';
+      name.textContent = cat.name;
+
+      const sub = document.createElement('span');
+      sub.className = 'dex-sub';
       const friendPct = owned.friendship_bonus_pct || 0;
       const totalBonus = cat.house_bonus_pct + friendPct;
-      const friendTag = friendPct > 0 ? ` (+${friendPct}% ♥)` : '';
-      meta.innerHTML = `<strong>${cat.name}</strong><small>+${totalBonus}%${friendTag} · ${isIn ? 'inside' : 'place'}</small>`;
+      sub.textContent = `+${totalBonus}% house${friendPct > 0 ? ` (+${friendPct}% ♥)` : ''}`;
 
-      btn.append(cv, meta);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = isIn ? 'btn-dex-equipped' : 'btn-dex-equip';
+      btn.textContent = isIn ? 'remove' : (isFull ? 'full' : 'place');
+      btn.disabled = !isIn && isFull;
       btn.addEventListener('click', async () => {
         showError('');
         const next = new Set(inHouseIds);
@@ -762,7 +782,9 @@ export function createHouseController({ onProfileRefresh }) {
           showError(err.message);
         }
       });
-      houseCatsGridEl.appendChild(btn);
+
+      card.append(top, cv, name, sub, btn);
+      houseCatsGridEl.appendChild(card);
     }
   }
 

@@ -1,14 +1,13 @@
-import { getCat, renderCatPreview, renderCatSilhouette } from './cat-sprites.js';
+import { compareCatsByRarity, getCat, RARITY_RANK, renderCatPreview, renderCatSilhouette } from './cat-sprites.js';
 
 const MACHINE_W = 48;
 const MACHINE_H = 58;
-const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3, god: 4, event: 5 };
 
 export function bestRevealRarity(pulls) {
   let best = 'common';
   for (const item of pulls || []) {
     if (item.event_race_lost) continue;
-    if ((RARITY_ORDER[item.rarity] ?? 0) > (RARITY_ORDER[best] ?? 0)) {
+    if ((RARITY_RANK[item.rarity] ?? 0) > (RARITY_RANK[best] ?? 0)) {
       best = item.rarity;
     }
   }
@@ -45,7 +44,7 @@ export function summarizeRevealPulls(pulls) {
     }
   }
   const grouped = [...byCat.values()].sort((a, b) => {
-    const rd = (RARITY_ORDER[b.rarity] ?? 0) - (RARITY_ORDER[a.rarity] ?? 0);
+    const rd = (RARITY_RANK[b.rarity] ?? 0) - (RARITY_RANK[a.rarity] ?? 0);
     if (rd !== 0) return rd;
     if (a.is_new !== b.is_new) return a.is_new ? -1 : 1;
     return b.count - a.count;
@@ -682,8 +681,8 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
     const ownedMap = new Map(profile.cats.map((c) => [c.cat_id, c]));
     const eventByCat = new Map((catalog.events || []).map((e) => [e.cat_id, e]));
-    const eventCats = catalog.cats.filter((c) => c.rarity === 'event');
-    const regularCats = catalog.cats.filter((c) => c.rarity !== 'event');
+    const eventCats = catalog.cats.filter((c) => c.rarity === 'event').sort(compareCatsByRarity);
+    const regularCats = catalog.cats.filter((c) => c.rarity !== 'event').sort(compareCatsByRarity);
 
     // Event Cat Discovery Dex
     if (eventDexPanelEl && eventDexGridEl && eventDexCountEl) {

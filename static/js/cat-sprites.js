@@ -4,6 +4,13 @@
 export const SPRITE_W = 16;
 export const SPRITE_H = 12;
 
+export const RARITY_RANK = { event: 5, god: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
+
+export function compareCatsByRarity(a, b) {
+  return (RARITY_RANK[b?.rarity] ?? 0) - (RARITY_RANK[a?.rarity] ?? 0)
+    || String(a?.name || '').localeCompare(String(b?.name || ''));
+}
+
 export const STARTER_CAT = {
   id: 'mochi',
   name: 'Mochi',

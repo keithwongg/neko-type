@@ -1,5 +1,6 @@
 import {
   applyCatGlow,
+  compareCatsByRarity,
   drawCat,
   getCat,
   poseFrameCount,
@@ -8,8 +9,6 @@ import {
   SPRITE_H,
   SPRITE_W,
 } from './cat-sprites.js';
-
-const RARITY_RANK = { event: 5, god: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
 
 export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const rootEl = document.getElementById('cats-root');
@@ -79,13 +78,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       : `${ownedRegular} / ${regularCount} owned`;
     ownedGridEl.replaceChildren();
 
-    const sorted = [...profile.cats].sort((a, b) => {
-      if (a.cat_id === profile.active_cat_id) return -1;
-      if (b.cat_id === profile.active_cat_id) return 1;
-      const ca = getCat(a.cat_id);
-      const cb = getCat(b.cat_id);
-      return (RARITY_RANK[cb.rarity] ?? 0) - (RARITY_RANK[ca.rarity] ?? 0);
-    });
+    const sorted = [...profile.cats].sort((a, b) => compareCatsByRarity(getCat(a.cat_id), getCat(b.cat_id)));
 
     for (const owned of sorted) {
       const cat = getCat(owned.cat_id);

@@ -1,4 +1,4 @@
-import { CAT_ROSTER, getCat, renderCatPreview } from './cat-sprites.js';
+import { CAT_ROSTER, compareCatsByRarity, getCat, renderCatPreview } from './cat-sprites.js';
 import { createDuelArena } from './duel-arena.js';
 import { renderCardArt } from './landing-hero.js';
 import { createRaceTrack, normalizeRaceTheme } from './race-track.js';
@@ -348,7 +348,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   function buildCatCards(container, compact = false) {
     container.replaceChildren();
     const ownedSet = new Set(ownedCatIds);
-    const list = CAT_ROSTER.filter((c) => ownedSet.has(c.id));
+    const list = CAT_ROSTER.filter((c) => ownedSet.has(c.id)).sort(compareCatsByRarity);
     const catsToShow = list.length > 0 ? list : [getCat('mochi')];
     for (const cat of catsToShow) {
       const btn = document.createElement('button');
