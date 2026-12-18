@@ -6,7 +6,9 @@ const STAR_COUNT = 34;
 const SPARK_COUNT = 36;
 
 export function normalizeRaceTheme(style) {
-  if (style === 'beach' || style === 'city' || style === 'space') return style;
+  if (style === 'beach' || style === 'city' || style === 'jungle' || style === 'mountain' || style === 'space') {
+    return style;
+  }
   return 'space';
 }
 
@@ -248,6 +250,193 @@ export function drawRaceBackdrop(ctx, theme, scrollDist, animTime, stars = null)
     return;
   }
 
+  if (theme === 'jungle') {
+    // Deep emerald canopy sky bands + soft filtered sunbeams
+    ctx.fillStyle = '#11301e';
+    ctx.fillRect(0, 0, W, 11);
+    ctx.fillStyle = '#18452b';
+    ctx.fillRect(0, 11, W, 10);
+    ctx.fillStyle = '#215b38';
+    ctx.fillRect(0, 21, W, 11);
+    ctx.fillStyle = 'rgba(217, 249, 157, 0.08)';
+    const beamShift = Math.floor(scrollDist * 0.08) % (W + 60);
+    for (const bx of [38, 148, 264, 344]) {
+      let x = bx - beamShift;
+      if (x < -30) x += W + 60;
+      for (let row = 0; row < 32; row += 4) {
+        ctx.fillRect(x + Math.floor(row / 3), row, 14, 4);
+      }
+    }
+
+    // Far misty jungle mounds parallax
+    const farShift = Math.floor(scrollDist * 0.14);
+    ctx.fillStyle = '#174028';
+    for (let i = 0; i < 10; i++) {
+      const mx = ((i * 52 - farShift) % (W + 60) + (W + 60)) % (W + 60) - 30;
+      const mh = 12 + (i % 3) * 5;
+      ctx.fillRect(mx, 31 - mh, 40, mh);
+      ctx.fillRect(mx + 6, 28 - mh, 28, 3);
+    }
+
+    // Mid canopy trees, trunks & gently swaying hanging vines
+    const midShift = Math.floor(scrollDist * 0.42);
+    const sway = Math.sin(animTime * 3) > 0 ? 1 : 0;
+    for (let i = 0; i < 8; i++) {
+      const tx = ((i * 58 - midShift) % (W + 58) + (W + 58)) % (W + 58) - 24;
+      ctx.fillStyle = '#4e3320';
+      ctx.fillRect(tx + 10, 14, 5, 17);
+      ctx.fillStyle = '#66432a';
+      ctx.fillRect(tx + 11, 14, 1, 17);
+      ctx.fillStyle = '#1f5a36';
+      ctx.fillRect(tx, 7, 26, 9);
+      ctx.fillStyle = '#2d7d46';
+      ctx.fillRect(tx + 3, 4, 20, 7);
+      ctx.fillStyle = '#4fb35e';
+      ctx.fillRect(tx + 6, 2, 14, 4);
+      if (i % 2 === 0) {
+        const vx = tx + 21;
+        ctx.fillStyle = '#2f8a4b';
+        ctx.fillRect(vx, 0, 1, 11);
+        ctx.fillRect(vx + sway, 11, 1, 7 + (i % 4));
+      }
+    }
+
+    // Mossy ridge & rich forest-floor trail
+    ctx.fillStyle = '#2a6b3d';
+    ctx.fillRect(0, 30, W, 2);
+    ctx.fillStyle = '#429454';
+    ctx.fillRect(0, 30, W, 1);
+    ctx.fillStyle = '#3b2f21';
+    ctx.fillRect(0, 32, W, H - 32);
+    ctx.fillStyle = '#33281c';
+    for (let sy = 46; sy < H - 4; sy += 24) {
+      ctx.fillRect(0, sy, W, 12);
+    }
+    ctx.fillStyle = '#2d6a3c';
+    ctx.fillRect(0, 32, W, 3);
+    ctx.fillRect(0, H - 3, W, 3);
+
+    // Scrolling pebbles, ferns & tiny tropical blooms
+    const floorShift = Math.floor(scrollDist * 0.95);
+    for (let i = 0; i < 16; i++) {
+      const fx = ((i * 29 - floorShift) % (W + 20) + (W + 20)) % (W + 20) - 10;
+      const fy = 38 + ((i * 23) % (H - 44));
+      if (i % 5 === 0) {
+        ctx.fillStyle = i % 10 === 0 ? '#fbbf24' : '#f472b6';
+        ctx.fillRect(fx, fy, 2, 2);
+      } else if (i % 3 === 0) {
+        ctx.fillStyle = '#3f8f4e';
+        ctx.fillRect(fx, fy, 4, 1);
+        ctx.fillRect(fx + 1, fy - 1, 2, 1);
+      } else {
+        ctx.fillStyle = '#564532';
+        ctx.fillRect(fx, fy, 2, 1);
+      }
+    }
+    return;
+  }
+
+  if (theme === 'mountain') {
+    // Crisp alpine sky bands + pale sun
+    ctx.fillStyle = '#68a4d4';
+    ctx.fillRect(0, 0, W, 11);
+    ctx.fillStyle = '#8cc0e6';
+    ctx.fillRect(0, 11, W, 10);
+    ctx.fillStyle = '#b4d9f2';
+    ctx.fillRect(0, 21, W, 11);
+    ctx.fillStyle = '#fff8dc';
+    ctx.fillRect(306, 4, 9, 9);
+    ctx.fillStyle = '#ffe699';
+    ctx.fillRect(308, 6, 5, 5);
+
+    // Drifting clouds
+    const cloudShift = Math.floor(scrollDist * 0.1) % (W + 44);
+    for (const [cx, cy, cw] of [[34, 4, 20], [142, 6, 24], [244, 3, 18]]) {
+      let x = cx - cloudShift;
+      if (x < -28) x += W + 44;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x, cy + 2, cw, 3);
+      ctx.fillRect(x + 4, cy, cw - 8, 3);
+      ctx.fillStyle = '#dbeefe';
+      ctx.fillRect(x + 1, cy + 4, cw - 2, 1);
+    }
+
+    // Far snow-capped mountain range parallax
+    const farShift = Math.floor(scrollDist * 0.14);
+    for (let rep = 0; rep < 3; rep++) {
+      for (const [px, ph] of [[24, 20], [72, 26], [126, 18], [176, 24]]) {
+        const cx = rep * 210 + px - (farShift % 210);
+        if (cx + ph < 0 || cx - ph > W) continue;
+        for (let row = 0; row < ph; row++) {
+          const half = row + 1;
+          ctx.fillStyle = row < 6 ? '#eef6fc' : '#5c7899';
+          ctx.fillRect(cx - half, 31 - ph + row, half, 1);
+          ctx.fillStyle = row < 6 ? '#d9eaf7' : '#4b6482';
+          ctx.fillRect(cx, 31 - ph + row, half, 1);
+        }
+      }
+    }
+
+    // Near granite alpine peaks
+    const nearShift = Math.floor(scrollDist * 0.28);
+    for (let rep = 0; rep < 3; rep++) {
+      for (const [px, ph] of [[44, 17], [112, 22], [182, 15]]) {
+        const cx = rep * 220 + px - (nearShift % 220);
+        if (cx + ph < 0 || cx - ph > W) continue;
+        for (let row = 0; row < ph; row++) {
+          const half = row + 1;
+          ctx.fillStyle = row < 5 ? '#f8fbff' : '#465c78';
+          ctx.fillRect(cx - half, 31 - ph + row, half, 1);
+          ctx.fillStyle = row < 5 ? '#e1effa' : '#374a62';
+          ctx.fillRect(cx, 31 - ph + row, half, 1);
+        }
+      }
+    }
+
+    // Scrolling evergreen pine treeline with snow flecks
+    const pineShift = Math.floor(scrollDist * 0.5);
+    for (let i = 0; i < 16; i++) {
+      const tx = ((i * 27 - pineShift) % (W + 24) + (W + 24)) % (W + 24) - 12;
+      ctx.fillStyle = '#244a3c';
+      ctx.fillRect(tx, 26, 9, 4);
+      ctx.fillStyle = '#346954';
+      ctx.fillRect(tx + 2, 23, 5, 4);
+      ctx.fillRect(tx + 3, 21, 3, 2);
+      ctx.fillStyle = '#eef6fc';
+      ctx.fillRect(tx + 3, 21, 2, 1);
+    }
+
+    // Snow bank & bright alpine trail
+    ctx.fillStyle = '#b8cfe0';
+    ctx.fillRect(0, 30, W, 2);
+    ctx.fillStyle = '#eef6fc';
+    ctx.fillRect(0, 30, W, 1);
+    ctx.fillStyle = '#dce8f2';
+    ctx.fillRect(0, 32, W, H - 32);
+    ctx.fillStyle = '#d0dfec';
+    for (let sy = 46; sy < H - 2; sy += 24) {
+      ctx.fillRect(0, sy, W, 12);
+    }
+
+    // Scrolling slate pebbles, ice patches & snow sparkles
+    const snowShift = Math.floor(scrollDist * 0.95);
+    for (let i = 0; i < 16; i++) {
+      const sx = ((i * 29 - snowShift) % (W + 20) + (W + 20)) % (W + 20) - 10;
+      const sy = 37 + ((i * 23) % (H - 42));
+      if (i % 4 === 0) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx, sy, 2, 1);
+      } else if (i % 3 === 0) {
+        ctx.fillStyle = '#bfd8ec';
+        ctx.fillRect(sx, sy, 5, 2);
+      } else {
+        ctx.fillStyle = '#7b8fa6';
+        ctx.fillRect(sx, sy, 2, 1);
+      }
+    }
+    return;
+  }
+
   // Space theme (default)
   ctx.fillStyle = '#141526';
   ctx.fillRect(0, 0, W, H);
@@ -418,7 +607,11 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       ? [cat.trail[0], '#54d0e0', '#fff7df']
       : theme === 'city'
         ? [cat.trail[0], '#6ce5ff', '#ff7eb6']
-        : cat.trail;
+        : theme === 'jungle'
+          ? [cat.trail[0], '#65d67a', '#fde68a']
+          : theme === 'mountain'
+            ? [cat.trail[0], '#7dd3fc', '#ffffff']
+            : cat.trail;
     const totalH = colors.length * bandH;
     const startY = Math.round(catY + (SPRITE_H - totalH) / 2) + (theme === 'space' ? 0 : 2);
     const tailX = Math.round(catX + 3);
@@ -505,7 +698,11 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
           ? 'BEACH BATTLE'
           : theme === 'city'
             ? 'CITY BATTLE'
-            : 'SPACE BATTLE';
+            : theme === 'jungle'
+              ? 'JUNGLE BATTLE'
+              : theme === 'mountain'
+                ? 'MOUNTAIN BATTLE'
+                : 'SPACE BATTLE';
       }
     }
 
@@ -557,7 +754,8 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
     ctx.globalAlpha = 1;
 
     const count = Math.max(1, visible.length);
-    const topPad = theme === 'city' ? 37 : theme === 'beach' ? 31 : 8;
+    const topPad = theme === 'city' ? 37 : theme === 'beach' ? 31 : (theme === 'jungle' || theme === 'mountain') ? 32 : 8;
+    const isLightGround = theme === 'beach' || theme === 'mountain';
     const bottomPad = theme === 'space' ? 8 : 3;
     const laneH = (H - topPad - bottomPad) / count;
     const bandH = count <= 4 ? (theme === 'space' ? 2 : 1) : 1;
@@ -574,7 +772,7 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       const isYou = r.id === youId;
 
       if (isYou) {
-        ctx.fillStyle = theme === 'beach'
+        ctx.fillStyle = isLightGround
           ? 'rgba(217, 119, 36, 0.12)'
           : 'rgba(229, 169, 92, 0.09)';
         ctx.fillRect(0, Math.round(laneTop), W, Math.round(laneH));
@@ -582,8 +780,8 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       if (i > 0) {
         const divider = spotlightSplit && i === 4
           ? 'rgba(229, 169, 92, 0.45)'
-          : theme === 'beach'
-            ? 'rgba(130, 92, 42, 0.14)'
+          : isLightGround
+            ? 'rgba(92, 108, 126, 0.18)'
             : 'rgba(255, 255, 255, 0.06)';
         ctx.fillStyle = divider;
         ctx.fillRect(0, Math.round(laneTop), W, 1);
@@ -603,9 +801,13 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
       const waveRate = racing ? Math.floor(animTime * (7 + Math.min(10, r.effectiveWpm * 0.08))) : waveTick;
       drawTrail(cat, catX, catY, bandH, waveRate + i);
 
-      // Soft ground shadow on Beach & City maps
+      // Soft ground shadow on grounded maps
       if (theme !== 'space') {
-        ctx.fillStyle = theme === 'beach' ? 'rgba(110, 74, 34, 0.25)' : 'rgba(10, 10, 22, 0.42)';
+        ctx.fillStyle = theme === 'beach'
+          ? 'rgba(110, 74, 34, 0.25)'
+          : theme === 'mountain'
+            ? 'rgba(42, 62, 86, 0.24)'
+            : 'rgba(10, 10, 22, 0.42)';
         ctx.fillRect(Math.round(catX + 3), Math.round(laneCy + SPRITE_H / 2 - 1), 10, 2);
       }
 
@@ -614,7 +816,11 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
           ? (Math.random() > 0.5 ? '#ffffff' : '#ffe8a8')
           : theme === 'city'
             ? (Math.random() > 0.5 ? '#6ce5ff' : '#ff86bc')
-            : cat.trail[Math.floor(Math.random() * cat.trail.length)];
+            : theme === 'jungle'
+              ? (Math.random() > 0.5 ? '#d9f99d' : '#fde047')
+              : theme === 'mountain'
+                ? (Math.random() > 0.5 ? '#ffffff' : '#bae6fd')
+                : cat.trail[Math.floor(Math.random() * cat.trail.length)];
         spawnSpark(catX - 4, catY + 2 + Math.random() * 8, -45 - r.effectiveWpm * 0.4, (Math.random() - 0.5) * 14, sc);
       }
 

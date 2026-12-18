@@ -8,6 +8,7 @@ pub const MAX_HOUSE_BONUS_PCT: u32 = 50;
 pub const FRIENDSHIP_RUNS_PER_PCT: u32 = 100;
 pub const EVENT_RACE_COMPENSATION_POINTS: u32 = 2_000;
 pub const EVENT_RACE_WINDOW_SECS: i64 = 5;
+pub const BIG_SPENDER_THRESHOLD: u64 = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -122,6 +123,14 @@ pub struct AccessoryDef {
     pub slot: &'static str,
     pub cost: u32,
     pub exclusive: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub struct BadgeDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub icon: &'static str,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -792,6 +801,37 @@ pub fn gacha_rates_for_event(active_unclaimed: Option<&EventDef>) -> GachaRates 
     gacha_rates_for_bps(active_unclaimed.map(effective_event_rate_bps))
 }
 
+pub const BADGES: &[BadgeDef] = &[
+    BadgeDef {
+        id: "cat_master",
+        name: "Cat Master",
+        description: "Collect all non-event cats",
+        icon: "🐾",
+    },
+    BadgeDef {
+        id: "architect",
+        name: "Architect",
+        description: "Own every decor, wall, floor & max house",
+        icon: "🏠",
+    },
+    BadgeDef {
+        id: "completionist",
+        name: "Completionist",
+        description: "Cat Master, Architect & all shop accessories",
+        icon: "👑",
+    },
+    BadgeDef {
+        id: "big_spender",
+        name: "Big Spender",
+        description: "Spend 100,000 Neko Points",
+        icon: "💎",
+    },
+];
+
+pub fn find_badge(id: &str) -> Option<&'static BadgeDef> {
+    BADGES.iter().find(|b| b.id == id)
+}
+
 #[derive(Serialize)]
 pub struct CatalogPayload {
     pub cats: &'static [CatDef],
@@ -801,6 +841,7 @@ pub struct CatalogPayload {
     pub decor_items: &'static [DecorDef],
     pub accessories: &'static [AccessoryDef],
     pub story_chapters: &'static [StoryChapterDef],
+    pub badges: &'static [BadgeDef],
     pub gacha: GachaMeta,
 }
 
@@ -813,6 +854,7 @@ pub fn full_catalog() -> CatalogPayload {
         decor_items: DECOR_ITEMS,
         accessories: ACCESSORIES,
         story_chapters: STORY_CHAPTERS,
+        badges: BADGES,
         gacha: GachaMeta {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,

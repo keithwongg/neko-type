@@ -1,3 +1,4 @@
+import { createBadgePill } from './badges.js';
 import { CAT_ROSTER, compareCatsByRarity, getCat, renderCatPreview } from './cat-sprites.js';
 import { createDuelArena } from './duel-arena.js';
 import { renderCardArt } from './landing-hero.js';
@@ -12,7 +13,7 @@ const STORAGE_MULTI_STYLE = 'neko_type_multi_style';
 const STORAGE_WEAPON = 'neko_battle_weapon';
 const PARRY_QTE_STRAY_GRACE_MS = 250;
 
-const MULTI_STYLES = new Set(['space', 'track', 'beach', 'city']);
+const MULTI_STYLES = new Set(['space', 'track', 'beach', 'city', 'jungle', 'mountain']);
 
 function sanitizeMultiStyle(raw) {
   if (raw === 'nyan') return 'space';
@@ -353,7 +354,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     for (const cat of catsToShow) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = compact ? 'cat-chip' : 'cat-card';
+      btn.className = `${compact ? 'cat-chip' : 'cat-card'} rarity-${cat.rarity}`;
       btn.dataset.catId = cat.id;
 
       const cv = document.createElement('canvas');
@@ -497,7 +498,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     ovalStageEl.hidden = !isTrack;
     duelStageEl.hidden = !isDuel;
 
-    raceWrapEl.classList.remove('race-wrap-space', 'race-wrap-beach', 'race-wrap-city', 'race-wrap-oval', 'race-wrap-duel');
+    raceWrapEl.classList.remove('race-wrap-space', 'race-wrap-beach', 'race-wrap-city', 'race-wrap-jungle', 'race-wrap-mountain', 'race-wrap-oval', 'race-wrap-duel');
     if (isDuel) {
       raceWrapEl.classList.add('race-wrap-duel');
       nyanTrack.stop();
@@ -648,6 +649,8 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       case 'track': return 'RUNNING TRACK';
       case 'beach': return 'BEACH';
       case 'city': return 'CITY';
+      case 'jungle': return 'JUNGLE';
+      case 'mountain': return 'MOUNTAIN';
       case 'duel': return '1V1 DUEL · 5 HP';
       default: return 'SPACE';
     }
@@ -776,9 +779,14 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       const meta = document.createElement('div');
       meta.className = 'roster-meta';
 
+      const nameRow = document.createElement('span');
+      nameRow.className = 'roster-name-row';
       const nm = document.createElement('span');
       nm.className = 'roster-name';
       nm.textContent = r.name;
+      nameRow.appendChild(nm);
+      const badgePill = createBadgePill(r.badge_id);
+      if (badgePill) nameRow.appendChild(badgePill);
 
       const tags = document.createElement('span');
       tags.className = 'roster-tags';
@@ -792,7 +800,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
           : '<em class="tag tag-unready">not ready</em>';
       }
 
-      meta.appendChild(nm);
+      meta.appendChild(nameRow);
       meta.appendChild(tags);
       card.appendChild(cv);
       card.appendChild(meta);
@@ -1018,6 +1026,8 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       nm.textContent = s.name;
       whoEl.appendChild(cv);
       whoEl.appendChild(nm);
+      const badgePill = createBadgePill(s.badge_id);
+      if (badgePill) whoEl.appendChild(badgePill);
       if (s.id === youId) whoEl.insertAdjacentHTML('beforeend', '<em class="tag tag-you">you</em>');
       if (s.is_bot) whoEl.insertAdjacentHTML('beforeend', '<em class="tag tag-bot">bot</em>');
 

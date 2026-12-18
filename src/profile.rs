@@ -198,10 +198,20 @@ pub async fn get_profile(
     Ok(with_optional_cookie(profile, None))
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 pub struct UpdateProfileRequest {
     nickname: Option<String>,
     active_cat_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    active_badge_id: Option<Option<String>>,
 }
 
 pub async fn post_profile_update(
@@ -212,7 +222,8 @@ pub async fn post_profile_update(
     let (profile, cookie) = db
         .run(move |db| {
             let (pid, cookie) = ensure_player(db, &headers)?;
-            db.update_profile(&pid, req.nickname.as_deref(), req.active_cat_id.as_deref())
+            let badge_arg = req.active_badge_id.as_ref().map(|opt| opt.as_deref());
+            db.update_profile_with_badge(&pid, req.nickname.as_deref(), req.active_cat_id.as_deref(), badge_arg)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
             let profile = db
                 .get_profile(&pid, db::utc_days_now())
@@ -1140,5 +1151,15 @@ mod tests {
             res.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
             Some("private, max-age=15")
         );
+    }
+
+    #[test]
+    fn update_profile_request_distinguishes_omitted_null_and_badge_id() {
+        let omitted: UpdateProfileRequest = serde_json::from_str(r#"{"nickname":"Mochi"}"#).unwrap();
+        assert_eq!(omitted.active_badge_id, None);
+        let cleared: UpdateProfileRequest = serde_json::from_str(r#"{"active_badge_id":null}"#).unwrap();
+        assert_eq!(cleared.active_badge_id, Some(None));
+        let set: UpdateProfileRequest = serde_json::from_str(r#"{"active_badge_id":"cat_master"}"#).unwrap();
+        assert_eq!(set.active_badge_id, Some(Some("cat_master".to_string())));
     }
 }

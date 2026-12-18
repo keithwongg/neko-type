@@ -1,3 +1,4 @@
+import { BADGES, createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
 
 function formatRunDate(unixSecs) {
@@ -44,6 +45,9 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   const saveNameBtn = document.getElementById('btn-save-profile-name');
   const nameMsgEl = document.getElementById('profile-name-msg');
   const profileSubEl = document.getElementById('profile-summary-sub');
+  const activeBadgeEl = document.getElementById('profile-active-badge');
+  const badgesCountEl = document.getElementById('profile-badges-count');
+  const badgesGridEl = document.getElementById('profile-badges-grid');
   const streakCountEl = document.getElementById('profile-streak-count');
   const streakSubEl = document.getElementById('profile-streak-sub');
   const heatmapEl = document.getElementById('streak-heatmap');
@@ -80,6 +84,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   let durFilter = 'all';
   let srcFilter = 'all';
   let latestStats = null;
+  let savingBadge = false;
 
   function showError(msg) {
     errorEl.textContent = msg;
@@ -95,6 +100,76 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     return Math.min(150, 30 + streakDays * 15);
   }
 
+  async function toggleBadge(badgeId, isEquipped) {
+    if (savingBadge) return;
+    savingBadge = true;
+    showError('');
+    try {
+      const res = await fetch('/api/profile/update', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ active_badge_id: isEquipped ? null : badgeId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'could not update badge');
+      await onProfileRefresh();
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      savingBadge = false;
+    }
+  }
+
+  function renderBadges() {
+    if (!profile || !badgesGridEl || !badgesCountEl) return;
+    if (activeBadgeEl) {
+      const pill = createBadgePill(profile.active_badge_id, { showLabel: true });
+      activeBadgeEl.replaceChildren(...(pill ? [pill] : []));
+      activeBadgeEl.hidden = !pill;
+    }
+    const progressById = new Map((profile.badges || []).map((b) => [b.id, b]));
+    let unlockedCount = 0;
+    badgesGridEl.replaceChildren();
+
+    for (const def of BADGES) {
+      const prog = progressById.get(def.id) || { unlocked: false, current: 0, target: 0 };
+      if (prog.unlocked) unlockedCount += 1;
+      const isEquipped = prog.unlocked && profile.active_badge_id === def.id;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `badge-card badge-${def.id}${prog.unlocked ? '' : ' is-locked'}${isEquipped ? ' is-equipped' : ''}`;
+      btn.disabled = !prog.unlocked;
+      btn.setAttribute('aria-pressed', String(isEquipped));
+
+      const top = document.createElement('div');
+      top.className = 'badge-card-top';
+      const title = document.createElement('span');
+      title.className = 'badge-card-title';
+      title.textContent = `${def.icon} ${def.name}`;
+      const state = document.createElement('span');
+      state.className = `badge-card-state${isEquipped ? ' is-equipped' : ''}`;
+      state.textContent = isEquipped ? 'equipped' : (prog.unlocked ? 'equip' : 'locked');
+      top.append(title, state);
+
+      const desc = document.createElement('span');
+      desc.className = 'badge-card-desc';
+      desc.textContent = def.description;
+
+      const meta = document.createElement('span');
+      meta.className = 'badge-card-progress';
+      meta.textContent = `${Number(prog.current).toLocaleString()} / ${Number(prog.target).toLocaleString()}`;
+
+      btn.append(top, desc, meta);
+      if (prog.unlocked) {
+        btn.addEventListener('click', () => toggleBadge(def.id, isEquipped));
+      }
+      badgesGridEl.appendChild(btn);
+    }
+
+    badgesCountEl.textContent = `${unlockedCount} / ${BADGES.length} unlocked`;
+  }
+
   function renderProfileHeader() {
     if (!profile) return;
     const cat = getCat(profile.active_cat_id);
@@ -103,6 +178,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       nameInput.value = profile.nickname || 'Neko';
     }
     profileSubEl.textContent = `${cat.name} equipped · ${profile.cats.length} cat${profile.cats.length === 1 ? '' : 's'} · ★ ${profile.points} pts`;
+    renderBadges();
 
     streakCountEl.textContent = `🔥 ${profile.streak_days}d streak · best ${profile.best_streak}d`;
     if (profile.daily_claimed_today) {

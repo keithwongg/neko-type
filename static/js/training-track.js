@@ -249,6 +249,65 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
     return;
   }
 
+  if (style === 'jungle') {
+    ctx.fillStyle = '#11301e';
+    ctx.fillRect(0, 0, pw, 8);
+    ctx.fillStyle = '#1d5232';
+    ctx.fillRect(0, 8, pw, 8);
+    for (const [tx, tw] of [[4, 16], [26, 18], [52, 16], [76, 18]]) {
+      ctx.fillStyle = '#4e3320';
+      ctx.fillRect(tx + 6, 9, 3, 7);
+      ctx.fillStyle = '#2d7d46';
+      ctx.fillRect(tx, 5, tw, 5);
+      ctx.fillStyle = '#4fb35e';
+      ctx.fillRect(tx + 3, 3, tw - 6, 3);
+    }
+    ctx.fillStyle = '#3f8f4e';
+    ctx.fillRect(0, 15, pw, 2);
+    ctx.fillStyle = '#3b2f21';
+    ctx.fillRect(0, 17, pw, ph - 17);
+    ctx.fillStyle = '#33281c';
+    ctx.fillRect(0, 25, pw, 5);
+    const catX = 62;
+    const catY = 17;
+    const cols = [chosenCat.trail[0], '#65d67a', '#fde68a'];
+    for (let b = 0; b < cols.length; b++) {
+      ctx.fillStyle = cols[b];
+      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+    }
+    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    return;
+  }
+
+  if (style === 'mountain') {
+    ctx.fillStyle = '#68a4d4';
+    ctx.fillRect(0, 0, pw, 9);
+    ctx.fillStyle = '#9ecbeb';
+    ctx.fillRect(0, 9, pw, 7);
+    for (const [px, peakH, col] of [[18, 12, '#465c78'], [46, 14, '#5c7899'], [76, 11, '#465c78']]) {
+      for (let row = 0; row < peakH; row++) {
+        const w = row * 2 + 2;
+        ctx.fillStyle = row < 4 ? '#f4f9fd' : col;
+        ctx.fillRect(px - row, 16 - peakH + row, w, 1);
+      }
+    }
+    ctx.fillStyle = '#b8cfe0';
+    ctx.fillRect(0, 16, pw, 1);
+    ctx.fillStyle = '#dce8f2';
+    ctx.fillRect(0, 17, pw, ph - 17);
+    ctx.fillStyle = '#d0dfec';
+    ctx.fillRect(0, 25, pw, 5);
+    const catX = 62;
+    const catY = 17;
+    const cols = [chosenCat.trail[0], '#7dd3fc', '#ffffff'];
+    for (let b = 0; b < cols.length; b++) {
+      ctx.fillStyle = cols[b];
+      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+    }
+    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    return;
+  }
+
   if (style === 'duel') {
     // Sunset pixel dojo arena preview with 2 facing cats + mini HP bars + golden clash spark
     ctx.fillStyle = '#261a38';

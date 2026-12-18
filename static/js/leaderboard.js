@@ -1,3 +1,4 @@
+import { createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
 
 function formatRankBadge(rank) {
@@ -67,6 +68,8 @@ export function createLeaderboardController() {
     nameEl.className = 'standing-name';
     nameEl.textContent = entry.nickname;
     nameWrap.appendChild(nameEl);
+    const badgePill = createBadgePill(entry.active_badge_id);
+    if (badgePill) nameWrap.appendChild(badgePill);
     if (entry.is_you) {
       const tag = document.createElement('span');
       tag.className = 'tag tag-you';
@@ -96,7 +99,7 @@ export function createLeaderboardController() {
       return;
     }
     const cat = getCat(activeEvent.cat_id);
-    const { nickname, claimed_at: claimedAt, is_you: isYou } = activeEvent.claimed_by;
+    const { nickname, claimed_at: claimedAt, active_badge_id: activeBadgeId, is_you: isYou } = activeEvent.claimed_by;
     const dateStr = new Date(claimedAt * 1000).toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
@@ -122,6 +125,8 @@ export function createLeaderboardController() {
     nameEl.className = 'event-winner-name';
     nameEl.textContent = nickname;
     nameRow.appendChild(nameEl);
+    const winnerBadge = createBadgePill(activeBadgeId);
+    if (winnerBadge) nameRow.appendChild(winnerBadge);
     if (isYou) {
       const tag = document.createElement('span');
       tag.className = 'tag tag-you';

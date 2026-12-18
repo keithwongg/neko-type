@@ -92,6 +92,11 @@ html.dark-mode .tag-you,
 html.dark-mode .trail-num-badge,
 html.dark-mode .track-lap-pill.is-you,
 html.dark-mode .race-wrap-beach .race-lane-label.is-you,
+html.dark-mode .race-wrap-mountain .race-lane-label.is-you,
+html.dark-mode .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm,
+html.dark-mode .badge-card-state.is-equipped,
+html.dark-mode .cat-card.selected::after,
+html.dark-mode .cat-chip.selected::after,
 html.dark-mode #btn-house-edit.active {
   color: #19130f;
 }
@@ -177,6 +182,11 @@ html.dark-mode.cb-mode .tag-you,
 html.dark-mode.cb-mode .trail-num-badge,
 html.dark-mode.cb-mode .track-lap-pill.is-you,
 html.dark-mode.cb-mode .race-wrap-beach .race-lane-label.is-you,
+html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you,
+html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm,
+html.dark-mode.cb-mode .badge-card-state.is-equipped,
+html.dark-mode.cb-mode .cat-card.selected::after,
+html.dark-mode.cb-mode .cat-chip.selected::after,
 html.dark-mode.cb-mode #btn-house-edit.active {
   color: #10131a;
 }
@@ -662,6 +672,50 @@ body.is-typing .topbar {
 
 .race-wrap-city {
   background: #15132e;
+}
+
+.race-wrap-jungle {
+  background: #11301e;
+}
+
+.race-wrap-jungle .track-badge {
+  left: auto;
+  right: 10px;
+  color: #eef7f0;
+  background: rgba(14, 34, 22, 0.88);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.race-wrap-mountain {
+  background: #68a4d4;
+}
+
+.race-wrap-mountain .track-badge {
+  left: auto;
+  right: 10px;
+  color: #1c2a3a;
+  background: rgba(244, 249, 253, 0.92);
+  border-color: #3c5068;
+}
+
+.race-wrap-mountain .race-lane-label {
+  background: rgba(244, 249, 253, 0.92);
+  border-color: rgba(60, 80, 104, 0.42);
+  color: #182433;
+}
+
+.race-wrap-mountain .race-lane-label.is-you {
+  background: var(--accent);
+  border-color: #182433;
+  color: #fffaf2;
+}
+
+.race-wrap-mountain .race-lane-wpm {
+  color: #3c5068;
+}
+
+.race-wrap-mountain .race-lane-label.is-you .race-lane-wpm {
+  color: #fffaf2;
 }
 
 .race-wrap-duel {
@@ -1417,6 +1471,7 @@ body.is-typing .controls-row {
 
 .cat-card,
 .cat-chip {
+  position: relative;
   background: var(--bg);
   color: var(--text);
   border: 2px solid var(--border-soft);
@@ -1427,7 +1482,7 @@ body.is-typing .controls-row {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 12px 8px;
+  padding: 20px 8px 10px;
   transition: border-color 120ms ease, background-color 120ms ease, transform 100ms ease;
 }
 
@@ -1438,9 +1493,54 @@ body.is-typing .controls-row {
 
 .cat-card.selected,
 .cat-chip.selected {
-  border-color: var(--border);
+  border-color: var(--accent);
   background: var(--accent-soft);
   box-shadow: 2px 2px 0 var(--border);
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cat-card.selected::after {
+  content: '✓ active';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fffaf2;
+  font-size: 0.6rem;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.cat-chip.selected {
+  outline-width: 2px;
+  outline-offset: 1px;
+}
+
+.cat-chip.selected::after {
+  content: '✓';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fffaf2;
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1.3;
+  margin-left: 2px;
+}
+
+.cat-card.selected:focus-visible,
+.cat-chip.selected:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .cat-preview-canvas {
@@ -1608,6 +1708,13 @@ body.is-typing .controls-row {
   gap: 3px;
   min-width: 0;
   flex: 1;
+}
+
+.roster-name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .roster-name,
@@ -2567,6 +2674,7 @@ body.is-typing .controls-row {
 .dex-card,
 .shop-card {
   background: var(--bg);
+  color: var(--text);
   border: 2px solid var(--border-soft);
   border-radius: 10px;
   padding: 10px 8px;
@@ -2588,11 +2696,17 @@ body.is-typing .controls-row {
 }
 
 .reveal-card.rarity-rare,
-.dex-card.rarity-rare:not(.is-locked) { border-color: #5b9bd5; }
+.dex-card.rarity-rare:not(.is-locked),
+.cat-card.rarity-rare,
+.cat-chip.rarity-rare { border-color: #5b9bd5; }
 .reveal-card.rarity-epic,
-.dex-card.rarity-epic:not(.is-locked) { border-color: #9b5de5; }
+.dex-card.rarity-epic:not(.is-locked),
+.cat-card.rarity-epic,
+.cat-chip.rarity-epic { border-color: #9b5de5; }
 .reveal-card.rarity-legendary,
-.dex-card.rarity-legendary:not(.is-locked) {
+.dex-card.rarity-legendary:not(.is-locked),
+.cat-card.rarity-legendary,
+.cat-chip.rarity-legendary {
   border-color: #d99b1e;
   box-shadow: 2px 2px 0 #f2cc8f;
 }
@@ -2609,6 +2723,8 @@ body.is-typing .controls-row {
 
 .reveal-card.rarity-god,
 .dex-card.rarity-god:not(.is-locked),
+.cat-card.rarity-god,
+.cat-chip.rarity-god,
 .cat-detail-stage.rarity-god {
   --god-card-bg: var(--bg);
   border: 3px solid transparent;
@@ -2619,12 +2735,16 @@ body.is-typing .controls-row {
   animation: rainbow-spin 2.6s linear infinite;
 }
 
-.dex-card.rarity-god.is-equipped:not(.is-locked) {
+.dex-card.rarity-god.is-equipped:not(.is-locked),
+.cat-card.rarity-god.selected,
+.cat-chip.rarity-god.selected {
   --god-card-bg: var(--accent-soft);
 }
 
 .reveal-card.rarity-event,
 .dex-card.rarity-event:not(.is-locked),
+.cat-card.rarity-event,
+.cat-chip.rarity-event,
 .cat-detail-stage.rarity-event,
 .event-winner-panel.rarity-event {
   --event-card-bg: var(--bg);
@@ -2636,8 +2756,15 @@ body.is-typing .controls-row {
   animation: rainbow-spin 3.6s linear infinite;
 }
 
-.dex-card.rarity-event.is-equipped:not(.is-locked) {
+.dex-card.rarity-event.is-equipped:not(.is-locked),
+.cat-card.rarity-event.selected,
+.cat-chip.rarity-event.selected {
   --event-card-bg: var(--accent-soft);
+}
+
+.cat-chip.rarity-god,
+.cat-chip.rarity-event {
+  border-width: 2px;
 }
 
 .reveal-card.rarity-common {
@@ -3245,6 +3372,159 @@ html.cb-mode .landing-topbar {
   margin: -6px 0 0;
 }
 
+.profile-summary-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-active-badge[hidden] {
+  display: none;
+}
+
+.profile-badges-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--border-soft);
+}
+
+.profile-badges-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.profile-badges-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.badge-card {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 2px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 90ms ease;
+}
+
+.badge-card:hover:not(:disabled) {
+  border-color: var(--border);
+  transform: translateY(-1px);
+}
+
+.badge-card.is-locked,
+.badge-card:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.badge-card.is-equipped {
+  background: var(--accent-soft);
+  border-color: var(--border);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.badge-card:not(.is-locked).badge-cat_master { border-color: #5b9bd5; }
+.badge-card:not(.is-locked).badge-architect { border-color: #48a868; }
+.badge-card:not(.is-locked).badge-completionist { border-color: #9b5de5; }
+.badge-card:not(.is-locked).badge-big_spender { border-color: #d99b1e; }
+html.cb-mode .badge-card:not(.is-locked).badge-architect { border-color: #0d5e75; }
+html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-color: #56d8e8; }
+
+.badge-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.badge-card-title {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.badge-card-state {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--subtle);
+  flex-shrink: 0;
+}
+
+.badge-card-state.is-equipped {
+  background: var(--accent);
+  color: #fffaf2;
+}
+
+.badge-card-desc {
+  font-size: 0.72rem;
+  color: var(--subtle);
+  line-height: 1.3;
+}
+
+.badge-card-progress {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1.5px solid transparent;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.badge-pill.has-label {
+  padding: 2px 7px;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+}
+
+.badge-pill.badge-cat_master { background: #dcebfa; color: #1d4ed8; border-color: #5b9bd5; }
+.badge-pill.badge-architect { background: #dcf5e3; color: #1f5e34; border-color: #48a868; }
+.badge-pill.badge-completionist { background: #efe3fc; color: #6b21a8; border-color: #9b5de5; }
+.badge-pill.badge-big_spender { background: #fef0c7; color: #7c470b; border-color: #d99b1e; }
+
+html.dark-mode .badge-pill.badge-cat_master { background: #1b314d; color: #bfdbfe; border-color: #60a5fa; }
+html.dark-mode .badge-pill.badge-architect { background: #163824; color: #bbf7d0; border-color: #4ade80; }
+html.dark-mode .badge-pill.badge-completionist { background: #321f4d; color: #e9d5ff; border-color: #c084fc; }
+html.dark-mode .badge-pill.badge-big_spender { background: #423112; color: #fde68a; border-color: #fbbf24; }
+
+html.cb-mode .badge-pill.badge-architect { background: #dff4f8; color: #0d5e75; border-color: #0d5e75; }
+html.dark-mode.cb-mode .badge-pill.badge-architect { background: #133138; color: #a5f3fc; border-color: #56d8e8; }
+
+@media (max-width: 560px) {
+  .profile-badges-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .landing-title {
   margin: 4px 0 0;
   font-size: clamp(1.35rem, 2.8vw, 1.95rem);
@@ -3811,6 +4091,7 @@ html.cb-mode .landing-topbar {
 
 /* Phase 5B: Cats Wardrobe & Per-Cat Dressing Room */
 .cat-owned-card {
+  font: inherit;
   cursor: pointer;
   transition: transform 90ms ease, border-color 120ms ease, background-color 120ms ease;
 }

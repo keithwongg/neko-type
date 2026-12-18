@@ -253,11 +253,21 @@ pub struct StoryClearOutcome {
     pub total_points: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct BadgeProgress {
+    pub id: &'static str,
+    pub unlocked: bool,
+    pub current: u64,
+    pub target: u64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ProfilePayload {
     pub player_id: String,
     pub nickname: String,
     pub active_cat_id: String,
+    pub active_badge_id: Option<String>,
+    pub badges: Vec<BadgeProgress>,
     pub points: u32,
     pub house_tier: u8,
     pub wall_theme: String,
@@ -293,6 +303,8 @@ pub struct RewardOutcome {
 pub struct EventClaimant {
     pub nickname: String,
     pub claimed_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_badge_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_you: Option<bool>,
 }
@@ -385,6 +397,7 @@ pub struct LeaderboardEntry {
     pub rank: u32,
     pub nickname: String,
     pub active_cat_id: String,
+    pub active_badge_id: Option<String>,
     pub hat_id: Option<String>,
     pub necklace_id: Option<String>,
     pub value: u64,
@@ -466,6 +479,8 @@ pub struct PlayerBackupData {
     pub exported_at: i64,
     pub nickname: String,
     pub active_cat_id: String,
+    #[serde(default)]
+    pub active_badge_id: Option<String>,
     pub points: u32,
     pub house_tier: u8,
     pub wall_theme: String,
@@ -496,7 +511,7 @@ pub enum RestoreMode {
     Restored,
 }
 
-type EventClaimsMap = HashMap<String, (String, String, i64)>;
+type EventClaimsMap = HashMap<String, (String, String, Option<String>, i64)>;
 type LeaderboardCacheKey = (&'static str, &'static str, i64);
 
 struct CachedLeaderboard {
@@ -527,10 +542,23 @@ pub fn default_guest_profile() -> ProfilePayload {
     let mut owned_decor = HashMap::new();
     owned_decor.insert("cushion".to_string(), 1);
     owned_decor.insert("bowl".to_string(), 1);
+    let owned_walls = vec!["cream".to_string()];
+    let owned_floors = vec!["oak".to_string()];
+    let badges = compute_badges(
+        0,
+        cats.iter().map(|c| c.cat_id.as_str()),
+        std::iter::empty(),
+        owned_walls.iter().map(String::as_str),
+        owned_floors.iter().map(String::as_str),
+        owned_decor.iter().filter(|&(_, &cnt)| cnt >= 1).map(|(k, _)| k.as_str()),
+        0,
+    );
     ProfilePayload {
         player_id: String::new(),
         nickname: "Guest-Neko".to_string(),
         active_cat_id: "mochi".to_string(),
+        active_badge_id: None,
+        badges,
         points: 150,
         house_tier: 0,
         wall_theme: "cream".to_string(),
@@ -547,8 +575,8 @@ pub fn default_guest_profile() -> ProfilePayload {
         owned_accessories: Vec::new(),
         story_progress: Vec::new(),
         owned_decor,
-        owned_walls: vec!["cream".to_string()],
-        owned_floors: vec!["oak".to_string()],
+        owned_walls,
+        owned_floors,
         placements: vec![
             Placement {
                 item_id: "cushion".to_string(),
@@ -573,6 +601,7 @@ CREATE TABLE IF NOT EXISTS players (
     sync_code       TEXT,
     nickname        TEXT NOT NULL,
     active_cat_id   TEXT NOT NULL DEFAULT 'mochi',
+    active_badge_id TEXT,
     points          INTEGER NOT NULL DEFAULT 150,
     house_tier      INTEGER NOT NULL DEFAULT 0,
     wall_theme      TEXT NOT NULL DEFAULT 'cream',
@@ -667,6 +696,9 @@ CREATE TABLE IF NOT EXISTS point_spends (
 CREATE INDEX IF NOT EXISTS idx_point_spends_time
     ON point_spends (created_at DESC, player_id);
 
+CREATE INDEX IF NOT EXISTS idx_point_spends_player
+    ON point_spends (player_id);
+
 CREATE TABLE IF NOT EXISTS event_claims (
     event_id   TEXT PRIMARY KEY,
     cat_id     TEXT NOT NULL UNIQUE,
@@ -741,6 +773,13 @@ impl Db {
             .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    fn invalidate_leaderboard_cache(&self) {
+        self.leaderboard_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
     fn init_schema(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -767,6 +806,15 @@ impl Db {
             let _ = conn.execute("UPDATE run_history SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
             backfill_legacy_point_spends(conn);
             conn.pragma_update(None, "user_version", 1)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
+        if user_version < 2 {
+            let _ = conn.execute("ALTER TABLE players ADD COLUMN active_badge_id TEXT", []);
+            let _ = conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_point_spends_player ON point_spends (player_id)",
+                [],
+            );
+            conn.pragma_update(None, "user_version", 2)
                 .map_err(|e| format!("sqlite user_version: {e}"))?;
         }
         Ok(())
@@ -883,6 +931,19 @@ impl Db {
         .unwrap_or((None, None))
     }
 
+    pub fn get_active_badge(&self, player_id: &str) -> Option<String> {
+        let conn = self.lock_read();
+        conn.query_row(
+            "SELECT active_badge_id FROM players WHERE id = ?1",
+            params![player_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten()
+    }
+
     pub fn get_profile(&self, player_id: &str, today_days: i64) -> Result<ProfilePayload, &'static str> {
         let conn = self.lock_read();
         let today = format_utc_date(today_days);
@@ -891,6 +952,7 @@ impl Db {
         struct PlayerRow {
             nickname: String,
             active_cat_id: String,
+            active_badge_id: Option<String>,
             points: u32,
             house_tier: u8,
             wall_theme: String,
@@ -906,7 +968,7 @@ impl Db {
 
         let row = conn
             .query_row(
-                "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
+                "SELECT nickname, active_cat_id, active_badge_id, points, house_tier, wall_theme, floor_theme,
                         streak_days, best_streak, last_daily_date, total_runs, best_wpm,
                         sync_hash IS NOT NULL, sync_code
                  FROM players WHERE id = ?1",
@@ -915,17 +977,18 @@ impl Db {
                     Ok(PlayerRow {
                         nickname: r.get(0)?,
                         active_cat_id: r.get(1)?,
-                        points: r.get(2)?,
-                        house_tier: r.get(3)?,
-                        wall_theme: r.get(4)?,
-                        floor_theme: r.get(5)?,
-                        stored_streak: r.get(6)?,
-                        best_streak: r.get(7)?,
-                        last_daily_date: r.get(8)?,
-                        total_runs: r.get(9)?,
-                        best_wpm: r.get(10)?,
-                        has_sync: r.get::<_, i64>(11)? != 0,
-                        sync_code: r.get(12)?,
+                        active_badge_id: r.get(2)?,
+                        points: r.get(3)?,
+                        house_tier: r.get(4)?,
+                        wall_theme: r.get(5)?,
+                        floor_theme: r.get(6)?,
+                        stored_streak: r.get(7)?,
+                        best_streak: r.get(8)?,
+                        last_daily_date: r.get(9)?,
+                        total_runs: r.get(10)?,
+                        best_wpm: r.get(11)?,
+                        has_sync: r.get::<_, i64>(12)? != 0,
+                        sync_code: r.get(13)?,
                     })
                 },
             )
@@ -1022,10 +1085,29 @@ impl Db {
             .filter_map(Result::ok)
             .collect();
 
+        let total_spent: u64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(amount), 0) FROM point_spends WHERE player_id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "db query failed")?;
+        let badges = compute_badges(
+            row.house_tier,
+            cats.iter().map(|c| c.cat_id.as_str()),
+            owned_accessories.iter().map(String::as_str),
+            owned_walls.iter().map(String::as_str),
+            owned_floors.iter().map(String::as_str),
+            owned_decor.iter().filter(|&(_, &cnt)| cnt >= 1).map(|(k, _)| k.as_str()),
+            total_spent,
+        );
+
         Ok(ProfilePayload {
             player_id: player_id.to_string(),
             nickname: row.nickname,
             active_cat_id: row.active_cat_id,
+            active_badge_id: row.active_badge_id,
+            badges,
             points: row.points,
             house_tier: row.house_tier,
             wall_theme: row.wall_theme,
@@ -1053,6 +1135,16 @@ impl Db {
         player_id: &str,
         nickname: Option<&str>,
         active_cat_id: Option<&str>,
+    ) -> Result<(), &'static str> {
+        self.update_profile_with_badge(player_id, nickname, active_cat_id, None)
+    }
+
+    pub fn update_profile_with_badge(
+        &self,
+        player_id: &str,
+        nickname: Option<&str>,
+        active_cat_id: Option<&str>,
+        active_badge_id: Option<Option<&str>>,
     ) -> Result<(), &'static str> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn
@@ -1087,9 +1179,31 @@ impl Db {
             .map_err(|_| "db update failed")?;
         }
 
+        if let Some(badge_opt) = active_badge_id {
+            if let Some(badge_id) = badge_opt {
+                if catalog::find_badge(badge_id).is_none() {
+                    return Err("unknown badge");
+                }
+                let unlocked = compute_badges_in_conn(&tx, player_id)?
+                    .iter()
+                    .any(|b| b.id == badge_id && b.unlocked);
+                if !unlocked {
+                    return Err("badge not unlocked");
+                }
+            }
+            tx.execute(
+                "UPDATE players SET active_badge_id = ?1 WHERE id = ?2",
+                params![badge_opt, player_id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
+
         tx.commit().map_err(|_| "db commit failed")?;
-        if nickname.is_some() {
+        if nickname.is_some() || active_badge_id.is_some() {
             self.invalidate_event_claims_cache();
+        }
+        if active_badge_id.is_some() {
+            self.invalidate_leaderboard_cache();
         }
         Ok(())
     }
@@ -2103,7 +2217,7 @@ impl Db {
         let conn = self.lock_read();
         let mut data: PlayerBackupData = conn
             .query_row(
-                "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
+                "SELECT nickname, active_cat_id, active_badge_id, points, house_tier, wall_theme, floor_theme,
                         streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at
                  FROM players WHERE id = ?1",
                 params![player_id],
@@ -2113,16 +2227,17 @@ impl Db {
                         exported_at: unix_secs_now(),
                         nickname: r.get(0)?,
                         active_cat_id: r.get(1)?,
-                        points: r.get(2)?,
-                        house_tier: r.get(3)?,
-                        wall_theme: r.get(4)?,
-                        floor_theme: r.get(5)?,
-                        streak_days: r.get(6)?,
-                        best_streak: r.get(7)?,
-                        last_daily_date: r.get(8)?,
-                        total_runs: r.get(9)?,
-                        best_wpm: r.get(10)?,
-                        created_at: r.get(11)?,
+                        active_badge_id: r.get(2)?,
+                        points: r.get(3)?,
+                        house_tier: r.get(4)?,
+                        wall_theme: r.get(5)?,
+                        floor_theme: r.get(6)?,
+                        streak_days: r.get(7)?,
+                        best_streak: r.get(8)?,
+                        last_daily_date: r.get(9)?,
+                        total_runs: r.get(10)?,
+                        best_wpm: r.get(11)?,
+                        created_at: r.get(12)?,
                         cats: Vec::new(),
                         owned_accessories: Vec::new(),
                         story_progress: Vec::new(),
@@ -2463,6 +2578,19 @@ impl Db {
                 .map_err(|_| "failed to restore run history")?;
             }
 
+            if let Some(badge_id) = data.active_badge_id.as_deref() {
+                let unlocked = compute_badges_in_conn(&tx, &data.player_id)?
+                    .iter()
+                    .any(|b| b.id == badge_id && b.unlocked);
+                if unlocked {
+                    tx.execute(
+                        "UPDATE players SET active_badge_id = ?1 WHERE id = ?2",
+                        params![badge_id, data.player_id],
+                    )
+                    .map_err(|_| "failed to restore active badge")?;
+                }
+            }
+
             RestoreMode::Restored
         };
 
@@ -2480,6 +2608,7 @@ impl Db {
         tx.commit().map_err(|_| "db commit failed")?;
         if mode == RestoreMode::Restored {
             self.invalidate_event_claims_cache();
+            self.invalidate_leaderboard_cache();
         }
         Ok((data.player_id, new_token, mode))
     }
@@ -2644,7 +2773,7 @@ fn query_leaderboard_rows(
                          WHERE b.rn = 1
                      )
                      SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
-                            r.net_wpm, r.accuracy, r.duration_secs, r.mode
+                            r.net_wpm, r.accuracy, r.duration_secs, r.mode, p.active_badge_id
                      FROM ranked r
                      JOIN players p ON p.id = r.player_id
                      LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
@@ -2672,6 +2801,7 @@ fn query_leaderboard_rows(
                             rank: r.get(0)?,
                             nickname: r.get(2)?,
                             active_cat_id: r.get(3)?,
+                            active_badge_id: r.get(10)?,
                             hat_id: r.get(4)?,
                             necklace_id: r.get(5)?,
                             value: wpm,
@@ -2701,7 +2831,7 @@ fn query_leaderboard_rows(
                          FROM agg
                      )
                      SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
-                            r.cnt, r.avg_wpm
+                            r.cnt, r.avg_wpm, p.active_badge_id
                      FROM ranked r
                      JOIN players p ON p.id = r.player_id
                      LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
@@ -2719,6 +2849,7 @@ fn query_leaderboard_rows(
                             rank: r.get(0)?,
                             nickname: r.get(2)?,
                             active_cat_id: r.get(3)?,
+                            active_badge_id: r.get(8)?,
                             hat_id: r.get(4)?,
                             necklace_id: r.get(5)?,
                             value: cnt,
@@ -2748,7 +2879,7 @@ fn query_leaderboard_rows(
                          FROM agg
                      )
                      SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
-                            r.total_spent, r.tx_cnt
+                            r.total_spent, r.tx_cnt, p.active_badge_id
                      FROM ranked r
                      JOIN players p ON p.id = r.player_id
                      LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
@@ -2771,6 +2902,7 @@ fn query_leaderboard_rows(
                             rank: r.get(0)?,
                             nickname: r.get(2)?,
                             active_cat_id: r.get(3)?,
+                            active_badge_id: r.get(8)?,
                             hat_id: r.get(4)?,
                             necklace_id: r.get(5)?,
                             value: spent,
@@ -2962,7 +3094,7 @@ fn credit_run_reward_in_tx(
 fn load_event_claims(conn: &Connection) -> EventClaimsMap {
     let mut claims: EventClaimsMap = HashMap::new();
     if let Ok(mut stmt) = conn.prepare(
-        "SELECT c.event_id, c.player_id, p.nickname, c.claimed_at
+        "SELECT c.event_id, c.player_id, p.nickname, p.active_badge_id, c.claimed_at
          FROM event_claims c
          JOIN players p ON p.id = c.player_id",
     ) {
@@ -2971,11 +3103,12 @@ fn load_event_claims(conn: &Connection) -> EventClaimsMap {
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
             ))
         }) {
             for row in rows.flatten() {
-                claims.insert(row.0, (row.1, row.2, row.3));
+                claims.insert(row.0, (row.1, row.2, row.3, row.4));
             }
         }
     }
@@ -2990,9 +3123,10 @@ fn build_event_statuses(
     catalog::EVENTS
         .iter()
         .map(|ev| {
-            let claimed_by = claims.get(ev.id).map(|(pid, nick, claimed_at)| EventClaimant {
+            let claimed_by = claims.get(ev.id).map(|(pid, nick, badge_id, claimed_at)| EventClaimant {
                 nickname: nick.clone(),
                 claimed_at: *claimed_at,
+                active_badge_id: badge_id.clone(),
                 is_you: if include_is_you {
                     Some(viewer_id == Some(pid.as_str()))
                 } else {
@@ -3072,6 +3206,129 @@ fn backfill_legacy_point_spends(conn: &Connection) {
     }
 }
 
+fn compute_badges<'a>(
+    house_tier: u8,
+    cat_ids: impl IntoIterator<Item = &'a str>,
+    acc_ids: impl IntoIterator<Item = &'a str>,
+    wall_ids: impl IntoIterator<Item = &'a str>,
+    floor_ids: impl IntoIterator<Item = &'a str>,
+    decor_ids: impl IntoIterator<Item = &'a str>,
+    total_spent: u64,
+) -> Vec<BadgeProgress> {
+    let cats: HashSet<&str> = cat_ids.into_iter().collect();
+    let accs: HashSet<&str> = acc_ids.into_iter().collect();
+    let walls: HashSet<&str> = wall_ids.into_iter().collect();
+    let floors: HashSet<&str> = floor_ids.into_iter().collect();
+    let decor: HashSet<&str> = decor_ids.into_iter().collect();
+
+    let non_event_total = catalog::CATS.iter().filter(|c| c.rarity != Rarity::Event).count() as u64;
+    let non_event_owned = catalog::CATS
+        .iter()
+        .filter(|c| c.rarity != Rarity::Event && cats.contains(c.id))
+        .count() as u64;
+
+    let max_tier = catalog::HOUSE_TIERS.iter().map(|t| t.tier).max().unwrap_or(0);
+    let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + catalog::DECOR_ITEMS.len()) as u64;
+    let house_owned = u64::from(house_tier >= max_tier)
+        + catalog::WALL_THEMES.iter().filter(|w| walls.contains(w.id)).count() as u64
+        + catalog::FLOOR_THEMES.iter().filter(|f| floors.contains(f.id)).count() as u64
+        + catalog::DECOR_ITEMS.iter().filter(|d| decor.contains(d.id)).count() as u64;
+
+    let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
+    let shop_acc_owned = catalog::ACCESSORIES
+        .iter()
+        .filter(|a| !a.exclusive && accs.contains(a.id))
+        .count() as u64;
+
+    let cat_master = non_event_owned == non_event_total;
+    let architect = house_owned == house_total;
+    let completionist = cat_master && architect && shop_acc_owned == shop_acc_total;
+    let spent_clamped = total_spent.min(catalog::BIG_SPENDER_THRESHOLD);
+
+    vec![
+        BadgeProgress {
+            id: "cat_master",
+            unlocked: cat_master,
+            current: non_event_owned,
+            target: non_event_total,
+        },
+        BadgeProgress {
+            id: "architect",
+            unlocked: architect,
+            current: house_owned,
+            target: house_total,
+        },
+        BadgeProgress {
+            id: "completionist",
+            unlocked: completionist,
+            current: non_event_owned + house_owned + shop_acc_owned,
+            target: non_event_total + house_total + shop_acc_total,
+        },
+        BadgeProgress {
+            id: "big_spender",
+            unlocked: total_spent >= catalog::BIG_SPENDER_THRESHOLD,
+            current: spent_clamped,
+            target: catalog::BIG_SPENDER_THRESHOLD,
+        },
+    ]
+}
+
+fn compute_badges_in_conn(conn: &Connection, player_id: &str) -> Result<Vec<BadgeProgress>, &'static str> {
+    let house_tier: u8 = conn
+        .query_row("SELECT house_tier FROM players WHERE id = ?1", params![player_id], |r| r.get(0))
+        .map_err(|_| "player not found")?;
+    let mut cats_stmt = conn
+        .prepare("SELECT cat_id FROM player_cats WHERE player_id = ?1")
+        .map_err(|_| "db query failed")?;
+    let cats: Vec<String> = cats_stmt
+        .query_map(params![player_id], |r| r.get(0))
+        .map_err(|_| "db query failed")?
+        .filter_map(Result::ok)
+        .collect();
+    let mut acc_stmt = conn
+        .prepare("SELECT accessory_id FROM player_accessories WHERE player_id = ?1")
+        .map_err(|_| "db query failed")?;
+    let accs: Vec<String> = acc_stmt
+        .query_map(params![player_id], |r| r.get(0))
+        .map_err(|_| "db query failed")?
+        .filter_map(Result::ok)
+        .collect();
+    let mut dec_stmt = conn
+        .prepare("SELECT item_id FROM player_decor WHERE player_id = ?1 AND owned_count >= 1")
+        .map_err(|_| "db query failed")?;
+    let mut walls = Vec::new();
+    let mut floors = Vec::new();
+    let mut decor = Vec::new();
+    let rows = dec_stmt
+        .query_map(params![player_id], |r| r.get::<_, String>(0))
+        .map_err(|_| "db query failed")?;
+    for id in rows.flatten() {
+        if let Some(w) = id.strip_prefix("wall:") {
+            walls.push(w.to_string());
+        } else if let Some(f) = id.strip_prefix("floor:") {
+            floors.push(f.to_string());
+        } else {
+            decor.push(id);
+        }
+    }
+    let total_spent: u64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM point_spends WHERE player_id = ?1",
+            params![player_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "db query failed")?;
+    Ok(compute_badges(
+        house_tier,
+        cats.iter().map(String::as_str),
+        accs.iter().map(String::as_str),
+        walls.iter().map(String::as_str),
+        floors.iter().map(String::as_str),
+        decor.iter().map(String::as_str),
+        total_spent,
+    ))
+}
+
 fn validate_backup_data(data: &PlayerBackupData) -> Result<(), &'static str> {
     if data.player_id.is_empty()
         || data.player_id.len() > 64
@@ -3088,6 +3345,11 @@ fn validate_backup_data(data: &PlayerBackupData) -> Result<(), &'static str> {
         || catalog::find_cat(&data.active_cat_id).is_none()
     {
         return Err("invalid profile fields in backup");
+    }
+    if let Some(badge_id) = data.active_badge_id.as_deref() {
+        if catalog::find_badge(badge_id).is_none() {
+            return Err("unknown badge in backup");
+        }
     }
     if data.cats.len() > catalog::CATS.len() || data.runs.len() > MAX_BACKUP_RUNS {
         return Err("backup exceeds allowed limits");
@@ -3809,7 +4071,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "wal");
             assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
             assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
-            assert_eq!(ver, 1, "user_version should mark legacy migrations done");
+            assert_eq!(ver, 2, "user_version should mark legacy migrations done");
         }
 
         // Writer commit is immediately visible through read_conn
@@ -3965,5 +4227,229 @@ mod tests {
         assert_eq!(p.cats.len(), 1);
         assert_eq!(p.cats[0].cat_id, "mochi");
         assert_eq!(p.house_bonus_pct, compute_house_bonus_pct(&p.cats, 0));
+        assert_eq!(p.active_badge_id, None);
+        assert_eq!(p.badges.len(), 4);
+        assert!(p.badges.iter().all(|b| !b.unlocked));
+    }
+
+    #[test]
+    fn badges_migration_from_v1_adds_column_and_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE players (
+                id TEXT PRIMARY KEY,
+                nickname TEXT NOT NULL,
+                active_cat_id TEXT NOT NULL DEFAULT 'mochi',
+                points INTEGER NOT NULL DEFAULT 150,
+                house_tier INTEGER NOT NULL DEFAULT 0,
+                wall_theme TEXT NOT NULL DEFAULT 'cream',
+                floor_theme TEXT NOT NULL DEFAULT 'oak',
+                streak_days INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0,
+                last_daily_date TEXT,
+                total_runs INTEGER NOT NULL DEFAULT 0,
+                best_wpm INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE point_spends (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                player_id TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        Db::init_schema(&conn).unwrap();
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(ver, 2);
+        let has_col: bool = conn
+            .prepare("PRAGMA table_info(players)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .flatten()
+            .any(|c| c == "active_badge_id");
+        assert!(has_col);
+        let has_idx: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_point_spends_player'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()
+            .unwrap()
+            .unwrap_or(false);
+        assert!(has_idx);
+    }
+
+    #[test]
+    fn badges_unlock_rules_equip_and_cache_invalidation() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let (pid, _) = db.create_guest().unwrap();
+        db.update_profile(&pid, Some("BadgeCat"), None).unwrap();
+
+        let badge = |id: &str| -> BadgeProgress {
+            db.get_profile(&pid, today)
+                .unwrap()
+                .badges
+                .into_iter()
+                .find(|b| b.id == id)
+                .unwrap()
+        };
+
+        // Starter: 1 cat, 1 wall + 1 floor + 2 decor = 4 house parts, 0 shop accessories, 0 spent
+        let non_event_total = catalog::CATS.iter().filter(|c| c.rarity != Rarity::Event).count() as u64;
+        let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + catalog::DECOR_ITEMS.len()) as u64;
+        let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
+        assert_eq!(badge("cat_master"), BadgeProgress { id: "cat_master", unlocked: false, current: 1, target: non_event_total });
+        assert_eq!(badge("architect"), BadgeProgress { id: "architect", unlocked: false, current: 4, target: house_total });
+        assert_eq!(badge("completionist"), BadgeProgress { id: "completionist", unlocked: false, current: 5, target: non_event_total + house_total + shop_acc_total });
+        assert_eq!(badge("big_spender"), BadgeProgress { id: "big_spender", unlocked: false, current: 0, target: catalog::BIG_SPENDER_THRESHOLD });
+
+        // Reject unknown and locked badges
+        assert_eq!(db.update_profile_with_badge(&pid, None, None, Some(Some("nope"))).unwrap_err(), "unknown badge");
+        assert_eq!(db.update_profile_with_badge(&pid, None, None, Some(Some("cat_master"))).unwrap_err(), "badge not unlocked");
+
+        // Grant all non-event cats except Prismatic (God) -> still locked; add Prismatic -> unlocks without Santa (Event)
+        {
+            let conn = db.conn.lock().unwrap();
+            for c in catalog::CATS.iter().filter(|c| c.rarity != Rarity::Event && c.rarity != Rarity::God) {
+                conn.execute(
+                    "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at) VALUES (?1, ?2, 1, 0, 1)",
+                    params![pid, c.id],
+                ).unwrap();
+            }
+        }
+        assert!(!badge("cat_master").unlocked);
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at) VALUES (?1, 'prismatic', 1, 0, 1)",
+                params![pid],
+            ).unwrap();
+        }
+        assert!(badge("cat_master").unlocked);
+        assert!(!badge("completionist").unlocked);
+
+        // Architect: all walls/floors/decor at tier 2 -> still locked; bump to max tier 3 -> unlocks
+        {
+            let conn = db.conn.lock().unwrap();
+            for w in catalog::WALL_THEMES {
+                conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, format!("wall:{}", w.id)]).unwrap();
+            }
+            for f in catalog::FLOOR_THEMES {
+                conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, format!("floor:{}", f.id)]).unwrap();
+            }
+            for d in catalog::DECOR_ITEMS {
+                conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, d.id]).unwrap();
+            }
+            conn.execute("UPDATE players SET house_tier = 2 WHERE id = ?1", params![pid]).unwrap();
+        }
+        assert!(!badge("architect").unlocked);
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("UPDATE players SET house_tier = 3 WHERE id = ?1", params![pid]).unwrap();
+        }
+        assert!(badge("architect").unlocked);
+
+        // Completionist: all 14 non-exclusive accessories unlock it without exclusive traveler_cap
+        {
+            let conn = db.conn.lock().unwrap();
+            for a in catalog::ACCESSORIES.iter().filter(|a| !a.exclusive) {
+                conn.execute("INSERT OR IGNORE INTO player_accessories (player_id, accessory_id, purchased_at) VALUES (?1, ?2, 1)", params![pid, a.id]).unwrap();
+            }
+        }
+        assert!(badge("completionist").unlocked);
+
+        // Big Spender: 99_999 locked, +1 unlocks, clamps at 100_000
+        let now = unix_secs_now();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, 99999, 'gacha', ?2)", params![pid, now]).unwrap();
+        }
+        assert_eq!(badge("big_spender"), BadgeProgress { id: "big_spender", unlocked: false, current: 99_999, target: 100_000 });
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, 50, 'gacha', ?2)", params![pid, now]).unwrap();
+        }
+        assert_eq!(badge("big_spender"), BadgeProgress { id: "big_spender", unlocked: true, current: 100_000, target: 100_000 });
+
+        // Populate leaderboard & event caches, then equip badge -> both reflect immediately
+        db.credit_run_reward(
+            &pid,
+            100,
+            RunLogInput { source: "solo", mode: None, duration_secs: 30, net_wpm: 90, raw_wpm: 92, accuracy: 99.0, laps: 2.0, cat_id: None },
+            today,
+        ).unwrap();
+        let mut rng = StdRng::seed_from_u64(7);
+        db.pull_gacha_inner(&pid, 1, None, now, Some(10_000), &mut rng, || {}).unwrap();
+        let ttl = Duration::from_secs(60);
+        assert_eq!(db.get_leaderboard_cached("wpm", "all", Some(&pid), today, ttl).unwrap().entries[0].active_badge_id, None);
+        assert_eq!(db.list_events(Some(&pid), true)[0].claimed_by.as_ref().unwrap().active_badge_id, None);
+
+        db.update_profile_with_badge(&pid, None, None, Some(Some("completionist"))).unwrap();
+        assert_eq!(db.get_active_badge(&pid).as_deref(), Some("completionist"));
+        for metric in ["wpm", "tests", "spent"] {
+            let lb = db.get_leaderboard_cached(metric, "all", Some(&pid), today, ttl).unwrap();
+            assert_eq!(lb.entries[0].active_badge_id.as_deref(), Some("completionist"), "metric={metric}");
+        }
+        assert_eq!(db.list_events(Some(&pid), true)[0].claimed_by.as_ref().unwrap().active_badge_id.as_deref(), Some("completionist"));
+
+        // Omitted keeps badge; Some(None) unequips
+        db.update_profile_with_badge(&pid, Some("BadgeCat2"), None, None).unwrap();
+        assert_eq!(db.get_active_badge(&pid).as_deref(), Some("completionist"));
+        db.update_profile_with_badge(&pid, None, None, Some(None)).unwrap();
+        assert_eq!(db.get_active_badge(&pid), None);
+        assert_eq!(db.get_leaderboard_cached("wpm", "all", Some(&pid), today, ttl).unwrap().entries[0].active_badge_id, None);
+    }
+
+    #[test]
+    fn badges_backup_roundtrip_legacy_and_locked_clear() {
+        let secret = BackupSecret::from_bytes(b"badge-backup-test-secret".to_vec());
+        let today = utc_days_now();
+
+        // 1. Round-trip unlocked cat_master
+        let db1 = Db::open_in_memory().unwrap();
+        let (pid, _) = db1.create_guest().unwrap();
+        {
+            let conn = db1.conn.lock().unwrap();
+            for c in catalog::CATS.iter().filter(|c| c.rarity != Rarity::Event) {
+                conn.execute("INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at) VALUES (?1, ?2, 1, 0, 1)", params![pid, c.id]).unwrap();
+            }
+            conn.execute("INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, 100000, 'gacha', 1)", params![pid]).unwrap();
+        }
+        db1.update_profile_with_badge(&pid, None, None, Some(Some("cat_master"))).unwrap();
+        let (env_cm, _) = db1.export_signed_backup(&pid, &secret).unwrap();
+
+        let db2 = Db::open_in_memory().unwrap();
+        let (_, _, mode) = db2.restore_signed_backup(&env_cm, &secret, None).unwrap();
+        assert_eq!(mode, RestoreMode::Restored);
+        assert_eq!(db2.get_profile(&pid, today).unwrap().active_badge_id.as_deref(), Some("cat_master"));
+
+        // 2. Equipped big_spender clears on restore (point_spends not in backup)
+        db1.update_profile_with_badge(&pid, None, None, Some(Some("big_spender"))).unwrap();
+        let (env_bs, _) = db1.export_signed_backup(&pid, &secret).unwrap();
+        let db3 = Db::open_in_memory().unwrap();
+        db3.restore_signed_backup(&env_bs, &secret, None).unwrap();
+        assert_eq!(db3.get_profile(&pid, today).unwrap().active_badge_id, None);
+
+        // 3. Legacy payload omitting active_badge_id restores cleanly
+        let mut legacy_val: serde_json::Value = serde_json::from_str(&env_cm.payload).unwrap();
+        legacy_val.as_object_mut().unwrap().remove("active_badge_id");
+        let legacy_payload = serde_json::to_string(&legacy_val).unwrap();
+        let legacy_env = SignedBackupEnvelope { v: 1, sig: secret.sign_hex(legacy_payload.as_bytes()), payload: legacy_payload };
+        let db4 = Db::open_in_memory().unwrap();
+        db4.restore_signed_backup(&legacy_env, &secret, None).unwrap();
+        assert_eq!(db4.get_profile(&pid, today).unwrap().active_badge_id, None);
+
+        // 4. Unknown active_badge_id rejected
+        let mut bad_data: PlayerBackupData = serde_json::from_str(&env_cm.payload).unwrap();
+        bad_data.active_badge_id = Some("bogus".to_string());
+        assert_eq!(validate_backup_data(&bad_data).unwrap_err(), "unknown badge in backup");
     }
 }

@@ -134,6 +134,7 @@ struct Racer {
     cat_id: String,
     hat_id: Option<String>,
     necklace_id: Option<String>,
+    badge_id: Option<String>,
     is_bot: bool,
     connected: bool,
     weapon: Weapon,
@@ -336,6 +337,7 @@ struct RacerSummary {
     cat_id: String,
     hat_id: Option<String>,
     necklace_id: Option<String>,
+    badge_id: Option<String>,
     is_bot: bool,
     weapon: Weapon,
     iai_armed: bool,
@@ -382,6 +384,7 @@ pub struct Standing {
     pub cat_id: String,
     pub hat_id: Option<String>,
     pub necklace_id: Option<String>,
+    pub badge_id: Option<String>,
     pub is_bot: bool,
     pub net_wpm: u32,
     pub raw_wpm: u32,
@@ -483,6 +486,8 @@ fn sanitize_style(raw: Option<&str>) -> String {
         Some("track") => "track".to_string(),
         Some("beach") => "beach".to_string(),
         Some("city") => "city".to_string(),
+        Some("jungle") => "jungle".to_string(),
+        Some("mountain") => "mountain".to_string(),
         Some("duel") => "duel".to_string(),
         _ => "space".to_string(),
     }
@@ -493,6 +498,8 @@ fn sanitize_multi_style(raw: &str) -> String {
         "track" => "track".to_string(),
         "beach" => "beach".to_string(),
         "city" => "city".to_string(),
+        "jungle" => "jungle".to_string(),
+        "mountain" => "mountain".to_string(),
         _ => "space".to_string(),
     }
 }
@@ -540,6 +547,7 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
             cat_id: r.cat_id.clone(),
             hat_id: r.hat_id.clone(),
             necklace_id: r.necklace_id.clone(),
+            badge_id: r.badge_id.clone(),
             is_bot: r.is_bot,
             weapon: r.weapon,
             iai_armed: r.iai_armed,
@@ -680,6 +688,7 @@ fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
         cat_id,
         hat_id: None,
         necklace_id: None,
+        badge_id: None,
         is_bot: true,
         connected: true,
         weapon,
@@ -774,6 +783,7 @@ fn finalize_race_plan(inner: &mut RoomInner, now: Instant) -> PendingFinalizatio
                     cat_id: r.cat_id.clone(),
                     hat_id: None,
                     necklace_id: None,
+                    badge_id: None,
                     is_bot: true,
                     net_wpm: s.net_wpm,
                     raw_wpm: s.raw_wpm,
@@ -792,6 +802,7 @@ fn finalize_race_plan(inner: &mut RoomInner, now: Instant) -> PendingFinalizatio
                     cat_id: r.cat_id.clone(),
                     hat_id: r.hat_id.clone(),
                     necklace_id: r.necklace_id.clone(),
+                    badge_id: r.badge_id.clone(),
                     is_bot: false,
                     net_wpm: sub.net_wpm,
                     raw_wpm: sub.raw_wpm,
@@ -812,6 +823,7 @@ fn finalize_race_plan(inner: &mut RoomInner, now: Instant) -> PendingFinalizatio
                     cat_id: r.cat_id.clone(),
                     hat_id: r.hat_id.clone(),
                     necklace_id: r.necklace_id.clone(),
+                    badge_id: r.badge_id.clone(),
                     is_bot: false,
                     net_wpm: net_wpm.min(350),
                     raw_wpm: r.wpm.min(350),
@@ -1168,6 +1180,7 @@ fn finalize_duel_match_plan(inner: &mut RoomInner, now: Instant) -> PendingFinal
                 cat_id: r.cat_id.clone(),
                 hat_id: r.hat_id.clone(),
                 necklace_id: r.necklace_id.clone(),
+                badge_id: r.badge_id.clone(),
                 is_bot: r.is_bot,
                 net_wpm: avg_wpm,
                 raw_wpm: r.best_round_wpm,
@@ -1581,7 +1594,7 @@ impl RoomHub {
         &self,
         player_id: Option<&str>,
         raw: &str,
-    ) -> (String, Option<String>, Option<String>) {
+    ) -> ResolvedHumanCat {
         resolve_human_cat_on_db(&self.db, player_id, raw)
     }
 
@@ -1589,9 +1602,9 @@ impl RoomHub {
         &self,
         player_id: Option<String>,
         raw: String,
-    ) -> (String, Option<String>, Option<String>) {
+    ) -> ResolvedHumanCat {
         if player_id.is_none() {
-            return ("mochi".to_string(), None, None);
+            return ("mochi".to_string(), None, None, None);
         }
         self.db
             .run(move |db| resolve_human_cat_on_db(db, player_id.as_deref(), &raw))
@@ -1719,7 +1732,7 @@ impl RoomHub {
         duration_secs: u16,
         player_id: Option<String>,
         name: &str,
-        (safe_cat, hat_id, necklace_id): (String, Option<String>, Option<String>),
+        (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
         race_style: Option<&str>,
         weapon: Option<&str>,
         spawn_ticker: bool,
@@ -1757,6 +1770,7 @@ impl RoomHub {
                     &safe_cat,
                     hat_id,
                     necklace_id,
+                    badge_id,
                     Weapon::from_opt(weapon),
                     true,
                 );
@@ -1808,6 +1822,7 @@ impl RoomHub {
                 &safe_cat,
                 hat_id,
                 necklace_id,
+                badge_id,
                 Weapon::from_opt(weapon),
                 true,
             );
@@ -1846,7 +1861,7 @@ impl RoomHub {
         duration_secs: u16,
         player_id: Option<String>,
         name: &str,
-        (safe_cat, hat_id, necklace_id): (String, Option<String>, Option<String>),
+        (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
         race_style: Option<&str>,
         weapon: Option<&str>,
         spawn_ticker: bool,
@@ -1875,6 +1890,7 @@ impl RoomHub {
                 &safe_cat,
                 hat_id,
                 necklace_id,
+                badge_id,
                 Weapon::from_opt(weapon),
                 true,
             );
@@ -1910,7 +1926,7 @@ impl RoomHub {
         self: &Arc<Self>,
         player_id: Option<String>,
         name: &str,
-        (safe_cat, hat_id, necklace_id): (String, Option<String>, Option<String>),
+        (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
         weapon: Option<&str>,
         dummy_wpm: u32,
         spawn_ticker: bool,
@@ -1932,6 +1948,7 @@ impl RoomHub {
                 &safe_cat,
                 hat_id,
                 necklace_id,
+                badge_id,
                 Weapon::from_opt(weapon),
                 true,
             );
@@ -1980,7 +1997,7 @@ impl RoomHub {
         raw_code: &str,
         player_id: Option<String>,
         name: &str,
-        (safe_cat, hat_id, necklace_id): (String, Option<String>, Option<String>),
+        (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
         weapon: Option<&str>,
     ) -> JoinResult {
         let code = raw_code.trim().to_ascii_uppercase();
@@ -2025,6 +2042,7 @@ impl RoomHub {
             &safe_cat,
             hat_id,
             necklace_id,
+            badge_id,
             Weapon::from_opt(weapon),
             becomes_host,
         );
@@ -2251,7 +2269,7 @@ impl RoomHub {
         room: &Arc<Room>,
         racer_id: &str,
         name: &str,
-        (safe_cat, hat_id, necklace_id): (String, Option<String>, Option<String>),
+        (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
     ) {
         let now = Instant::now();
         let bcast = {
@@ -2263,6 +2281,7 @@ impl RoomHub {
                 r.cat_id = safe_cat;
                 r.hat_id = hat_id;
                 r.necklace_id = necklace_id;
+                r.badge_id = badge_id;
                 Some(room_state_json(&inner, now))
             } else {
                 None
@@ -2617,11 +2636,13 @@ impl RoomHub {
     }
 }
 
+type ResolvedHumanCat = (String, Option<String>, Option<String>, Option<String>);
+
 fn resolve_human_cat_on_db(
     db: &Db,
     player_id: Option<&str>,
     raw: &str,
-) -> (String, Option<String>, Option<String>) {
+) -> ResolvedHumanCat {
     let cat_id = if raw == "mochi" {
         "mochi".to_string()
     } else if let Some(pid) = player_id {
@@ -2636,7 +2657,8 @@ fn resolve_human_cat_on_db(
     let (hat_id, necklace_id) = player_id
         .map(|pid| db.get_cat_outfit(pid, &cat_id))
         .unwrap_or((None, None));
-    (cat_id, hat_id, necklace_id)
+    let badge_id = player_id.and_then(|pid| db.get_active_badge(pid));
+    (cat_id, hat_id, necklace_id, badge_id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2647,6 +2669,7 @@ fn add_human_locked(
     cat_id: &str,
     hat_id: Option<String>,
     necklace_id: Option<String>,
+    badge_id: Option<String>,
     weapon: Weapon,
     ready: bool,
 ) -> String {
@@ -2659,6 +2682,7 @@ fn add_human_locked(
         cat_id: cat_id.to_string(),
         hat_id,
         necklace_id,
+        badge_id,
         is_bot: false,
         connected: true,
         weapon,
@@ -4241,5 +4265,67 @@ mod tests {
         assert!(msg.contains("\"type\":\"race_results\""));
         assert!(db.get_profile(&pid, db::utc_days_now()).unwrap().points > before);
         assert!(room.inner.lock().unwrap().last_results.is_some());
+    }
+
+    #[test]
+    fn jungle_mountain_buckets_and_racer_badge_id() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
+
+        // Jungle and Mountain match in distinct public queues and survive sanitize_multi_style
+        let (rj, _, _, _) = hub.join_public(30, None, "JungleCat", "mochi", Some("jungle"), None, false).unwrap();
+        let (rm, _, _, _) = hub.join_public(30, None, "PeakCat", "mochi", Some("mountain"), None, false).unwrap();
+        let (rs, _, _, _) = hub.join_public(30, None, "SpaceCat", "mochi", Some("space"), None, false).unwrap();
+        assert!(!Arc::ptr_eq(&rj, &rm) && !Arc::ptr_eq(&rj, &rs) && !Arc::ptr_eq(&rm, &rs));
+        assert_eq!(rj.inner.lock().unwrap().race_style, "jungle");
+        assert_eq!(rm.inner.lock().unwrap().race_style, "mountain");
+        assert_eq!(sanitize_multi_style("jungle"), "jungle");
+        assert_eq!(sanitize_multi_style("mountain"), "mountain");
+
+        // Equip big_spender via authentic gacha spend (8 * 13_500 = 108_000 pts)
+        let (pid, _) = db.create_guest().unwrap();
+        db.credit_run_reward(
+            &pid,
+            120_000,
+            db::RunLogInput { source: "solo", mode: None, duration_secs: 30, net_wpm: 80, raw_wpm: 82, accuracy: 99.0, laps: 2.0, cat_id: None },
+            db::utc_days_now(),
+        ).unwrap();
+        for _ in 0..8 {
+            db.pull_gacha(&pid, 100).unwrap();
+        }
+        db.update_profile_with_badge(&pid, None, None, Some(Some("big_spender"))).unwrap();
+
+        let (room, host, _rx, init) = hub
+            .create_private(30, Some(pid.clone()), "RichCat", "mochi", Some("jungle"), None, false)
+            .unwrap();
+        assert!(init.iter().any(|m| m.contains("\"badge_id\":\"big_spender\"")), "init={init:?}");
+
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, guest_id, _, _) = hub.join_private(&code, None, "Guest", "mochi", None).unwrap();
+        hub.handle_room_action(&room, &guest_id, ClientMsg::SetReady { ready: true });
+        hub.handle_room_action(&room, &host, ClientMsg::AddBot);
+        hub.handle_room_action(&room, &host, ClientMsg::StartRace);
+        let t_go = Instant::now() + Duration::from_secs(4);
+        room.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        let words_snap = room.inner.lock().unwrap().words.clone();
+        hub.handle_room_action(
+            &room,
+            &host,
+            ClientMsg::Submit {
+                completed_words: words_snap[0..5].to_vec(),
+                current_word: String::new(),
+                elapsed_ms: 15_000,
+                keystrokes: Keystrokes { correct: 25, incorrect: 0 },
+            },
+        );
+        let t_end = t_go + Duration::from_secs(31);
+        room.tick(t_end, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        room.tick(t_end + Duration::from_secs(3), &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+
+        let inner = room.inner.lock().unwrap();
+        let standings = inner.last_results.as_ref().expect("standings");
+        assert_eq!(standings.iter().find(|s| s.id == host).unwrap().badge_id.as_deref(), Some("big_spender"));
+        assert_eq!(standings.iter().find(|s| s.id == guest_id).unwrap().badge_id, None);
+        assert_eq!(standings.iter().find(|s| s.is_bot).unwrap().badge_id, None);
     }
 }
