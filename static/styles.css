@@ -295,6 +295,12 @@ body.is-landing .offline-banner {
   border: 1.5px solid var(--border-soft);
 }
 
+.app-icon-btn[data-app-icon="paw"] img,
+.app-icon-btn[data-app-icon="paw-dark"] img {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
 a:focus-visible,
