@@ -559,12 +559,9 @@ body.is-typing .topbar {
   background: #ffbe3b;
 }
 
-.duel-status-pill.is-shield {
-  background: #5ccbff;
-}
-
-.duel-status-pill.is-surge {
-  background: linear-gradient(90deg, #ff7a5c, #ffd15c, #6ad476, #5ccbff);
+.duel-status-pill.is-marked {
+  background: #ff6b7a;
+  color: #1b1124;
 }
 
 .duel-prog-fill {

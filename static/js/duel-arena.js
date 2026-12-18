@@ -1,5 +1,5 @@
 import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W } from './cat-sprites.js';
-import { drawWeapon, ELEMENT_ORDER, ELEMENTS, sanitizeWeapon, weaponLabel } from './weapons.js';
+import { drawWeapon, sanitizeWeapon, weaponLabel } from './weapons.js';
 
 const W = 360;
 const H = 128;
@@ -221,35 +221,45 @@ function drawSlashEffect(ctx, cx, cy, progress, crit) {
   }
 }
 
-function drawBeamEffect(ctx, { fromX, toX, y, progress, amplified, litElements = [], animTime = 0 }) {
-  const sx = Math.round(Math.min(fromX, toX));
-  const sw = Math.max(2, Math.round(Math.abs(toX - fromX)));
-  const fade = progress > 0.75 ? Math.max(0, 1 - (progress - 0.75) / 0.25) : 1;
-  const flicker = Math.sin(animTime * 48) * 1.2;
+function drawArrowEffect(ctx, { fromX, toX, y, progress, markedHit = false, crit = false }) {
+  const dir = toX >= fromX ? 1 : -1;
+  const p = Math.min(1, Math.max(0, progress));
+  const headX = Math.round(fromX + (toX - fromX) * p);
+  const ay = Math.round(y);
+  const shaftColor = crit ? '#ffffff' : markedHit ? '#ffbe3b' : '#85522d';
+  const tipColor = crit ? '#ffe05c' : markedHit ? '#ffffff' : '#f1f5f9';
+  const fletchColor = crit ? '#ffe05c' : '#ff5d5d';
+  const len = crit ? 14 : 11;
   ctx.save();
-  ctx.globalAlpha = fade;
-  if (amplified) {
-    const bands = ['#ff5d3a', '#2cb8ff', '#45b854', '#f0b429'];
-    const bandH = 4;
-    const top = Math.round(y - 8 + flicker * 0.4);
-    for (let i = 0; i < bands.length; i++) {
-      ctx.fillStyle = bands[i];
-      ctx.fillRect(sx, top + i * bandH, sw, bandH);
-    }
+  // Speed trail behind arrow
+  const trailLen = crit ? 28 : markedHit ? 18 : 10;
+  ctx.globalAlpha = crit ? 0.8 : markedHit ? 0.6 : 0.35;
+  ctx.fillStyle = crit ? '#ffe05c' : markedHit ? '#ff5d5d' : '#fff4e0';
+  const tailX = headX - dir * len;
+  ctx.fillRect(dir > 0 ? tailX - trailLen : tailX, ay, trailLen, 1);
+  if (crit) {
+    ctx.globalAlpha = 0.45;
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(sx, Math.round(y - 2), sw, 4);
-  } else {
-    const lastEl = litElements.length > 0 ? ELEMENTS[litElements[litElements.length - 1]] : null;
-    const outer = lastEl ? lastEl.color : '#a86bff';
-    const core = lastEl ? lastEl.core : '#f6ecff';
-    const thickness = Math.round(10 + flicker);
-    ctx.fillStyle = outer;
-    ctx.fillRect(sx, Math.round(y - thickness / 2), sw, thickness);
-    ctx.fillStyle = core;
-    ctx.fillRect(sx, Math.round(y - 2), sw, 4);
+    ctx.fillRect(dir > 0 ? tailX - trailLen + 6 : tailX, ay - 1, trailLen - 6, 3);
   }
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(Math.round(toX) - 5, Math.round(y - 6), 10, 12);
+  ctx.globalAlpha = 1;
+  // Shaft
+  ctx.fillStyle = shaftColor;
+  ctx.fillRect(dir > 0 ? headX - len : headX, ay, len, 1);
+  if (markedHit) {
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = crit ? '#ffe05c' : '#ff5d5d';
+    ctx.fillRect(dir > 0 ? headX - len + 2 : headX, ay - 1, len - 2, 3);
+    ctx.globalAlpha = 1;
+  }
+  // Fletching feathers
+  ctx.fillStyle = fletchColor;
+  ctx.fillRect(tailX - (dir > 0 ? 1 : 0), ay - 1, 2, 1);
+  ctx.fillRect(tailX - (dir > 0 ? 1 : 0), ay + 1, 2, 1);
+  // Arrowhead tip
+  ctx.fillStyle = tipColor;
+  ctx.fillRect(headX - (dir > 0 ? 1 : 1), ay - 1, 2, 3);
+  ctx.fillRect(headX + (dir > 0 ? 1 : -2), ay, 2, 1);
   ctx.restore();
 }
 
@@ -299,41 +309,20 @@ function drawParryEffect(ctx, { cx, cy, progress }) {
   ctx.restore();
 }
 
-function drawChargeOrb(ctx, { cx, cy, progress, element = null }) {
+function drawChargeOrb(ctx, { cx, cy, progress, color = '#7cf7ff', core = '#e6fbff' }) {
   const r = Math.round(3 + progress * 7);
-  const el = element && ELEMENTS[element] ? ELEMENTS[element] : null;
-  ctx.fillStyle = el ? el.color : '#a86bff';
+  ctx.fillStyle = color;
   ctx.fillRect(Math.round(cx - r), Math.round(cy - r), r * 2, r * 2);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = core;
   const cr = Math.max(2, Math.round(r * 0.5));
   ctx.fillRect(Math.round(cx - cr), Math.round(cy - cr), cr * 2, cr * 2);
 }
 
-const ORB_ARC_OFFSETS = [
-  [-18, -4],
-  [-7, -14],
-  [7, -14],
-  [18, -4],
-];
-
-function normalizeOrbs(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const raw of list) {
-    if (typeof raw === 'string' && ELEMENTS[raw] && !seen.has(raw)) {
-      seen.add(raw);
-      out.push(raw);
-    }
-  }
-  return out;
-}
-
-function weaponAuraFor(fighter) {
+function weaponAuraFor(fighter, opponent = null) {
   if (!fighter) return null;
   const w = sanitizeWeapon(fighter.weapon);
   if (w === 'katana' && fighter.iai_armed) return 'iai';
-  if (w === 'staff' && (fighter.orbs?.length || 0) >= 4) return 'surge';
+  if (w === 'bow' && Boolean(opponent?.marked)) return 'aim';
   if (w === 'hammer') {
     if (fighter.hammer_streak >= 2) return 'heat2';
     if (fighter.hammer_streak === 1) return 'heat1';
@@ -341,58 +330,34 @@ function weaponAuraFor(fighter) {
   return null;
 }
 
-function drawOrbArc(ctx, cx, cy, bankedOrbs, liveOrbs, animTime) {
-  const banked = new Set(normalizeOrbs(bankedOrbs));
-  const live = new Set(normalizeOrbs(liveOrbs));
-  const total = new Set([...banked, ...live]).size;
-  const prevAlpha = ctx.globalAlpha;
-  for (let i = 0; i < ELEMENT_ORDER.length; i++) {
-    const id = ELEMENT_ORDER[i];
-    const meta = ELEMENTS[id];
-    const [dx, dy] = ORB_ARC_OFFSETS[i];
-    const bob = Math.round(Math.sin(animTime * 3.8 + i * 1.4));
-    const ox = Math.round(cx + dx);
-    const oy = Math.round(cy + dy + bob);
-    const isBanked = banked.has(id);
-    const isLive = live.has(id);
-    if (!isBanked && !isLive) {
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-      ctx.fillRect(ox - 3, oy - 3, 7, 1);
-      ctx.fillRect(ox - 3, oy + 3, 7, 1);
-      ctx.fillRect(ox - 3, oy - 2, 1, 5);
-      ctx.fillRect(ox + 3, oy - 2, 1, 5);
-      continue;
-    }
-    const pulse = (isLive && !isBanked) || total >= 4 ? 0.48 + 0.14 * Math.sin(animTime * 8 + i) : 0.28;
-    ctx.globalAlpha = pulse;
-    ctx.fillStyle = meta.color;
-    ctx.fillRect(ox - 4, oy - 4, 9, 9);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#1b1124';
-    ctx.fillRect(ox - 3, oy - 3, 7, 7);
-    ctx.fillStyle = meta.color;
-    ctx.fillRect(ox - 2, oy - 2, 5, 5);
-    ctx.fillStyle = meta.core;
-    ctx.fillRect(ox - 2, oy - 2, 2, 2);
-    drawPixelText(ctx, meta.code, ox + 4, oy + 4, '#ffffff', '#1b1124', 1);
-  }
-  ctx.globalAlpha = prevAlpha;
-}
-
-function drawIceShield(ctx, x, y, animTime) {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  const prevAlpha = ctx.globalAlpha;
-  ctx.globalAlpha = 0.72 + 0.18 * Math.sin(animTime * 6);
-  ctx.fillStyle = '#2cb8ff';
-  ctx.fillRect(sx, sy, 2, 20);
-  ctx.fillStyle = '#7cf7ff';
-  ctx.fillRect(sx, sy + 1, 1, 4);
-  ctx.fillRect(sx, sy + 15, 1, 4);
-  ctx.fillRect(sx - 1, sy, 4, 1);
-  ctx.fillRect(sx - 1, sy + 19, 4, 1);
-  ctx.globalAlpha = prevAlpha;
+function drawMarkReticle(ctx, cx, cy, animTime) {
+  const bob = Math.round(Math.sin(animTime * 4.5));
+  const rx = Math.round(cx);
+  const ry = Math.round(cy + bob);
+  const pulse = Math.sin(animTime * 9) > 0;
+  // Dark outline corners + crimson target brackets
+  ctx.fillStyle = '#1b1124';
+  ctx.fillRect(rx - 6, ry - 6, 4, 4);
+  ctx.fillRect(rx + 3, ry - 6, 4, 4);
+  ctx.fillRect(rx - 6, ry + 3, 4, 4);
+  ctx.fillRect(rx + 3, ry + 3, 4, 4);
+  ctx.fillStyle = '#ff4d5a';
+  ctx.fillRect(rx - 5, ry - 5, 3, 1);
+  ctx.fillRect(rx - 5, ry - 5, 1, 3);
+  ctx.fillRect(rx + 3, ry - 5, 3, 1);
+  ctx.fillRect(rx + 5, ry - 5, 1, 3);
+  ctx.fillRect(rx - 5, ry + 5, 3, 1);
+  ctx.fillRect(rx - 5, ry + 3, 1, 3);
+  ctx.fillRect(rx + 3, ry + 5, 3, 1);
+  ctx.fillRect(rx + 5, ry + 3, 1, 3);
+  // 4 axis ticks + pulsing gold center pip
+  ctx.fillStyle = pulse ? '#ffe05c' : '#ff4d5a';
+  ctx.fillRect(rx, ry - 7, 1, 3);
+  ctx.fillRect(rx, ry + 5, 1, 3);
+  ctx.fillRect(rx - 7, ry, 3, 1);
+  ctx.fillRect(rx + 5, ry, 3, 1);
+  ctx.fillStyle = pulse ? '#ffffff' : '#ffe05c';
+  ctx.fillRect(rx, ry, 1, 1);
 }
 
 function drawDizzyStars(ctx, cx, cy, animTime) {
@@ -416,11 +381,9 @@ export function drawDuelFrame(ctx, state) {
     leftBounce = 0,
     leftProgress = 0,
     rightProgress = 0,
-    action = null, // { type: 'hit'|'clash', attackerSide: 'left'|'right'|null, damage, crit, ko, shieldBlocked, t }
-    qte = null, // { attackerSide, attackerWeapon, litElements, delayMs, windowMs, isDefender, t }
+    action = null, // { type: 'hit'|'clash', attackerSide: 'left'|'right'|null, damage, crit, markedHit, ko, t }
+    qte = null, // { attackerSide, attackerWeapon, delayMs, windowMs, isDefender, t }
     sparks = [],
-    leftLiveOrbs = [],
-    healPopups = [],
   } = state;
 
   const kind = action ? (action.attackKind || (action.type === 'clash' ? 'clash' : 'slash')) : null;
@@ -429,7 +392,7 @@ export function drawDuelFrame(ctx, state) {
   let shakeX = 0;
   let shakeY = 0;
   if (action) {
-    const startT = kind === 'beam' ? 0.28 : kind === 'smash' ? 0.38 : kind === 'iai' ? 0.44 : 0.32;
+    const startT = kind === 'arrow' ? 0.30 : kind === 'smash' ? 0.38 : kind === 'iai' ? 0.44 : 0.32;
     const endT = startT + 0.34;
     if (action.t >= startT && action.t <= endT) {
       const decay = 1 - (action.t - startT) / 0.34;
@@ -438,7 +401,7 @@ export function drawDuelFrame(ctx, state) {
       else if (kind === 'parry') mag = 4;
       else if (kind === 'iai') mag = 7;
       else if (kind === 'smash') mag = 2 + (action.damage || 1) * 2;
-      else if (kind === 'beam') mag = action.amplified ? 6 : 3;
+      else if (kind === 'arrow') mag = action.crit ? 6 : action.markedHit ? 4 : 3;
       else if (action.crit) mag = 5;
       shakeX = Math.round(Math.sin(action.t * 85) * mag * decay);
       shakeY = Math.round(Math.cos(action.t * 72) * (mag * 0.6) * decay);
@@ -459,8 +422,6 @@ export function drawDuelFrame(ctx, state) {
   let ry = STAGE_Y;
   let lWeaponAngle = 0;
   let rWeaponAngle = 0;
-  let lWeaponEl = null;
-  let rWeaponEl = null;
 
   let lPose = racing && leftBounce > 0.05 ? 'run' : 'idle';
   let rPose = racing && rightProgress > 0.02 ? 'run' : 'idle';
@@ -468,14 +429,14 @@ export function drawDuelFrame(ctx, state) {
   let rFlash = null;
   let trailBanner = null;
   let slash = null;
-  let beam = null;
+  let arrow = null;
   let chargeOrb = null;
   let iaiFx = null;
   let afterimages = [];
   let shockwave = null;
   let parryFx = null;
   let floatingText = null;
-  const koRevealT = kind === 'iai' ? 0.62 : kind === 'smash' ? 0.42 : kind === 'beam' ? 0.40 : 0.35;
+  const koRevealT = kind === 'iai' ? 0.62 : kind === 'smash' ? 0.42 : kind === 'arrow' ? 0.36 : 0.35;
   let lKo = Boolean(left && left.hp <= 0 && (!action || action.t >= koRevealT));
   let rKo = Boolean(right && right.hp <= 0 && (!action || action.t >= koRevealT));
 
@@ -486,14 +447,12 @@ export function drawDuelFrame(ctx, state) {
       if (patch.pose !== undefined) lPose = patch.pose;
       if (patch.flash !== undefined) lFlash = patch.flash;
       if (patch.angle !== undefined) lWeaponAngle = patch.angle;
-      if (patch.el !== undefined) lWeaponEl = patch.el;
     } else {
       if (patch.x !== undefined) rx = patch.x;
       if (patch.y !== undefined) ry = patch.y;
       if (patch.pose !== undefined) rPose = patch.pose;
       if (patch.flash !== undefined) rFlash = patch.flash;
       if (patch.angle !== undefined) rWeaponAngle = patch.angle;
-      if (patch.el !== undefined) rWeaponEl = patch.el;
     }
   };
 
@@ -531,53 +490,50 @@ export function drawDuelFrame(ctx, state) {
       const atkStrike = atkIsLeft ? RIGHT_BASE_X - 28 : LEFT_BASE_X + 28;
       const defStart = atkIsLeft ? RIGHT_BASE_X : LEFT_BASE_X;
       const defDir = atkIsLeft ? 1 : -1;
-      const lastLitEl = action.litElements?.length
-        ? action.litElements[action.litElements.length - 1]
-        : null;
-      const blocked = Boolean(action.shieldBlocked && (action.damage || 0) === 0);
 
-      if (kind === 'beam') {
+      if (kind === 'arrow') {
         const tipX = atkIsLeft ? atkStart + 31 : atkStart + 1;
-        const tipY = STAGE_Y + 6;
-        if (t < 0.28) {
-          const p = t / 0.28;
-          setSide(atkIsLeft, { angle: 0.45 * p, el: lastLitEl });
-          chargeOrb = { cx: tipX, cy: tipY, progress: p, element: lastLitEl };
-        } else if (t < 0.78) {
-          const p = (t - 0.28) / 0.50;
-          const hitX = defStart + (atkIsLeft ? 14 : 18);
-          const recoil = Math.sin(Math.min(1, p * 1.5) * Math.PI * 0.5) * (blocked ? 6 : action.amplified ? 22 : 12);
-          const blink = !blocked && Math.floor(t * 28) % 2 === 0;
-          setSide(atkIsLeft, { x: atkStart - defDir * 3, angle: 0.65, el: lastLitEl });
+        const tipY = STAGE_Y + 8;
+        const hitX = defStart + (atkIsLeft ? 12 : 20);
+        if (t < 0.20) {
+          const p = t / 0.20;
+          setSide(atkIsLeft, { x: atkStart - defDir * p * 3, angle: -0.25 * p });
+          if (action.markedHit) {
+            chargeOrb = {
+              cx: tipX,
+              cy: tipY,
+              progress: p * 0.75,
+              color: action.crit ? '#ffe05c' : '#ff5d5d',
+              core: '#ffffff',
+            };
+          }
+        } else if (t < 0.30) {
+          const p = (t - 0.20) / 0.10;
+          setSide(atkIsLeft, { x: atkStart - defDir * 3, angle: 0.12 * p });
+          arrow = { fromX: tipX, toX: hitX, y: tipY, progress: p, markedHit: Boolean(action.markedHit), crit: Boolean(action.crit) };
+        } else if (t < 0.80) {
+          const p = (t - 0.30) / 0.50;
+          const recoil = Math.sin(Math.min(1, p * 1.5) * Math.PI * 0.5) * (action.crit ? 22 : action.markedHit ? 16 : 11);
+          const blink = Math.floor(t * 28) % 2 === 0;
+          setSide(atkIsLeft, { x: atkStart - defDir * 2 * (1 - p), angle: 0.12 * (1 - p) });
           setSide(!atkIsLeft, {
             x: defStart + defDir * recoil,
-            y: STAGE_Y - Math.sin(Math.min(1, p * 1.2) * Math.PI) * 4,
+            y: STAGE_Y - Math.sin(Math.min(1, p * 1.2) * Math.PI) * (action.markedHit ? 6 : 4),
             pose: 'stumble',
-            flash: p < 0.6 && blink ? 'blink' : null,
+            flash: p < 0.55 && blink ? 'blink' : null,
           });
-          beam = {
-            fromX: tipX,
-            toX: hitX + defDir * recoil,
-            y: tipY + 2,
-            progress: p,
-            amplified: Boolean(action.amplified),
-            litElements: action.litElements || [],
-            animTime,
+          floatingText = {
+            text: action.markedHit && action.crit ? `BULLSEYE! -${action.damage}` : action.markedHit ? `MARK! -${action.damage}` : `-${action.damage}`,
+            cx: defStart + 16 + defDir * recoil,
+            y: STAGE_Y - 14 - p * 16,
+            color: action.markedHit && action.crit ? '#ffe05c' : action.markedHit ? '#ff9f1c' : '#ff7b89',
           };
-          floatingText = blocked
-            ? { text: 'BLOCKED!', cx: defStart + 16 + defDir * recoil, y: STAGE_Y - 14 - p * 16, color: '#7cf7ff' }
-            : {
-                text: action.amplified ? `SURGE! -${action.damage}` : `BEAM! -${action.damage}`,
-                cx: defStart + 16 + defDir * recoil,
-                y: STAGE_Y - 14 - p * 16,
-                color: action.amplified ? '#ffe05c' : (ELEMENTS[lastLitEl]?.color || '#d2a8ff'),
-              };
         } else {
-          const p = Math.min(1, (t - 0.78) / 0.5);
+          const p = Math.min(1, (t - 0.80) / 0.5);
           const defKo = atkIsLeft ? rKo : lKo;
-          setSide(atkIsLeft, { x: atkStart, angle: 0.65 * (1 - p), el: lastLitEl });
+          setSide(atkIsLeft, { x: atkStart, angle: 0 });
           setSide(!atkIsLeft, {
-            x: defKo ? defStart + defDir * 14 : defStart + defDir * 12 * (1 - p),
+            x: defKo ? defStart + defDir * 14 : defStart + defDir * 11 * (1 - p),
             pose: defKo || p < 0.4 ? 'stumble' : 'idle',
           });
           if (action.ko) {
@@ -586,26 +542,15 @@ export function drawDuelFrame(ctx, state) {
           }
         }
       } else if (kind === 'parry') {
-        const isStaffAtk = action.attackerWeapon === 'staff';
+        const isBowAtk = action.attackerWeapon === 'bow';
         const guardX = atkIsLeft ? defStart + 4 : defStart + 28;
         const tipX = atkIsLeft ? atkStart + 31 : atkStart + 1;
         if (t < 0.36) {
           const p = t / 0.36;
-          if (isStaffAtk) {
-            setSide(atkIsLeft, { angle: 0.55, el: lastLitEl });
-            if (p < 0.5) {
-              chargeOrb = { cx: tipX, cy: STAGE_Y + 6, progress: p * 2, element: lastLitEl };
-            } else {
-              const bp = (p - 0.5) * 2;
-              beam = {
-                fromX: tipX,
-                toX: tipX + (guardX - tipX) * bp,
-                y: STAGE_Y + 8,
-                progress: bp * 0.4,
-                amplified: false,
-                litElements: action.litElements || [],
-                animTime,
-              };
+          if (isBowAtk) {
+            setSide(atkIsLeft, { angle: p < 0.5 ? -0.25 * (p * 2) : 0.12 });
+            if (p >= 0.5) {
+              arrow = { fromX: tipX, toX: guardX, y: STAGE_Y + 8, progress: (p - 0.5) * 2 };
             }
           } else {
             const ax = atkStart + (atkStrike - atkStart) * (p * p);
@@ -614,8 +559,8 @@ export function drawDuelFrame(ctx, state) {
           setSide(!atkIsLeft, { angle: -0.35 * p });
         } else if (t < 1.0) {
           const p = (t - 0.36) / 0.64;
-          if (isStaffAtk) {
-            setSide(atkIsLeft, { x: atkStart - defDir * Math.sin(Math.min(1, p * 2) * Math.PI) * 10, pose: p < 0.5 ? 'stumble' : 'idle', angle: -0.3 });
+          if (isBowAtk) {
+            setSide(atkIsLeft, { x: atkStart - defDir * Math.sin(Math.min(1, p * 2) * Math.PI) * 8, pose: p < 0.45 ? 'stumble' : 'idle', angle: -0.25 });
           } else {
             const ax = atkStrike + (atkStart - atkStrike) * Math.min(1, p * 1.3);
             setSide(atkIsLeft, {
@@ -636,7 +581,7 @@ export function drawDuelFrame(ctx, state) {
         if (t < 0.26) {
           const p = t / 0.26;
           setSide(atkIsLeft, { y: STAGE_Y + 3, angle: -1.1 });
-          chargeOrb = { cx: atkIsLeft ? atkStart + 22 : atkStart + 10, cy: STAGE_Y + 14, progress: p, element: 'ice' };
+          chargeOrb = { cx: atkIsLeft ? atkStart + 22 : atkStart + 10, cy: STAGE_Y + 14, progress: p };
         } else if (t < 0.44) {
           const p = (t - 0.26) / 0.18;
           const ax = atkStart + (atkBehind - atkStart) * p;
@@ -654,14 +599,9 @@ export function drawDuelFrame(ctx, state) {
         } else if (t < 0.72) {
           const p = (t - 0.44) / 0.28;
           setSide(atkIsLeft, { x: atkBehind, angle: 0.9 });
-          setSide(!atkIsLeft, { flash: !blocked && Math.floor(t * 30) % 2 === 0 ? 'blink' : null, pose: 'stumble' });
+          setSide(!atkIsLeft, { flash: Math.floor(t * 30) % 2 === 0 ? 'blink' : null, pose: 'stumble' });
           iaiFx = { cy: STAGE_Y + 11, progress: p };
-          floatingText = {
-            text: blocked ? 'BLOCKED!' : `IAI! -${action.damage}`,
-            cx: defStart + 16,
-            y: STAGE_Y - 14 - p * 12,
-            color: '#7cf7ff',
-          };
+          floatingText = { text: `IAI! -${action.damage}`, cx: defStart + 16, y: STAGE_Y - 14 - p * 12, color: '#7cf7ff' };
         } else {
           const p = Math.min(1, (t - 0.72) / 0.65);
           const defKo = atkIsLeft ? rKo : lKo;
@@ -689,7 +629,7 @@ export function drawDuelFrame(ctx, state) {
         } else if (t < 0.92) {
           const p = (t - 0.38) / 0.54;
           const recoil = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5) * knockDist;
-          const blink = !blocked && Math.floor(t * 28) % 2 === 0;
+          const blink = Math.floor(t * 28) % 2 === 0;
           setSide(atkIsLeft, { x: atkStrike, pose: 'sprint', angle: 1.25 });
           setSide(!atkIsLeft, {
             x: defStart + defDir * recoil,
@@ -700,14 +640,12 @@ export function drawDuelFrame(ctx, state) {
           if (p < 0.6) {
             shockwave = { cx: defStart + 16, y: STAGE_Y + 22, progress: p / 0.6, power };
           }
-          floatingText = blocked
-            ? { text: 'BLOCKED!', cx: defStart + 16 + defDir * recoil, y: STAGE_Y - 14 - p * 18, color: '#7cf7ff' }
-            : {
-                text: action.shieldBlocked ? `SMASH! -${action.damage}` : `SMASH X${power} -${power}`,
-                cx: defStart + 16 + defDir * recoil,
-                y: STAGE_Y - 14 - p * 18,
-                color: power >= 3 ? '#ff9f1c' : '#ffe05c',
-              };
+          floatingText = {
+            text: `SMASH X${power} -${power}`,
+            cx: defStart + 16 + defDir * recoil,
+            y: STAGE_Y - 14 - p * 18,
+            color: power >= 3 ? '#ff9f1c' : '#ffe05c',
+          };
         } else {
           const p = Math.min(1, (t - 0.92) / 0.6);
           const defKo = atkIsLeft ? rKo : lKo;
@@ -743,7 +681,7 @@ export function drawDuelFrame(ctx, state) {
           const p = (t - 0.34) / 0.58;
           const recoil = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5) * knockDist;
           const hop = Math.sin(Math.min(1, p * 1.3) * Math.PI) * (action.crit ? 10 : 6);
-          const blink = !blocked && Math.floor(t * 28) % 2 === 0;
+          const blink = Math.floor(t * 28) % 2 === 0;
           setSide(atkIsLeft, { x: atkStrike - defDir * p * 8, pose: 'sprint', angle: 0.95 });
           setSide(!atkIsLeft, {
             x: defStart + defDir * recoil,
@@ -754,14 +692,12 @@ export function drawDuelFrame(ctx, state) {
           if (p < 0.55) {
             slash = { cx: (atkIsLeft ? rx : lx) + 16, cy: STAGE_Y + 11, p: p / 0.55, crit: action.crit };
           }
-          floatingText = blocked
-            ? { text: 'BLOCKED!', cx: (atkIsLeft ? rx : lx) + 16, y: STAGE_Y - 12 - p * 18, color: '#7cf7ff' }
-            : {
-                text: action.crit ? `CRIT! -${action.damage}` : `-${action.damage}`,
-                cx: (atkIsLeft ? rx : lx) + 16,
-                y: STAGE_Y - 12 - p * 18,
-                color: action.crit ? '#ffe05c' : '#ff7b89',
-              };
+          floatingText = {
+            text: action.crit ? `CRIT! -${action.damage}` : `-${action.damage}`,
+            cx: (atkIsLeft ? rx : lx) + 16,
+            y: STAGE_Y - 12 - p * 18,
+            color: action.crit ? '#ffe05c' : '#ff7b89',
+          };
         } else {
           const p = Math.min(1, (t - 0.92) / 0.6);
           const fromX = atkStrike - defDir * 8;
@@ -790,29 +726,20 @@ export function drawDuelFrame(ctx, state) {
     const defStart = atkIsLeft ? RIGHT_BASE_X : LEFT_BASE_X;
     const guardX = atkIsLeft ? defStart + 4 : defStart + 28;
     const tipX = atkIsLeft ? atkStart + 31 : atkStart + 1;
-    const isStaffAtk = qte.attackerWeapon === 'staff';
-    const lastLitEl = qte.litElements?.length ? qte.litElements[qte.litElements.length - 1] : null;
+    const isBowAtk = qte.attackerWeapon === 'bow';
     const tMs = qte.t * 1000;
     const delayMs = Math.max(1, qte.delayMs || 800);
     const windowMs = Math.max(1, qte.windowMs || 500);
     const p = Math.min(1, tMs / delayMs);
     const inWindow = tMs >= delayMs;
 
-    if (isStaffAtk) {
-      setSide(atkIsLeft, { angle: 0.55 * p, el: lastLitEl });
+    if (isBowAtk) {
       if (p < 0.55) {
-        chargeOrb = { cx: tipX, cy: STAGE_Y + 6, progress: p / 0.55, element: lastLitEl };
+        setSide(atkIsLeft, { angle: -0.25 * (p / 0.55) });
       } else {
+        setSide(atkIsLeft, { angle: 0.12 });
         const bp = (p - 0.55) / 0.45;
-        beam = {
-          fromX: tipX,
-          toX: tipX + (guardX - tipX) * bp,
-          y: STAGE_Y + 8,
-          progress: 0.35 * bp,
-          amplified: false,
-          litElements: qte.litElements || [],
-          animTime,
-        };
+        arrow = { fromX: tipX, toX: guardX, y: STAGE_Y + 8, progress: bp };
       }
     } else {
       const jitter = inWindow ? Math.round(Math.sin(animTime * 90) * 1.5) : 0;
@@ -889,15 +816,11 @@ export function drawDuelFrame(ctx, state) {
         flipX: false,
         scale: 1,
         angle: lWeaponAngle,
-        aura: weaponAuraFor(left),
-        element: lWeaponEl,
+        aura: weaponAuraFor(left, right),
         animTime,
       });
-      if (sanitizeWeapon(left.weapon) === 'staff') {
-        drawOrbArc(ctx, lx + 16, ly - 2, left.orbs, leftLiveOrbs, animTime);
-      }
-      if ((left.shield || 0) > 0) {
-        drawIceShield(ctx, lx + 30, ly + 4, animTime);
+      if (left.marked) {
+        drawMarkReticle(ctx, lx + 16, ly - 12, animTime);
       }
     } else {
       drawDizzyStars(ctx, lx + 16, ly - 2, animTime);
@@ -923,15 +846,11 @@ export function drawDuelFrame(ctx, state) {
         flipX: true,
         scale: 1,
         angle: rWeaponAngle,
-        aura: weaponAuraFor(right),
-        element: rWeaponEl,
+        aura: weaponAuraFor(right, left),
         animTime,
       });
-      if (sanitizeWeapon(right.weapon) === 'staff') {
-        drawOrbArc(ctx, rx + 16, ry - 2, right.orbs, [], animTime);
-      }
-      if ((right.shield || 0) > 0) {
-        drawIceShield(ctx, rx, ry + 4, animTime);
+      if (right.marked) {
+        drawMarkReticle(ctx, rx + 16, ry - 12, animTime);
       }
     } else {
       drawDizzyStars(ctx, rx + 16, ry - 2, animTime);
@@ -948,7 +867,7 @@ export function drawDuelFrame(ctx, state) {
   }
 
   if (chargeOrb) drawChargeOrb(ctx, chargeOrb);
-  if (beam) drawBeamEffect(ctx, beam);
+  if (arrow) drawArrowEffect(ctx, arrow);
   if (slash) drawSlashEffect(ctx, slash.cx, slash.cy, slash.p, slash.crit);
   if (shockwave) drawSmashShockwave(ctx, shockwave);
   if (parryFx) drawParryEffect(ctx, parryFx);
@@ -967,11 +886,6 @@ export function drawDuelFrame(ctx, state) {
   // Floating combat popup (-1 / CRIT! -2 / CLASH! / KO!)
   if (floatingText) {
     drawPixelText(ctx, floatingText.text, floatingText.cx, floatingText.y, floatingText.color);
-  }
-  for (const hp of healPopups) {
-    const p = Math.min(1, Math.max(0, (hp.t || 0) / (hp.duration || 0.9)));
-    const hcx = (hp.side === 'left' ? LEFT_BASE_X : RIGHT_BASE_X) + 16;
-    drawPixelText(ctx, '+1', hcx, STAGE_Y - 18 - p * 14, '#6ad476');
   }
 
   // Pixel-art Katana parry QTE telegraph & draining window bar (fillRect only)
@@ -1009,15 +923,12 @@ export function createDuelArena(canvas, hud = {}) {
   let racing = false;
   let round = 1;
   let maxChars = 60;
-  let spellMaxChars = 0;
   let leftFighter = null;
   let rightFighter = null;
   let localChars = 0;
-  let localOrbs = [];
   let localBounce = 0;
   let action = null;
   let qte = null;
-  const healPopups = [];
 
   let animTime = 0;
   let rafId = null;
@@ -1077,11 +988,6 @@ export function createDuelArena(canvas, hud = {}) {
     }
   }
 
-  function fighterMaxChars(f) {
-    if (f && f.weapon === 'staff' && spellMaxChars > 0) return spellMaxChars;
-    return Math.max(1, maxChars);
-  }
-
   function renderStatusHtml(f) {
     if (!f) return '';
     const w = sanitizeWeapon(f.weapon);
@@ -1091,11 +997,9 @@ export function createDuelArena(canvas, hud = {}) {
     } else if (w === 'hammer' && f.hammer_streak > 0) {
       const label = f.hammer_streak >= 3 ? 'MAX' : `×${f.hammer_streak}`;
       html += ` <span class="duel-status-pill is-hammer">${label}</span>`;
-    } else if (w === 'staff' && (f.orbs?.length || 0) >= 4) {
-      html += ' <span class="duel-status-pill is-surge">SURGE READY</span>';
     }
-    if ((f.shield || 0) > 0) {
-      html += ' <span class="duel-status-pill is-shield">SHIELD</span>';
+    if (f.marked) {
+      html += ' <span class="duel-status-pill is-marked">MARKED</span>';
     }
     return html;
   }
@@ -1105,13 +1009,12 @@ export function createDuelArena(canvas, hud = {}) {
     const r = rightFighter;
     const lIsYou = Boolean(l && youId && l.id === youId);
     const lChars = lIsYou ? Math.max(l?.chars || 0, localChars) : (l?.chars || 0);
-    const lProg = Math.min(100, Math.round((lChars / fighterMaxChars(l)) * 100));
-    const rProg = Math.min(100, Math.round(((r?.chars || 0) / fighterMaxChars(r)) * 100));
+    const cap = Math.max(1, maxChars);
+    const lProg = Math.min(100, Math.round((lChars / cap) * 100));
+    const rProg = Math.min(100, Math.round(((r?.chars || 0) / cap) * 100));
     const lMax = l?.max_hp || DEFAULT_MAX_HP;
     const rMax = r?.max_hp || DEFAULT_MAX_HP;
-    const lOrbs = (l?.orbs || []).join(',');
-    const rOrbs = (r?.orbs || []).join(',');
-    const key = `${round}|${lIsYou}|${l?.name}:${l?.hp}:${l?.prevHp}:${l?.weapon}:${l?.iai_armed}:${l?.hammer_streak}:${lOrbs}:${l?.shield || 0}:${lProg}|${r?.name}:${r?.hp}:${r?.prevHp}:${r?.weapon}:${r?.iai_armed}:${r?.hammer_streak}:${rOrbs}:${r?.shield || 0}:${rProg}`;
+    const key = `${round}|${lIsYou}|${l?.name}:${l?.hp}:${l?.prevHp}:${l?.weapon}:${l?.iai_armed}:${l?.hammer_streak}:${Boolean(l?.marked)}:${lProg}|${r?.name}:${r?.hp}:${r?.prevHp}:${r?.weapon}:${r?.iai_armed}:${r?.hammer_streak}:${Boolean(r?.marked)}:${rProg}`;
     if (!force && key === lastHudKey) return;
     lastHudKey = key;
 
@@ -1131,33 +1034,31 @@ export function createDuelArena(canvas, hud = {}) {
     if (hud.rightStatusEl) hud.rightStatusEl.innerHTML = renderStatusHtml(r);
   }
 
-  function setState({ racers = [], youId: me, racing: isRacing, round: rnd, maxChars: mc, spellMaxChars: smc }) {
+  function setState({ racers = [], youId: me, racing: isRacing, round: rnd, maxChars: mc }) {
     youId = me ?? youId;
     racing = Boolean(isRacing);
     if (rnd != null && rnd > 0) round = rnd;
     if (mc != null && mc > 0) maxChars = mc;
-    if (smc != null) spellMaxChars = smc > 0 ? smc : 0;
 
     const mine = racers.find((f) => f.id === youId) || racers[0] || null;
     const opp = racers.find((f) => f.id !== (mine?.id ?? '')) || null;
 
     if (mine) {
       const prevHp = leftFighter && leftFighter.id === mine.id ? leftFighter.prevHp : mine.hp;
-      leftFighter = { ...mine, orbs: normalizeOrbs(mine.orbs), shield: mine.shield || 0, prevHp: prevHp ?? mine.hp };
+      leftFighter = { ...mine, marked: Boolean(mine.marked), prevHp: prevHp ?? mine.hp };
     } else {
       leftFighter = null;
     }
 
     if (opp) {
       const prevHp = rightFighter && rightFighter.id === opp.id ? rightFighter.prevHp : opp.hp;
-      rightFighter = { ...opp, orbs: normalizeOrbs(opp.orbs), shield: opp.shield || 0, prevHp: prevHp ?? opp.hp };
+      rightFighter = { ...opp, marked: Boolean(opp.marked), prevHp: prevHp ?? opp.hp };
     } else {
       rightFighter = null;
     }
 
     if (!racing) {
       localChars = 0;
-      localOrbs = [];
     }
     syncHud();
   }
@@ -1180,10 +1081,6 @@ export function createDuelArena(canvas, hud = {}) {
     syncHud();
   }
 
-  function setLocalOrbs(orbs) {
-    localOrbs = normalizeOrbs(orbs);
-  }
-
   function hit() {
     localBounce = 1;
     const cat = getCat(leftFighter?.cat_id || 'mochi');
@@ -1192,7 +1089,7 @@ export function createDuelArena(canvas, hud = {}) {
   }
 
   function burstTFor(k) {
-    return k === 'beam' ? 0.28 : k === 'parry' ? 0.36 : k === 'iai' ? 0.44 : k === 'smash' ? 0.38 : 0.34;
+    return k === 'arrow' ? 0.30 : k === 'parry' ? 0.36 : k === 'iai' ? 0.44 : k === 'smash' ? 0.38 : 0.34;
   }
 
   function syncQteBanner() {
@@ -1215,7 +1112,6 @@ export function createDuelArena(canvas, hud = {}) {
     qte = {
       attackerSide,
       attackerWeapon: msg.attacker_weapon ? sanitizeWeapon(msg.attacker_weapon) : 'sword',
-      litElements: Array.isArray(msg.lit_elements) ? msg.lit_elements : [],
       delayMs: Math.max(1, Number(msg.delay_ms) || 800),
       windowMs: Math.max(1, Number(msg.window_ms) || 500),
       isDefender: Boolean(youId && msg.defender_id === youId),
@@ -1235,7 +1131,6 @@ export function createDuelArena(canvas, hud = {}) {
   function triggerRoundResult(msg) {
     const fromQte = Boolean(qte);
     clearParryQte();
-    localOrbs = [];
     // Capture previous HP before updating so lost pips flash crisply
     if (leftFighter) leftFighter.prevHp = leftFighter.hp;
     if (rightFighter) rightFighter.prevHp = rightFighter.hp;
@@ -1246,30 +1141,19 @@ export function createDuelArena(canvas, hud = {}) {
         weapon: f.weapon ? sanitizeWeapon(f.weapon) : undefined,
         iai_armed: Boolean(f.iai_armed),
         hammer_streak: f.hammer_streak || 0,
-        orbs: normalizeOrbs(f.orbs),
-        shield: f.shield || 0,
+        marked: Boolean(f.marked),
       };
-      const isLeft = Boolean(leftFighter && leftFighter.id === f.id);
-      const isRight = Boolean(rightFighter && rightFighter.id === f.id);
-      if (isLeft) {
+      if (leftFighter && leftFighter.id === f.id) {
         Object.assign(leftFighter, patch, { weapon: patch.weapon || leftFighter.weapon });
       }
-      if (isRight) {
+      if (rightFighter && rightFighter.id === f.id) {
         Object.assign(rightFighter, patch, { weapon: patch.weapon || rightFighter.weapon });
-      }
-      if (f.healed && (isLeft || isRight)) {
-        healPopups.push({ side: isLeft ? 'left' : 'right', t: 0, duration: 0.9 });
-        const hx = (isLeft ? LEFT_BASE_X : RIGHT_BASE_X) + 16;
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          spawnSpark(hx, STAGE_Y + 6, Math.cos(a) * 28, Math.sin(a) * 20 - 30, i % 2 === 0 ? '#6ad476' : '#e3ffda', 0.5, 2);
-        }
       }
     }
 
     const attackKind = msg.attack_kind || (!msg.winner_id || (!msg.damage && !msg.parried) ? 'clash' : 'slash');
     if (attackKind === 'clash') {
-      action = { type: 'clash', attackKind: 'clash', attackerSide: null, damage: 0, crit: false, ko: false, shieldBlocked: false, t: 0 };
+      action = { type: 'clash', attackKind: 'clash', attackerSide: null, damage: 0, crit: false, markedHit: false, ko: false, t: 0 };
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
         spawnSpark(W / 2, STAGE_Y + 12, Math.cos(a) * 55, Math.sin(a) * 40 - 10, '#9ee8ff', 0.45, 2);
@@ -1285,9 +1169,7 @@ export function createDuelArena(canvas, hud = {}) {
         damage: msg.damage || 0,
         crit: Boolean(msg.crit),
         parried: Boolean(msg.parried),
-        shieldBlocked: Boolean(msg.shield_blocked),
-        amplified: Boolean(msg.amplified),
-        litElements: Array.isArray(msg.lit_elements) ? msg.lit_elements : [],
+        markedHit: Boolean(msg.marked_hit),
         ko: Boolean(msg.ko),
         t: fromQte ? burstTFor(attackKind) : 0,
         burstDone: false,
@@ -1307,15 +1189,17 @@ export function createDuelArena(canvas, hud = {}) {
         text = `PARRY! ${dName} blocked · IAI ARMED!`;
       } else if (attackKind === 'iai') {
         text = `IAI SLASH! ${wName} deals ${msg.damage} dmg${koTag}`;
-      } else if (attackKind === 'beam') {
-        const k = Array.isArray(msg.lit_elements) ? msg.lit_elements.length : 0;
-        text = msg.amplified
-          ? `ELEMENTAL SURGE (4/4)! ${wName} deals ${msg.damage} dmg${koTag}`
-          : `BEAM (${k}/4)! ${wName} deals ${msg.damage} dmg${koTag}`;
+      } else if (attackKind === 'arrow') {
+        if (msg.marked_hit && msg.crit) {
+          text = `MARKED CRIT! ${wName} deals ${msg.damage} dmg${koTag}`;
+        } else if (msg.marked_hit) {
+          text = `MARKED SHOT! ${wName} deals ${msg.damage} dmg${koTag}`;
+        } else {
+          const markTag = loser?.marked && !msg.ko ? ' · MARKED!' : '';
+          text = `ARROW! ${wName} deals ${msg.damage} dmg${markTag}${koTag}`;
+        }
       } else if (attackKind === 'smash') {
-        text = msg.shield_blocked
-          ? `SMASH! ${wName} deals ${msg.damage} dmg${koTag}`
-          : `SMASH ×${msg.damage}! ${wName} deals ${msg.damage} dmg${koTag}`;
+        text = `SMASH ×${msg.damage}! ${wName} deals ${msg.damage} dmg${koTag}`;
       } else {
         const critTag = msg.crit ? 'CRIT! 100% ACC · ' : '';
         text = `${critTag}${wName} deals ${msg.damage} dmg${koTag}`;
@@ -1323,13 +1207,7 @@ export function createDuelArena(canvas, hud = {}) {
       if (msg.parry_missed) {
         text = `MISSED PARRY! · ${text}`;
       }
-      if (msg.shield_blocked) {
-        text += ' · SHIELD';
-      }
-      for (const f of msg.fighters || []) {
-        if (f.healed) text += ` · ${f.name} +1 HP`;
-      }
-      const big = Boolean(msg.crit || msg.amplified || attackKind === 'iai' || attackKind === 'parry');
+      const big = Boolean(msg.crit || msg.marked_hit || attackKind === 'iai' || attackKind === 'parry');
       hud.bannerEl.textContent = text;
       hud.bannerEl.classList.remove('is-parry-qte');
       hud.bannerEl.classList.toggle('is-crit', big);
@@ -1353,11 +1231,8 @@ export function createDuelArena(canvas, hud = {}) {
 
   function reset() {
     localChars = 0;
-    localOrbs = [];
     localBounce = 0;
-    spellMaxChars = 0;
     action = null;
-    healPopups.length = 0;
     lastHudKey = '';
     for (const s of sparks) s.alive = false;
     clearBanner();
@@ -1379,33 +1254,28 @@ export function createDuelArena(canvas, hud = {}) {
       if (action.type === 'hit' && !action.burstDone && action.t >= burstT) {
         action.burstDone = true;
         const hitX = (action.attackerSide === 'left' ? RIGHT_BASE_X : LEFT_BASE_X) + (k === 'parry' ? (action.attackerSide === 'left' ? 4 : 28) : 16);
-        const heavy = action.crit || action.amplified || k === 'iai' || k === 'parry' || (k === 'smash' && action.damage >= 3);
+        const heavy = action.crit || action.markedHit || k === 'iai' || k === 'parry' || (k === 'smash' && action.damage >= 3);
         const count = heavy ? 18 : 10;
         for (let i = 0; i < count; i++) {
           const a = (i / count) * Math.PI * 2 + Math.random() * 0.25;
           const speed = (heavy ? 70 : 46) + Math.random() * 34;
           let color;
           if (k === 'parry' || k === 'iai') color = i % 2 === 0 ? '#7cf7ff' : '#ffffff';
-          else if (k === 'beam') color = action.amplified ? ['#ff5d3a', '#2cb8ff', '#45b854', '#f0b429'][i % 4] : '#d2a8ff';
+          else if (k === 'arrow') {
+            color = action.crit
+              ? (i % 2 === 0 ? '#ffe05c' : '#ffffff')
+              : action.markedHit
+                ? (i % 2 === 0 ? '#ff9f1c' : '#ff4d5a')
+                : (i % 2 === 0 ? '#ff6b7a' : '#fff4e0');
+          }
           else if (k === 'smash') color = i % 2 === 0 ? '#ff9f1c' : '#ffe6a7';
           else color = action.crit ? (i % 2 === 0 ? '#ffe05c' : '#fff8d6') : (i % 2 === 0 ? '#ff6b7a' : '#fff4e0');
           spawnSpark(hitX, STAGE_Y + 12, Math.cos(a) * speed, Math.sin(a) * speed - 18, color, 0.48, heavy ? 3 : 2);
-        }
-        if (action.shieldBlocked) {
-          for (let i = 0; i < 8; i++) {
-            const a = (i / 8) * Math.PI * 2;
-            spawnSpark(hitX, STAGE_Y + 12, Math.cos(a) * 52, Math.sin(a) * 44 - 22, i % 2 === 0 ? '#7cf7ff' : '#2cb8ff', 0.45, 2);
-          }
         }
       }
       if (action.t >= 2.25 && !action.ko) {
         action = null;
       }
-    }
-
-    for (let i = healPopups.length - 1; i >= 0; i--) {
-      healPopups[i].t += dt;
-      if (healPopups[i].t >= healPopups[i].duration) healPopups.splice(i, 1);
     }
 
     for (let i = 0; i < MAX_SPARKS; i++) {
@@ -1422,8 +1292,9 @@ export function createDuelArena(canvas, hud = {}) {
     }
 
     const lIsYou = Boolean(leftFighter && youId && leftFighter.id === youId);
-    const lProg = Math.min(1, (lIsYou ? Math.max(leftFighter?.chars || 0, localChars) : (leftFighter?.chars || 0)) / fighterMaxChars(leftFighter));
-    const rProg = Math.min(1, (rightFighter?.chars || 0) / fighterMaxChars(rightFighter));
+    const cap = Math.max(1, maxChars);
+    const lProg = Math.min(1, (lIsYou ? Math.max(leftFighter?.chars || 0, localChars) : (leftFighter?.chars || 0)) / cap);
+    const rProg = Math.min(1, (rightFighter?.chars || 0) / cap);
 
     drawDuelFrame(ctx, {
       animTime,
@@ -1436,8 +1307,6 @@ export function createDuelArena(canvas, hud = {}) {
       action,
       qte,
       sparks,
-      leftLiveOrbs: racing && lIsYou ? localOrbs : [],
-      healPopups,
     });
   }
 
@@ -1481,7 +1350,6 @@ export function createDuelArena(canvas, hud = {}) {
     setState,
     applyTick,
     setLocalProgress,
-    setLocalOrbs,
     hit,
     triggerParryQte,
     clearParryQte,

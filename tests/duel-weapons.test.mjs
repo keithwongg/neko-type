@@ -177,14 +177,14 @@ test('drawDuelFrame renders all 4 weapons and all 6 attack_kind animations witho
     { type: 'clash', attackKind: 'clash', attackerWeapon: 'sword', defenderWeapon: 'katana', damage: 0 },
     { type: 'hit', attackKind: 'slash', attackerWeapon: 'sword', defenderWeapon: 'hammer', damage: 1, crit: false },
     { type: 'hit', attackKind: 'slash', attackerWeapon: 'sword', defenderWeapon: 'hammer', damage: 2, crit: true },
-    { type: 'hit', attackKind: 'beam', attackerWeapon: 'staff', defenderWeapon: 'sword', damage: 1, litElements: [] },
-    { type: 'hit', attackKind: 'beam', attackerWeapon: 'staff', defenderWeapon: 'sword', damage: 2, litElements: ['fire', 'ice'] },
-    { type: 'hit', attackKind: 'beam', attackerWeapon: 'staff', defenderWeapon: 'sword', damage: 3, amplified: true, litElements: ['fire', 'ice', 'earth', 'air'] },
+    { type: 'hit', attackKind: 'arrow', attackerWeapon: 'bow', defenderWeapon: 'sword', damage: 1, markedHit: false, crit: false },
+    { type: 'hit', attackKind: 'arrow', attackerWeapon: 'bow', defenderWeapon: 'sword', damage: 2, markedHit: true, crit: false },
+    { type: 'hit', attackKind: 'arrow', attackerWeapon: 'bow', defenderWeapon: 'sword', damage: 3, markedHit: true, crit: true },
     { type: 'hit', attackKind: 'iai', attackerWeapon: 'katana', defenderWeapon: 'sword', damage: 5, ko: true },
     { type: 'hit', attackKind: 'smash', attackerWeapon: 'hammer', defenderWeapon: 'katana', damage: 1 },
     { type: 'hit', attackKind: 'smash', attackerWeapon: 'hammer', defenderWeapon: 'katana', damage: 3 },
     { type: 'hit', attackKind: 'parry', attackerWeapon: 'sword', defenderWeapon: 'katana', damage: 0, parried: true },
-    { type: 'hit', attackKind: 'parry', attackerWeapon: 'staff', defenderWeapon: 'katana', damage: 0, parried: true, litElements: ['fire'] },
+    { type: 'hit', attackKind: 'parry', attackerWeapon: 'bow', defenderWeapon: 'katana', damage: 0, parried: true },
   ];
 
   const cv = makeMockCanvas();
@@ -206,7 +206,7 @@ test('drawDuelFrame renders all 4 weapons and all 6 attack_kind animations witho
   }
 });
 
-test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and updates banners/status', async () => {
+test('createDuelArena spectator HUD omits local arrow, tracks shared maxChars, and updates banners/status', async () => {
   installMockDom();
   const { createDuelArena } = await import('../static/js/duel-arena.js');
   const cv = makeMockCanvas();
@@ -227,14 +227,13 @@ test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and u
   const arena = createDuelArena(cv, hud);
   arena.setState({
     racers: [
-      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, chars: 50, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
-      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, chars: 40, weapon: 'sword', iai_armed: false, hammer_streak: 0 },
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, chars: 40, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, chars: 40, weapon: 'sword', iai_armed: false, hammer_streak: 0, marked: false },
     ],
     youId: 'p3',
     racing: true,
     round: 1,
     maxChars: 80,
-    spellMaxChars: 100,
   });
   assert.equal(hud.leftNameEl.textContent, 'Host');
   assert.equal(hud.leftHpEl.textContent, '5/5 HP');
@@ -250,14 +249,12 @@ test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and u
     crit: false,
     ko: false,
     parried: true,
-    amplified: false,
     attack_kind: 'parry',
-    attacker_weapon: 'staff',
+    attacker_weapon: 'bow',
     defender_weapon: 'katana',
-    lit_elements: ['fire'],
     fighters: [
-      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
-      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: true, hammer_streak: 0 },
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: true, hammer_streak: 0, marked: false },
     ],
   });
   assert.equal(hud.bannerEl.textContent, 'PARRY! Bot blocked · IAI ARMED!');
@@ -271,38 +268,15 @@ test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and u
     crit: false,
     ko: true,
     parried: false,
-    amplified: false,
     attack_kind: 'iai',
     attacker_weapon: 'katana',
-    defender_weapon: 'staff',
-    lit_elements: [],
+    defender_weapon: 'bow',
     fighters: [
-      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 0, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
-      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: false, hammer_streak: 0 },
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 0, max_hp: 5, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 5, max_hp: 5, weapon: 'katana', iai_armed: false, hammer_streak: 0, marked: false },
     ],
   });
   assert.equal(hud.bannerEl.textContent, 'IAI SLASH! Bot deals 5 dmg · KO!');
-
-  arena.triggerRoundResult({
-    round: 1,
-    winner_id: 'p1',
-    loser_id: 'p2',
-    damage: 3,
-    crit: false,
-    ko: false,
-    parried: false,
-    amplified: true,
-    attack_kind: 'beam',
-    attacker_weapon: 'staff',
-    defender_weapon: 'hammer',
-    lit_elements: ['fire', 'ice', 'earth', 'air'],
-    fighters: [
-      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 5, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
-      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 2, max_hp: 5, weapon: 'hammer', iai_armed: false, hammer_streak: 2 },
-    ],
-  });
-  assert.equal(hud.bannerEl.textContent, 'ELEMENTAL SURGE (4/4)! Host deals 3 dmg');
-  assert.match(hud.rightStatusEl.innerHTML, /×2/);
 
   arena.triggerRoundResult({
     round: 2,
@@ -312,17 +286,16 @@ test('createDuelArena spectator HUD omits local arrow, uses spellMaxChars, and u
     crit: false,
     ko: false,
     parried: false,
-    amplified: false,
     attack_kind: 'smash',
     attacker_weapon: 'hammer',
-    defender_weapon: 'staff',
-    lit_elements: [],
+    defender_weapon: 'bow',
     fighters: [
-      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 3, max_hp: 5, weapon: 'staff', iai_armed: false, hammer_streak: 0 },
-      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 2, max_hp: 5, weapon: 'hammer', iai_armed: false, hammer_streak: 2 },
+      { id: 'p1', name: 'Host', cat_id: 'mochi', hp: 3, max_hp: 5, weapon: 'bow', iai_armed: false, hammer_streak: 0, marked: false },
+      { id: 'p2', name: 'Bot', cat_id: 'midnight', hp: 2, max_hp: 5, weapon: 'hammer', iai_armed: false, hammer_streak: 2, marked: false },
     ],
   });
   assert.equal(hud.bannerEl.textContent, 'SMASH ×2! Bot deals 2 dmg');
+  assert.match(hud.rightStatusEl.innerHTML, /×2/);
 });
 
 test('createTypingView tags elemental words without extra children and updates orb states on typing and backspace', async () => {
@@ -448,11 +421,11 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   const { WEAPONS } = await import('../static/js/weapons.js');
   const { createDuelArena } = await import('../static/js/duel-arena.js');
 
-  assert.equal(WEAPONS.find((w) => w.id === 'staff').summary, 'F:+1 dmg · I:shield · E:+1 hp · A:+12% wpm · 4/4:3 dmg');
-  assert.equal(WEAPONS.find((w) => w.id === 'katana').summary, '100% parry (Space QTE, ≥30 wpm) → 5 dmg Iai');
+  assert.equal(WEAPONS.find((w) => w.id === 'bow').summary, '1 dmg + Mark · 2–3 next');
+  assert.equal(WEAPONS.find((w) => w.id === 'katana').summary, 'Parry QTE → 5 dmg Iai');
 
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
-  assert.ok(html.includes('Sword, Book, Katana &amp; Hammer'));
+  assert.ok(html.includes('Sword, Bow, Katana &amp; Hammer'));
   assert.equal(html.includes('Sword, Staff, Katana'), false);
   const cardMatch = html.match(/id="duel-mode-card"[\s\S]*?<\/div>\s*<\/div>/);
   assert.ok(cardMatch, 'duel-mode-card should exist');
@@ -473,7 +446,7 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   });
   arena.triggerParryQte({
     round: 1, attacker_id: 'p2', defender_id: 'p1',
-    attacker_weapon: 'sword', lit_elements: [], delay_ms: 800, window_ms: 500,
+    attacker_weapon: 'sword', delay_ms: 800, window_ms: 500,
   });
   assert.match(bannerEl.textContent, /GET READY/i);
   assert.equal(bannerEl.hidden, false);
@@ -498,10 +471,10 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   rafCb(now);
   assert.ok(cv.getFillCalls() > fillsBefore);
 
-  // Attacker / Staff view shows PARRYING (never PRESS SPACE) and clearBanner clears QTE state
+  // Attacker / Bow view shows PARRYING (never PRESS SPACE) and clearBanner clears QTE state
   arena.setState({
     racers: [
-      { id: 'p1', name: 'Mochi', cat_id: 'mochi', weapon: 'staff', hp: 5, max_hp: 5 },
+      { id: 'p1', name: 'Mochi', cat_id: 'mochi', weapon: 'bow', hp: 5, max_hp: 5 },
       { id: 'p2', name: 'Kuro', cat_id: 'tuxedo', weapon: 'katana', hp: 5, max_hp: 5 },
     ],
     youId: 'p1',
@@ -510,7 +483,7 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   });
   arena.triggerParryQte({
     round: 2, attacker_id: 'p1', defender_id: 'p2',
-    attacker_weapon: 'staff', lit_elements: ['fire'], delay_ms: 600, window_ms: 500,
+    attacker_weapon: 'bow', delay_ms: 600, window_ms: 500,
   });
   for (let i = 0; i < 16; i++) { now += 50; rafCb(now); }
   assert.match(bannerEl.textContent, /PARRYING/i);
@@ -521,192 +494,117 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   arena.stop();
 });
 
-test('drawDuelFrame and createDuelArena render Book orb arc, live preview, ice shield, heal popup, and HUD pills', async () => {
+test('drawDuelFrame and createDuelArena render Bow arrow, aim aura, Mark reticle, MARKED pill, and banners', async () => {
   installMockDom();
-  let rafCb = null;
-  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
   const fs = await import('node:fs');
-  const { ELEMENTS } = await import('../static/js/weapons.js');
   const { drawDuelFrame, createDuelArena } = await import('../static/js/duel-arena.js');
   const { hydrateCatalogCats } = await import('../static/js/cat-sprites.js');
   hydrateCatalogCats([{ id: 'mochi', name: 'Mochi', rarity: 'common', palette: {}, trail: ['#ffe066'] }]);
 
   const hasColor = (cv, hex) => cv.fills.some((f) => f.startsWith(`${hex}@`));
-  const baseLeft = { id: 'p1', name: 'Mage', cat_id: 'mochi', weapon: 'staff', hp: 5, max_hp: 5, orbs: [], shield: 0 };
-  const baseRight = { id: 'p2', name: 'Bot', cat_id: 'mochi', weapon: 'sword', hp: 5, max_hp: 5 };
+  const bowLeft = { id: 'p1', name: 'Archer', cat_id: 'mochi', weapon: 'bow', hp: 5, max_hp: 5, marked: false };
+  const swordRight = { id: 'p2', name: 'Bot', cat_id: 'mochi', weapon: 'sword', hp: 5, max_hp: 5, marked: false };
 
-  // Unlit vs banked vs live preview (ignores unknown/duplicates, does not leak onto sword cat)
-  const cvEmpty = makeMockCanvas();
-  drawDuelFrame(cvEmpty.ctx, { left: baseLeft, right: baseRight, animTime: 0.2 });
-  assert.equal(hasColor(cvEmpty, ELEMENTS.fire.color), false);
-  const cvBanked = makeMockCanvas();
-  drawDuelFrame(cvBanked.ctx, {
-    left: { ...baseLeft, orbs: ['fire', 'ice', 'fire', 'bogus'] },
-    right: baseRight,
-    animTime: 0.2,
-  });
-  assert.ok(hasColor(cvBanked, ELEMENTS.fire.color), 'fire banked orb drawn');
-  assert.ok(hasColor(cvBanked, ELEMENTS.ice.color), 'ice banked orb drawn');
-  assert.equal(hasColor(cvBanked, ELEMENTS.earth.color), false);
-  assert.notDeepEqual(cvBanked.fills, cvEmpty.fills);
+  // Reticle appears only when marked && !ko; aim aura appears only when opponent is marked
+  const cvPlain = makeMockCanvas();
+  drawDuelFrame(cvPlain.ctx, { left: bowLeft, right: swordRight, animTime: 0.4 });
+  assert.equal(hasColor(cvPlain, '#ff4d5a'), false);
+  assert.equal(hasColor(cvPlain, '#ffe48f'), true); // bow grip uses #ffe48f; check exact aim glint pixel
+  const cvMarkedOpp = makeMockCanvas();
+  drawDuelFrame(cvMarkedOpp.ctx, { left: bowLeft, right: { ...swordRight, marked: true }, animTime: 0.4 });
+  assert.ok(hasColor(cvMarkedOpp, '#ff4d5a'), 'marked reticle drawn above opponent');
+  assert.notDeepEqual(cvMarkedOpp.fills, cvPlain.fills);
+  const aimGlint = '#ffe48f@9,-8,1,7';
+  assert.ok(cvMarkedOpp.fills.includes(aimGlint), 'aim aura glint drawn when opponent is marked');
+  assert.equal(cvPlain.fills.includes(aimGlint), false);
 
-  const cvLive = makeMockCanvas();
-  drawDuelFrame(cvLive.ctx, {
-    left: { ...baseLeft, orbs: ['ice'] },
-    right: baseRight,
-    leftLiveOrbs: ['earth', 'bogus'],
-    animTime: 0.2,
-  });
-  assert.ok(hasColor(cvLive, ELEMENTS.ice.color), 'banked ice stays lit');
-  assert.ok(hasColor(cvLive, ELEMENTS.earth.color), 'live earth orb drawn');
+  const cvMarkedSelf = makeMockCanvas();
+  drawDuelFrame(cvMarkedSelf.ctx, { left: { ...bowLeft, marked: true }, right: swordRight, animTime: 0.4 });
+  assert.equal(cvMarkedSelf.fills.includes(aimGlint), false, 'self-mark does not grant aim aura');
 
-  // Ice shield barrier & BLOCKED! on 0-dmg slash/beam + heal popup
-  const cvNoShield = makeMockCanvas();
-  drawDuelFrame(cvNoShield.ctx, { left: baseLeft, right: baseRight, animTime: 0.2 });
-  const cvShield = makeMockCanvas();
-  drawDuelFrame(cvShield.ctx, { left: { ...baseLeft, shield: 1 }, right: baseRight, animTime: 0.2 });
-  assert.equal(hasColor(cvNoShield, '#2cb8ff'), false);
-  assert.ok(hasColor(cvShield, '#2cb8ff'), 'ice shield barrier drawn');
+  const cvKo = makeMockCanvas();
+  drawDuelFrame(cvKo.ctx, { left: bowLeft, right: { ...swordRight, hp: 0, marked: true }, animTime: 0.4 });
+  assert.equal(hasColor(cvKo, '#ff4d5a'), false, 'KO hides reticle');
 
-  for (const attackKind of ['slash', 'beam', 'smash', 'iai']) {
-    const cvBlk = makeMockCanvas();
-    const cvHit = makeMockCanvas();
-    drawDuelFrame(cvBlk.ctx, {
-      left: baseRight,
-      right: baseLeft,
-      action: { type: 'hit', attackKind, attackerSide: 'left', damage: 0, shieldBlocked: true, t: 0.55 },
-      animTime: 0.55,
-    });
-    drawDuelFrame(cvHit.ctx, {
-      left: baseRight,
-      right: baseLeft,
-      action: { type: 'hit', attackKind, attackerSide: 'left', damage: 1, shieldBlocked: false, t: 0.55 },
-      animTime: 0.55,
-    });
-    assert.ok(hasColor(cvBlk, '#7cf7ff'), `${attackKind} blocked renders cyan BLOCKED! text`);
-    assert.notDeepEqual(cvBlk.fills, cvHit.fills);
+  // Arrow animation distinguishes normal, markedHit, and markedHit+crit
+  for (const t of [0.25, 0.5]) {
+    const cv1 = makeMockCanvas();
+    const cv2 = makeMockCanvas();
+    const cv3 = makeMockCanvas();
+    drawDuelFrame(cv1.ctx, { left: bowLeft, right: swordRight, action: { type: 'hit', attackKind: 'arrow', attackerSide: 'left', damage: 1, markedHit: false, crit: false, t }, animTime: t });
+    drawDuelFrame(cv2.ctx, { left: bowLeft, right: swordRight, action: { type: 'hit', attackKind: 'arrow', attackerSide: 'left', damage: 2, markedHit: true, crit: false, t }, animTime: t });
+    drawDuelFrame(cv3.ctx, { left: bowLeft, right: swordRight, action: { type: 'hit', attackKind: 'arrow', attackerSide: 'left', damage: 3, markedHit: true, crit: true, t }, animTime: t });
+    assert.notDeepEqual(cv1.fills, cv2.fills, `arrow t=${t} normal vs markedHit`);
+    assert.notDeepEqual(cv2.fills, cv3.fills, `arrow t=${t} markedHit vs crit`);
   }
 
-  const cvHeal = makeMockCanvas();
-  drawDuelFrame(cvHeal.ctx, {
-    left: baseLeft,
-    right: baseRight,
-    healPopups: [{ side: 'left', t: 0.2, duration: 0.9 }],
-    animTime: 0.2,
+  // Katana Iai chargeOrb still works without ELEMENTS; Bow QTE draws arrow toward guard
+  const cvIai = makeMockCanvas();
+  drawDuelFrame(cvIai.ctx, {
+    left: { ...bowLeft, weapon: 'katana', iai_armed: true },
+    right: swordRight,
+    action: { type: 'hit', attackKind: 'iai', attackerSide: 'left', damage: 5, t: 0.15 },
+    animTime: 0.15,
   });
-  assert.ok(hasColor(cvHeal, '#6ad476'), 'heal popup draws green +1');
+  assert.ok(hasColor(cvIai, '#7cf7ff'), 'Katana Iai chargeOrb renders cyan');
 
-  // createDuelArena HUD pills, cache key, live orbs lifecycle, spectator isolation, and banners
+  const cvQte = makeMockCanvas();
+  drawDuelFrame(cvQte.ctx, {
+    left: bowLeft,
+    right: { ...swordRight, weapon: 'katana' },
+    qte: { attackerSide: 'left', attackerWeapon: 'bow', delayMs: 800, windowMs: 500, isDefender: false, t: 0.65 },
+    animTime: 0.65,
+  });
+  assert.ok(
+    cvQte.fills.some((f) => f.startsWith('#85522d@') && Number(f.split('@')[1].split(',')[0]) > 100),
+    'Bow QTE renders mid-air arrow shaft toward guard',
+  );
+
+  // createDuelArena: no setLocalOrbs, MARKED pill + cache key, arrow banners (incl. KO omitting MARKED)
   const cv = makeMockCanvas();
   const leftStatusEl = makeMockEl('ls');
   const rightStatusEl = makeMockEl('rs');
   const bannerEl = makeMockEl('bn');
   const arena = createDuelArena(cv, { leftStatusEl, rightStatusEl, bannerEl });
-  arena.start();
-  let now = 100;
-  const renderOnce = () => { cv.fills.length = 0; now += 32; rafCb(now); };
+  assert.equal(arena.setLocalOrbs, undefined);
+  arena.setState({ racers: [bowLeft, swordRight], youId: 'p1', racing: false, round: 1 });
+  assert.ok(leftStatusEl.innerHTML.includes('Bow'));
+  assert.equal(rightStatusEl.innerHTML.includes('MARKED'), false);
 
-  arena.setState({
-    racers: [
-      { ...baseLeft, orbs: ['ice'], shield: 0 },
-      baseRight,
-    ],
-    youId: 'p1',
-    racing: true,
-    round: 2,
-  });
-  assert.ok(leftStatusEl.innerHTML.includes('Book'));
-  assert.equal(leftStatusEl.innerHTML.includes('SHIELD'), false);
-  arena.setLocalOrbs(['fire', 'fire', 'nope']);
-  renderOnce();
-  assert.ok(hasColor(cv, ELEMENTS.fire.color) && hasColor(cv, ELEMENTS.ice.color));
-
-  // Dropping live orb keeps banked ice
-  arena.setLocalOrbs([]);
-  renderOnce();
-  assert.equal(hasColor(cv, ELEMENTS.fire.color), false);
-  assert.ok(hasColor(cv, ELEMENTS.ice.color));
-
-  // Re-add live orb, then spectator view must not leak localOrbs
-  arena.setLocalOrbs(['fire']);
-  arena.setState({
-    racers: [{ ...baseLeft, orbs: ['ice'], shield: 1 }, baseRight],
-    youId: 'spec-1',
-    racing: true,
-    round: 2,
-  });
-  assert.ok(leftStatusEl.innerHTML.includes('SHIELD'), 'syncHud updates when only shield changes');
-  renderOnce();
-  assert.equal(hasColor(cv, ELEMENTS.fire.color), false, 'spectator does not see localOrbs');
-
-  // Non-racing clears localOrbs; 4/4 orbs shows SURGE READY
-  arena.setState({
-    racers: [{ ...baseLeft, orbs: ['fire', 'ice', 'earth', 'air'], shield: 1 }, baseRight],
-    youId: 'p1',
-    racing: false,
-    round: 2,
-  });
-  assert.ok(leftStatusEl.innerHTML.includes('SURGE READY'));
-  arena.setState({
-    racers: [{ ...baseLeft, orbs: [], shield: 0 }, baseRight],
-    youId: 'p1',
-    racing: true,
-    round: 2,
-  });
-  renderOnce();
-  assert.equal(hasColor(cv, ELEMENTS.fire.color), false, 'stale localOrbs cleared when !racing');
-
-  // triggerRoundResult clears localOrbs & formats SHIELD / +1 HP / blocked SMASH / Clash heal banners
-  arena.setLocalOrbs(['earth']);
-  arena.triggerRoundResult({
-    round: 2,
-    winner_id: 'p2',
-    loser_id: 'p1',
-    damage: 0,
-    attack_kind: 'slash',
-    attacker_weapon: 'sword',
-    defender_weapon: 'staff',
-    shield_blocked: true,
-    fighters: [
-      { ...baseLeft, hp: 5, orbs: [], shield: 0, healed: true },
-      { ...baseRight, hp: 5 },
-    ],
-  });
-  assert.equal(bannerEl.textContent, 'Bot deals 0 dmg · SHIELD · Mage +1 HP');
-  renderOnce();
-  assert.equal(hasColor(cv, ELEMENTS.earth.color), false, 'triggerRoundResult clears localOrbs');
+  arena.setState({ racers: [bowLeft, { ...swordRight, marked: true }], youId: 'p1', racing: false, round: 1 });
+  assert.ok(rightStatusEl.innerHTML.includes('MARKED'), 'syncHud updates when only marked changes');
 
   arena.triggerRoundResult({
-    round: 3,
-    winner_id: 'p2',
-    loser_id: 'p1',
-    damage: 0,
-    attack_kind: 'smash',
-    attacker_weapon: 'hammer',
-    defender_weapon: 'staff',
-    shield_blocked: true,
-    fighters: [baseLeft, { ...baseRight, weapon: 'hammer' }],
+    round: 1, winner_id: 'p1', loser_id: 'p2', damage: 1, attack_kind: 'arrow',
+    attacker_weapon: 'bow', defender_weapon: 'sword',
+    fighters: [bowLeft, { ...swordRight, hp: 4, marked: true }],
   });
-  assert.equal(bannerEl.textContent, 'SMASH! Bot deals 0 dmg · SHIELD');
+  assert.equal(bannerEl.textContent, 'ARROW! Archer deals 1 dmg · MARKED!');
 
   arena.triggerRoundResult({
-    round: 4,
-    winner_id: null,
-    loser_id: null,
-    damage: 0,
-    attack_kind: 'clash',
-    fighters: [{ ...baseLeft, healed: true }, baseRight],
+    round: 2, winner_id: 'p1', loser_id: 'p2', damage: 1, ko: true, attack_kind: 'arrow',
+    attacker_weapon: 'bow', defender_weapon: 'sword',
+    fighters: [bowLeft, { ...swordRight, hp: 0, marked: true }],
   });
-  assert.equal(bannerEl.textContent, 'ROUND 4: CLASH! 0 DMG · Mage +1 HP');
+  assert.equal(bannerEl.textContent, 'ARROW! Archer deals 1 dmg · KO!');
 
-  arena.setLocalOrbs(['fire']);
-  arena.reset();
-  renderOnce();
-  assert.equal(hasColor(cv, ELEMENTS.fire.color), false, 'reset clears localOrbs');
+  arena.triggerRoundResult({
+    round: 2, winner_id: 'p1', loser_id: 'p2', damage: 2, marked_hit: true, crit: false, attack_kind: 'arrow',
+    attacker_weapon: 'bow', defender_weapon: 'sword',
+    fighters: [bowLeft, { ...swordRight, hp: 2, marked: false }],
+  });
+  assert.equal(bannerEl.textContent, 'MARKED SHOT! Archer deals 2 dmg');
+
+  arena.triggerRoundResult({
+    round: 2, winner_id: 'p1', loser_id: 'p2', damage: 3, marked_hit: true, crit: true, attack_kind: 'arrow',
+    attacker_weapon: 'bow', defender_weapon: 'sword',
+    fighters: [bowLeft, { ...swordRight, hp: 1, marked: false }],
+  });
+  assert.equal(bannerEl.textContent, 'MARKED CRIT! Archer deals 3 dmg');
   arena.stop();
 
   const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
-  assert.ok(css.includes('.duel-status-pill.is-shield'));
-  assert.ok(css.includes('.duel-status-pill.is-surge'));
+  assert.ok(css.includes('.duel-status-pill.is-marked'));
+  assert.equal(css.includes('.is-shield'), false);
+  assert.equal(css.includes('.is-surge'), false);
 });
-
