@@ -354,3 +354,86 @@ test('typing-view syncLayout realigns caret and resize runs when stageEl is repa
     Object.assign(globalThis, saved);
   }
 });
+
+test('stealth.css meets WCAG AA across all 4 skins (standard and cb-mode) and has balanced braces', () => {
+  const css = fs.readFileSync('static/stealth.css', 'utf8');
+  assertBalancedBraces(css, 'static/stealth.css');
+
+  for (const skin of ['vscode', 'excel', 'chatgpt', 'claude']) {
+    const base = extractVars(extractRuleBody(css, `html[data-stealth="${skin}"] #stealth-shell`));
+    const typingBg = (skin === 'chatgpt' || skin === 'claude') ? base['--surface-2'] : base['--surface'];
+    assertAA(`${skin} text`, base['--text'], typingBg);
+    assertAA(`${skin} muted`, base['--muted'], typingBg);
+    assertAA(`${skin} error`, base['--error'], typingBg);
+    assertAA(`${skin} accent ink`, base['--stealth-accent-ink'], base['--stealth-accent']);
+    if (skin === 'vscode') assertAA('vscode bar white', '#ffffff', base['--stealth-accent']);
+    if (skin === 'excel') assertAA('excel bar white', '#ffffff', base['--stealth-accent']);
+
+    const cb = {
+      ...base,
+      ...extractVars(extractRuleBody(css, `html.cb-mode[data-stealth="${skin}"] #stealth-shell`)),
+    };
+    const cbTypingBg = (skin === 'chatgpt' || skin === 'claude') ? cb['--surface-2'] : cb['--surface'];
+    assertAA(`${skin} cb error`, cb['--error'], cbTypingBg);
+    assertAA(`${skin} cb error-extra`, cb['--error-extra'], cb['--error-extra-bg']);
+    assertAA(`${skin} cb accent ink`, cb['--stealth-accent-ink'], cb['--stealth-accent']);
+    if (skin === 'excel') assert.equal(cb['--stealth-accent'], '#0b4ab8');
+  }
+
+  for (const needle of [
+    'html[data-stealth] .shell',
+    'display: none !important',
+    '.ch.incorrect',
+    '.ch.extra',
+    'underline wavy',
+    'underline dotted',
+    'line-through',
+    'html.cb-mode #stealth-shell .caret',
+    'width: 4px',
+    '@media (max-width: 720px)',
+  ]) {
+    assert.ok(css.includes(needle), `stealth.css missing: ${needle}`);
+  }
+  assert.ok(!css.includes('.letter.incorrect'), 'stealth.css must target .ch.incorrect, not .letter');
+  assert.ok(!css.includes('.letter.extra'), 'stealth.css must target .ch.extra, not .letter');
+});
+
+test('index.html includes stealth.css, no-flash head bootstrap, menu popover, and sibling #stealth-shell', () => {
+  const html = fs.readFileSync('static/index.html', 'utf8');
+  const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
+  assert.ok(headMatch, 'missing <head>');
+  const head = headMatch[1];
+
+  const stylesIdx = head.indexOf('href="/styles.css"');
+  const stealthIdx = head.indexOf('href="/stealth.css"');
+  assert.ok(stylesIdx >= 0 && stealthIdx > stylesIdx, 'stealth.css must appear after styles.css in <head>');
+
+  const scriptMatch = head.match(/<script>([\s\S]*?)<\/script>/i);
+  assert.ok(scriptMatch, 'missing inline <head> bootstrap <script>');
+  const boot = scriptMatch[1];
+  for (const tok of [
+    'try',
+    'neko_dark_mode',
+    'neko_cb_mode',
+    'neko_stealth_active',
+    'neko_stealth_skin',
+    'dataset.stealth',
+    'notes-30.ts',
+    'Q4_Tracker.xlsx',
+    'New chat',
+    'data:image/svg+xml',
+  ]) {
+    assert.ok(boot.includes(tok), `head bootstrap missing: ${tok}`);
+  }
+
+  assert.ok(html.includes('id="btn-stealth-menu"'), 'missing #btn-stealth-menu');
+  assert.ok(html.includes('id="stealth-menu-popover"'), 'missing #stealth-menu-popover');
+  for (const skin of ['vscode', 'excel', 'chatgpt', 'claude']) {
+    assert.ok(html.includes(`data-stealth-skin="${skin}"`), `missing popover item for ${skin}`);
+  }
+
+  const mainClose = html.indexOf('</main>');
+  const shellIdx = html.indexOf('id="stealth-shell"');
+  const appIdx = html.indexOf('src="/js/app.js"');
+  assert.ok(mainClose > 0 && shellIdx > mainClose && shellIdx < appIdx, '#stealth-shell must sit between </main> and app.js');
+});
