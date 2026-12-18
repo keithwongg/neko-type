@@ -110,6 +110,7 @@ pub fn pick_duel_winner(a: &FighterState, b: &FighterState) -> Option<(usize, us
 
 pub fn can_attempt_parry(atk: &FighterState, def: &FighterState) -> bool {
     def.weapon == Weapon::Katana
+        && !def.iai_armed
         && def.accuracy >= 100.0
         && def.clean_chars
         && (def.finished_prompt
@@ -119,10 +120,10 @@ pub fn can_attempt_parry(atk: &FighterState, def: &FighterState) -> bool {
 
 pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
     let inputs = [a, b];
-    // Any Mark from the previous round expires unless freshly applied by an unmarked Bow hit.
+    // Any Mark or armed Iai from the previous round expires unless freshly applied this round.
     let mut fighters = [0usize, 1].map(|i| FighterOutcome {
         hp: inputs[i].hp,
-        iai_armed: inputs[i].iai_armed,
+        iai_armed: false,
         hammer_streak: inputs[i].hammer_streak,
         marked: false,
     });
@@ -143,7 +144,6 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
         if can_attempt_parry(atk, def) && def.parry_success {
             attack_kind = AttackKind::Parry;
             parried = true;
-            fighters[wi].iai_armed = false;
             if atk.weapon == Weapon::Hammer {
                 fighters[wi].hammer_streak = 0;
             }
@@ -166,7 +166,6 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
                 }
                 Weapon::Katana => {
                     let is_iai = atk.iai_armed && atk.accuracy >= 100.0 && atk.wpm > 0;
-                    fighters[wi].iai_armed = false;
                     if is_iai {
                         (AttackKind::Iai, DUEL_MAX_HP)
                     } else {
@@ -182,7 +181,6 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
             attack_kind = kind;
             damage = dmg;
             fighters[li].hp = def.hp.saturating_sub(damage);
-            fighters[li].iai_armed = false;
             fighters[li].hammer_streak = 0;
         }
     }
@@ -248,6 +246,14 @@ mod tests {
         assert_eq!(miss.damage, 1);
         def.parry_success = true;
         assert!(resolve_exchange(&atk, &def).parried);
+
+        // Armed Iai prevents parrying (and thus skips QTE) and drops on hit
+        def.iai_armed = true;
+        assert!(!can_attempt_parry(&atk, &def));
+        let armed_hit = resolve_exchange(&atk, &def);
+        assert!(!armed_hit.parried);
+        assert_eq!(armed_hit.damage, 1);
+        assert!(!armed_hit.fighters[1].iai_armed);
     }
 
     #[test]
@@ -420,21 +426,35 @@ mod tests {
         assert_eq!(r.damage, 1);
         assert!(!r.fighters[0].iai_armed);
 
-        // Armed Katana losing @ 100% -> double parry, stays armed
+        // Armed Katana losing @ 100% -> cannot parry, takes hit, loses Iai
+        let sword = fighter(Weapon::Sword, 80, 95.0);
         let mut k_def = fighter(Weapon::Katana, 50, 100.0);
         k_def.iai_armed = true;
-        let r = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &k_def);
-        assert!(r.parried);
-        assert!(r.fighters[1].iai_armed);
+        assert!(!can_attempt_parry(&sword, &k_def));
+        let r = resolve_exchange(&sword, &k_def);
+        assert!(!r.parried);
+        assert_eq!(r.damage, 1);
+        assert_eq!(r.fighters[1].hp, DUEL_MAX_HP - 1);
+        assert!(!r.fighters[1].iai_armed);
+
+        // Armed Katana vs armed Katana -> winner lands Iai, loser cannot parry, both lose Iai
+        let mut k_fast = fighter(Weapon::Katana, 90, 100.0);
+        k_fast.iai_armed = true;
+        let r = resolve_exchange(&k_fast, &k_def);
+        assert_eq!(r.attack_kind, AttackKind::Iai);
+        assert!(!r.parried);
+        assert_eq!(r.damage, DUEL_MAX_HP);
+        assert!(!r.fighters[0].iai_armed);
+        assert!(!r.fighters[1].iai_armed);
 
         // Armed Katana losing @ 92% -> takes hit, Iai broken
         k_def.accuracy = 92.0;
-        let r = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &k_def);
+        let r = resolve_exchange(&sword, &k_def);
         assert!(!r.parried);
         assert_eq!(r.damage, 1);
         assert!(!r.fighters[1].iai_armed);
 
-        // Draws preserve iai/hammer state
+        // Draws expire Iai (1-turn limit) while preserving hammer streak
         let mut a_draw = fighter(Weapon::Katana, 70, 96.02);
         a_draw.iai_armed = true;
         let mut b_draw = fighter(Weapon::Hammer, 70, 96.0);
@@ -443,7 +463,7 @@ mod tests {
         assert_eq!(r.attack_kind, AttackKind::Clash);
         assert_eq!(r.winner_idx, None);
         assert_eq!(r.damage, 0);
-        assert!(r.fighters[0].iai_armed);
+        assert!(!r.fighters[0].iai_armed);
         assert_eq!(r.fighters[1].hammer_streak, 2);
         let r0 = resolve_exchange(&fighter(Weapon::Sword, 0, 100.0), &fighter(Weapon::Katana, 0, 100.0));
         assert_eq!(r0.attack_kind, AttackKind::Clash);

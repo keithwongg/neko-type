@@ -3364,7 +3364,7 @@ mod tests {
         hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
         assert!(rx.try_recv().is_err());
 
-        // Round 2: early press (350ms, between 250 and delay_ms) whiffs immediately
+        // Round 2: p2 is still armed from Round 1, so losing @ 100% skips QTE, deals damage, and clears Iai
         room.tick(
             Instant::now() + Duration::from_secs(3),
             &hub.word_pool,
@@ -3404,6 +3404,58 @@ mod tests {
                 keystrokes: Keystrokes { correct: qchars2, incorrect: 0 },
             },
         );
+        let armed_msg = rx.try_recv().unwrap();
+        assert!(armed_msg.contains("\"type\":\"duel_round_result\""), "got: {armed_msg}");
+        assert!(armed_msg.contains("\"parried\":false"));
+        assert!(!armed_msg.contains("\"parry_missed\":true"));
+        {
+            let mut inner = room.inner.lock().unwrap();
+            assert!(!matches!(inner.phase, Phase::DuelParryQte { .. }));
+            assert!(inner.racers[1].hp < DUEL_MAX_HP);
+            assert!(!inner.racers[1].iai_armed);
+            inner.racers[1].hp = DUEL_MAX_HP;
+        }
+
+        // Round 3: early press (350ms, between 250 and delay_ms) whiffs immediately once unarmed again
+        room.tick(
+            Instant::now() + Duration::from_secs(3),
+            &hub.word_pool,
+            &hub.quote_pool,
+            3,
+            2500,
+            &db,
+        );
+        room.tick(
+            Instant::now() + Duration::from_secs(7),
+            &hub.word_pool,
+            &hub.quote_pool,
+            3,
+            2500,
+            &db,
+        );
+        while rx.try_recv().is_ok() {}
+        let qw2b = room.inner.lock().unwrap().words.clone();
+        let qchars2b: u32 = qw2b.iter().map(|w| w.len() as u32).sum::<u32>() + (qw2b.len() as u32 - 1);
+        hub.handle_room_action(
+            &room,
+            &p1,
+            ClientMsg::Submit {
+                completed_words: qw2b.clone(),
+                current_word: String::new(),
+                elapsed_ms: 5_000,
+                keystrokes: Keystrokes { correct: qchars2b, incorrect: 0 },
+            },
+        );
+        hub.handle_room_action(
+            &room,
+            &p2,
+            ClientMsg::Submit {
+                completed_words: qw2b,
+                current_word: String::new(),
+                elapsed_ms: 9_000,
+                keystrokes: Keystrokes { correct: qchars2b, incorrect: 0 },
+            },
+        );
         let _ = rx.try_recv().unwrap(); // duel_parry_qte
         {
             let mut inner = room.inner.lock().unwrap();
@@ -3411,14 +3463,14 @@ mod tests {
                 *started_at = Instant::now() - Duration::from_millis(350);
             }
         }
-        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 2 });
+        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 3 });
         let whiff_msg = rx.try_recv().unwrap();
         assert!(whiff_msg.contains("\"parried\":false"));
         assert!(whiff_msg.contains("\"parry_missed\":true"));
         assert!(room.inner.lock().unwrap().racers[1].hp < DUEL_MAX_HP);
         assert!(!room.inner.lock().unwrap().racers[1].iai_armed);
 
-        // Round 3: timeout in Room::tick resolves with parry_missed = true
+        // Round 4: timeout in Room::tick resolves with parry_missed = true
         room.tick(
             Instant::now() + Duration::from_secs(3),
             &hub.word_pool,
