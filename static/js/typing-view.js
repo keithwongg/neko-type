@@ -206,7 +206,9 @@ export function createTypingView(els) {
     let shiftPx = 0;
     if (lineHeight > 0) {
       const lineIdx = Math.round(y / lineHeight);
-      const shiftLines = lineIdx >= 2 ? lineIdx - 1 : 0;
+      const vpH = wordsInnerEl.parentElement?.clientHeight || 0;
+      const keepAbove = vpH > 0 && vpH < lineHeight * 2.5 ? 0 : 1;
+      const shiftLines = lineIdx > keepAbove ? lineIdx - keepAbove : 0;
       shiftPx = shiftLines * lineHeight;
     }
 

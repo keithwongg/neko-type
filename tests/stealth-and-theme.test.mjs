@@ -359,7 +359,7 @@ test('stealth.css meets WCAG AA across all 4 skins (standard and cb-mode) and ha
   const css = fs.readFileSync('static/stealth.css', 'utf8');
   assertBalancedBraces(css, 'static/stealth.css');
 
-  for (const skin of ['vscode', 'excel', 'chatgpt', 'claude']) {
+  for (const skin of ['vscode', 'excel', 'chatgpt', 'claude', 'obsidian']) {
     const base = extractVars(extractRuleBody(css, `html[data-stealth="${skin}"] #stealth-shell`));
     const typingBg = (skin === 'chatgpt' || skin === 'claude') ? base['--surface-2'] : base['--surface'];
     assertAA(`${skin} text`, base['--text'], typingBg);
@@ -428,7 +428,7 @@ test('index.html includes stealth.css, no-flash head bootstrap, menu popover, an
 
   assert.ok(html.includes('id="btn-stealth-menu"'), 'missing #btn-stealth-menu');
   assert.ok(html.includes('id="stealth-menu-popover"'), 'missing #stealth-menu-popover');
-  for (const skin of ['vscode', 'excel', 'chatgpt', 'claude']) {
+  for (const skin of ['vscode', 'excel', 'chatgpt', 'claude', 'obsidian']) {
     assert.ok(html.includes(`data-stealth-skin="${skin}"`), `missing popover item for ${skin}`);
   }
 
@@ -448,7 +448,7 @@ test('stealth pure helpers sanitize skins, block mid-run, cloak metadata, and em
     formatStealthStatus,
   } = await import('../static/js/stealth.js');
 
-  assert.deepEqual([...STEALTH_SKINS], ['vscode', 'excel', 'chatgpt', 'claude']);
+  assert.deepEqual([...STEALTH_SKINS], ['vscode', 'excel', 'chatgpt', 'claude', 'obsidian']);
   assert.equal(sanitizeStealthSkin('excel'), 'excel');
   assert.equal(sanitizeStealthSkin('claude'), 'claude');
   for (const bad of ['notion', '', null, undefined, '__proto__', 'constructor']) {
@@ -485,6 +485,10 @@ test('stealth pure helpers sanitize skins, block mid-run, cloak metadata, and em
   assert.ok(getStealthMeta('excel', 'speed-30', true).favicon.includes('%230b4ab8'));
   assert.ok(getStealthMeta('claude', 'speed-30', false).favicon.includes('%23d97757'));
   assert.ok(getStealthMeta('claude', 'speed-30', true).favicon.includes('%23ff9f43'));
+  assert.equal(getStealthMeta('obsidian', 'speed-30', false).title, 'Daily Note 30 — notes-vault');
+  assert.equal(getStealthMeta('obsidian', 'quotes', false).title, 'Reading Notes — notes-vault');
+  assert.ok(getStealthMeta('obsidian', 'speed-30', false).favicon.includes('%23a882ff'));
+  assert.ok(getStealthMeta('obsidian', 'speed-30', true).favicon.includes('%23ff9f43'));
 
   const states = {
     idle: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 1250, lastDelta: null, story: null },
@@ -584,7 +588,7 @@ test('createStealthController reparents cleanly, locks mid-run controls, redirec
     assert.equal(fxEl.textContent, payload);
     assert.equal(fxEl.innerHTMLWrites, 0);
 
-    for (const skin of ['chatgpt', 'claude']) {
+    for (const skin of ['chatgpt', 'claude', 'obsidian']) {
       ctrl.setSkin(skin, baseOpts);
       assert.ok(shellEl.contains(stageEl));
     }
@@ -631,7 +635,7 @@ test('createStealthController reparents cleanly, locks mid-run controls, redirec
 
     const src = fs.readFileSync('static/js/stealth.js', 'utf8');
     assert.ok(!/\.innerHTML\s*=/.test(src), 'stealth.js must never assign innerHTML');
-    for (const label of ['code ▾', 'sheet ▾', 'gpt ▾', 'claude ▾']) {
+    for (const label of ['code ▾', 'sheet ▾', 'gpt ▾', 'claude ▾', 'note ▾']) {
       assert.ok(src.includes(label), `missing corner trigger label ${label}`);
     }
   } finally {
@@ -845,4 +849,378 @@ test('app.js guards finishSoloRun post-await race, onRestart during finishing, a
     onSelectBody.includes('catalogData?.story_chapters') && onSelectBody.includes('markStealthOffline()'),
     'onSelectMode must check catalogData.story_chapters before switching to journey',
   );
+});
+
+test('stealth polish: Claude Sonnet 5.5, multi-turn chat filler, dynamic Excel rows, VS Code syntax tokens, and hint modal', async () => {
+  const {
+    calcExcelRowCount,
+    shouldShowStealthHint,
+    createStealthController,
+  } = await import(`../static/js/stealth.js?t=${Date.now() + 3}`);
+
+  assert.equal(shouldShowStealthHint({ fromReload: false, dismissed: false }), true);
+  assert.equal(shouldShowStealthHint({ fromReload: true, dismissed: false }), false);
+  assert.equal(shouldShowStealthHint({ fromReload: false, dismissed: true }), false);
+
+  assert.equal(calcExcelRowCount(0), 18);
+  assert.equal(calcExcelRowCount(400), 18);
+  assert.ok(calcExcelRowCount(1200) >= 44, `expected >= 44 rows for 1200px viewport, got ${calcExcelRowCount(1200)}`);
+  assert.equal(calcExcelRowCount(99999), 120);
+
+  const saved = { document: globalThis.document, window: globalThis.window, requestAnimationFrame: globalThis.requestAnimationFrame };
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const rootEl = makeMockEl('html');
+  const iconLink = makeMockEl('link');
+  iconLink.setAttribute('href', '/favicon.svg');
+  const typingSection = makeMockEl('section');
+  const stageEl = makeMockEl('div');
+  const shellEl = makeMockEl('section');
+  shellEl.hidden = true;
+  const inputEl = makeMockEl('input');
+  let openDialog = null;
+  typingSection.appendChild(stageEl);
+
+  globalThis.window = {
+    innerHeight: 1100,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+  };
+  globalThis.requestAnimationFrame = (fn) => { fn(0); return 1; };
+  globalThis.document = {
+    documentElement: rootEl,
+    body: makeMockEl('body'),
+    title: 'Neko Type',
+    activeElement: null,
+    createElement: (tag) => makeMockEl(tag),
+    createElementNS: (_ns, tag) => makeMockEl(tag),
+    querySelector: (sel) => (sel === 'link[rel="icon"]' ? iconLink : sel === 'dialog[open]' ? openDialog : null),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+
+  try {
+    const ctrl = createStealthController({
+      shellEl, stageEl, inputEl,
+      onSelectMode: () => {}, onCycleQuoteLength: () => {}, onSelectSkin: () => {},
+      onToggleCb: () => {}, onRestart: () => {}, onExit: () => {}, onLayoutSync: () => {},
+    });
+    const opts = {
+      modeId: 'speed-30', unlockedChapters: new Set([1]), quoteLength: 'all', cbMode: false,
+      status: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 100, lastDelta: null, story: null },
+    };
+
+    // VS Code filler code with syntax highlighting tokens & matching gutter
+    ctrl.enter('vscode', opts);
+    assert.ok(shellEl.querySelectorAll('.sv-kw').length >= 4, 'vscode needs .sv-kw syntax tokens');
+    assert.ok(shellEl.querySelectorAll('.sv-fn').length >= 2, 'vscode needs .sv-fn syntax tokens');
+    assert.ok(shellEl.querySelectorAll('.sv-str').length >= 2, 'vscode needs .sv-str syntax tokens');
+    assert.ok(shellEl.querySelectorAll('.sv-type').length >= 2, 'vscode needs .sv-type syntax tokens');
+    assert.ok(shellEl.querySelector('.sv-gutter').children.length >= 28, 'vscode gutter should span filler code');
+
+    // Excel dynamically fills tall viewport and grows on resize
+    ctrl.setSkin('excel', opts);
+    const initialRows = shellEl.querySelectorAll('.sx-row-head').length;
+    assert.ok(initialRows > 18, `excel should render > 18 rows for 1100px viewport, got ${initialRows}`);
+    const gridWrap = shellEl.querySelector('.sx-grid-wrap');
+    gridWrap.clientHeight = 1600;
+    for (const fn of winListeners.get('resize') || []) fn();
+    const grownRows = shellEl.querySelectorAll('.sx-row-head').length;
+    assert.ok(grownRows > initialRows, `excel rows should grow on resize (${initialRows} -> ${grownRows})`);
+    assert.equal(shellEl.querySelectorAll('.sx-merged-cell').length, 1, 'excel keeps single merged C6:G9 cell');
+
+    // Claude label is Sonnet 5.5 and both chat skins include multi-turn filler messages at top
+    for (const [skin, label] of [['chatgpt', 'Workspace 4o'], ['claude', 'Sonnet 5.5']]) {
+      ctrl.setSkin(skin, opts);
+      assert.equal(shellEl.querySelector('.sc-header').textContent, label);
+      const userMsgs = shellEl.querySelectorAll('.sc-msg-user');
+      const botMsgs = shellEl.querySelectorAll('.sc-msg-assistant');
+      assert.ok(userMsgs.length >= 3, `${skin} should show >= 3 user filler messages`);
+      assert.ok(botMsgs.length >= 3, `${skin} should show >= 3 assistant filler messages`);
+      for (const m of [...userMsgs, ...botMsgs]) {
+        assert.ok(!/neko|wpm|point|star/i.test(m.textContent), `game word leaked in ${skin} filler: ${m.textContent}`);
+      }
+    }
+
+    // Tab is NOT hijacked while a modal dialog is open
+    openDialog = makeMockEl('dialog');
+    globalThis.document.activeElement = makeMockEl('button');
+    let prevented = false;
+    for (const fn of docListeners.get('keydown') || []) {
+      fn({ key: 'Tab', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, preventDefault() { prevented = true; } });
+    }
+    assert.equal(prevented, false, 'Tab must not be hijacked while #stealth-hint-modal is open');
+    ctrl.exit();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+
+  // HTML, CSS, and app.js hint modal anchors & syntax highlight contrast
+  const html = fs.readFileSync('static/index.html', 'utf8');
+  const mainClose = html.indexOf('</main>');
+  const hintIdx = html.indexOf('id="stealth-hint-modal"');
+  assert.ok(hintIdx > mainClose, '#stealth-hint-modal must sit outside .shell (after </main>)');
+  assert.ok(html.includes('id="btn-stealth-hint-ok"'), 'missing #btn-stealth-hint-ok');
+  assert.ok(html.includes('id="btn-stealth-hint-dismiss"'), 'missing #btn-stealth-hint-dismiss');
+  const dialogMatch = html.match(/<dialog id="stealth-hint-modal"[\s\S]*?<\/dialog>/);
+  assert.ok(dialogMatch, 'missing #stealth-hint-modal block');
+  assert.ok(!/neko|wpm|point|star/i.test(dialogMatch[0]), 'hint modal must not contain game words');
+  assert.ok(dialogMatch[0].includes('bottom-right') && dialogMatch[0].includes('bottom-left'), 'hint modal must mention corner buttons');
+
+  const stealthCss = fs.readFileSync('static/stealth.css', 'utf8');
+  assertBalancedBraces(stealthCss, 'static/stealth.css');
+  assert.ok(stealthCss.includes('.stealth-hint-modal'), 'missing .stealth-hint-modal CSS');
+  for (const tok of ['.sv-kw', '.sv-kw2', '.sv-type', '.sv-fn', '.sv-var', '.sv-str', '.sv-num', '.sv-cm']) {
+    const body = extractRuleBody(stealthCss, tok);
+    const m = body.match(/color:\s*(#[0-9a-f]{6})/i);
+    assert.ok(m, `missing hex color for ${tok}`);
+    assertAA(`vscode ${tok} on #1e1e1e`, m[1], '#1e1e1e');
+  }
+
+  const appSrc = fs.readFileSync('static/js/app.js', 'utf8');
+  assert.ok(appSrc.includes("STORAGE_STEALTH_HINT_DISMISSED = 'neko_stealth_hint_dismissed'"), 'missing hint dismiss storage key');
+  assert.ok(appSrc.includes('shouldShowStealthHint'), 'app.js must call shouldShowStealthHint');
+});
+
+test('stealth.css keeps button reset at zero specificity and styles VS Code typing slot as comment green', () => {
+  const css = fs.readFileSync('static/stealth.css', 'utf8');
+  assertBalancedBraces(css, 'static/stealth.css');
+
+  // ID-level `#stealth-shell button { color: inherit }` would override `.sc-composer .stealth-restart-btn`
+  assert.ok(!/(^|[}\r\n])\s*#stealth-shell\s+button\s*\{/m.test(css), 'use :where(#stealth-shell button) so button color overrides win');
+  assert.ok(css.includes(':where(#stealth-shell button)'), 'missing zero-specificity :where(#stealth-shell button) reset');
+
+  const slotBody = extractRuleBody(css, '.sv-code-col .stealth-typing-slot');
+  const slotVars = extractVars(slotBody);
+  assert.equal(slotVars['--muted'], '#6a9955');
+  assert.equal(slotVars['--text'], '#98c379');
+  assertAA('vscode comment untyped', slotVars['--muted'], '#1e1e1e');
+  assertAA('vscode comment typed', slotVars['--text'], '#1e1e1e');
+});
+
+test('chat + button switches filler topics across business, programming, data, finance and persists across skins', async () => {
+  const { CHAT_TOPICS, sanitizeChatTopic, createStealthController } = await import(`../static/js/stealth.js?t=${Date.now() + 4}`);
+
+  assert.deepEqual([...CHAT_TOPICS], ['business', 'programming', 'data', 'finance']);
+  assert.equal(sanitizeChatTopic('finance'), 'finance');
+  assert.equal(sanitizeChatTopic('unknown'), 'business');
+  assert.equal(sanitizeChatTopic('__proto__'), 'business');
+
+  const saved = { document: globalThis.document, localStorage: globalThis.localStorage };
+  const store = new Map();
+  const docListeners = new Map();
+  const rootEl = makeMockEl('html');
+  const iconLink = makeMockEl('link');
+  iconLink.setAttribute('href', '/favicon.svg');
+  const typingSection = makeMockEl('section');
+  const stageEl = makeMockEl('div');
+  const shellEl = makeMockEl('section');
+  shellEl.hidden = true;
+  const inputEl = makeMockEl('input');
+  typingSection.appendChild(stageEl);
+
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+  };
+  globalThis.document = {
+    documentElement: rootEl,
+    body: makeMockEl('body'),
+    title: 'Neko Type',
+    activeElement: null,
+    createElement: (tag) => makeMockEl(tag),
+    createElementNS: (_ns, tag) => makeMockEl(tag),
+    querySelector: (sel) => (sel === 'link[rel="icon"]' ? iconLink : null),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+
+  try {
+    const ctrl = createStealthController({
+      shellEl, stageEl, inputEl,
+      onSelectMode: () => {}, onCycleQuoteLength: () => {}, onSelectSkin: () => {},
+      onToggleCb: () => {}, onRestart: () => {}, onExit: () => {}, onLayoutSync: () => {},
+    });
+    const opts = {
+      modeId: 'speed-30', unlockedChapters: new Set([1]), quoteLength: 'all', cbMode: false,
+      status: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 100, lastDelta: null, story: null },
+    };
+
+    ctrl.enter('chatgpt', opts);
+    const plusBtn = shellEl.querySelector('.sc-plus-btn');
+    assert.ok(plusBtn, 'chatgpt missing .sc-plus-btn');
+    assert.equal(plusBtn.tagName, 'BUTTON');
+    const topicMenu = shellEl.querySelector('.sc-topic-menu');
+    assert.ok(topicMenu && topicMenu.hidden === true, 'topic menu should start hidden');
+
+    plusBtn.click();
+    assert.equal(topicMenu.hidden, false, 'clicking + opens topic menu');
+
+    const seenFirstMsgs = new Set();
+    for (const id of CHAT_TOPICS) {
+      const item = shellEl.querySelector(`[data-chat-topic="${id}"]`);
+      assert.ok(item, `missing topic option ${id}`);
+      item.click();
+      assert.equal(topicMenu.hidden, true, `selecting ${id} closes menu`);
+      assert.equal(store.get('neko_stealth_chat_topic'), id);
+      const msgs = shellEl.querySelector('.sc-messages').children;
+      assert.equal(msgs.length, 6, `${id} should render 3 exchanges (6 messages)`);
+      const botMsgs = msgs.filter((m) => m.classList.contains('sc-msg-assistant'));
+      assert.ok(botMsgs[0].textContent.length >= 320 && botMsgs[0].textContent.includes('\n'), `${id} reply 1 should be a longer multi-line response`);
+      assert.ok(botMsgs[1].textContent.length >= 300 && botMsgs[1].textContent.includes('\n'), `${id} reply 2 should be a longer multi-line response`);
+      const text = msgs.map((m) => m.textContent).join(' ');
+      assert.ok(!/neko|wpm|point|star/i.test(text), `game word leaked in ${id}: ${text}`);
+      seenFirstMsgs.add(msgs[0].textContent);
+      plusBtn.click();
+    }
+    assert.equal(seenFirstMsgs.size, 4, 'each topic must have distinct filler conversation');
+
+    // Escape closes topic menu
+    for (const fn of docListeners.get('keydown') || []) fn({ key: 'Escape' });
+    assert.equal(topicMenu.hidden, true);
+
+    // Selected topic ('finance') persists when switching to Claude
+    const financeFirst = shellEl.querySelector('.sc-messages').children[0].textContent;
+    ctrl.setSkin('claude', opts);
+    assert.equal(shellEl.querySelector('.sc-messages').children[0].textContent, financeFirst);
+    assert.ok(shellEl.querySelector('[data-chat-topic="finance"]').classList.contains('is-active'));
+    ctrl.exit();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+
+  const css = fs.readFileSync('static/stealth.css', 'utf8');
+  assert.ok(extractRuleBody(css, '.sc-main').includes('min-height: 0'), '.sc-main needs min-height: 0 for vertical scrolling on mobile');
+  const msgCss = extractRuleBody(css, '.sc-messages');
+  assert.ok(msgCss.includes('overflow-y: auto'), '.sc-messages must be vertically scrollable');
+  assert.ok(extractRuleBody(css, '.sc-msg-assistant').includes('white-space: pre-line'), '.sc-msg-assistant should preserve newlines');
+});
+
+test('obsidian skin renders vault notes, syncs note title and tab cloak, and uses no game words', async () => {
+  const { createStealthController } = await import(`../static/js/stealth.js?t=${Date.now() + 5}`);
+  const saved = { document: globalThis.document };
+  const rootEl = makeMockEl('html');
+  const iconLink = makeMockEl('link');
+  iconLink.setAttribute('href', '/favicon.svg');
+  const typingSection = makeMockEl('section');
+  const stageEl = makeMockEl('div');
+  const shellEl = makeMockEl('section');
+  shellEl.hidden = true;
+  typingSection.appendChild(stageEl);
+
+  globalThis.document = {
+    documentElement: rootEl,
+    body: makeMockEl('body'),
+    title: 'Neko Type',
+    activeElement: null,
+    createElement: (tag) => makeMockEl(tag),
+    createElementNS: (_ns, tag) => makeMockEl(tag),
+    querySelector: (sel) => (sel === 'link[rel="icon"]' ? iconLink : null),
+    addEventListener() {},
+  };
+
+  try {
+    const ctrl = createStealthController({
+      shellEl, stageEl, inputEl: makeMockEl('input'),
+      onSelectMode: () => {}, onCycleQuoteLength: () => {}, onSelectSkin: () => {},
+      onToggleCb: () => {}, onRestart: () => {}, onExit: () => {}, onLayoutSync: () => {},
+    });
+    ctrl.enter('obsidian', {
+      modeId: 'speed-30', unlockedChapters: new Set([1]), quoteLength: 'all', cbMode: false,
+      status: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 250, lastDelta: null, story: null },
+    });
+    assert.equal(rootEl.dataset.stealth, 'obsidian');
+    assert.equal(globalThis.document.title, 'Daily Note 30 — notes-vault');
+    assert.equal(shellEl.querySelector('.so-note-title').textContent, 'Daily Note 30');
+    assert.equal(shellEl.querySelector('.so-tab-label').textContent, 'Daily Note 30');
+    assert.ok(shellEl.querySelectorAll('.so-tag').length >= 2, 'obsidian should display tag pills');
+    assert.ok(shellEl.querySelectorAll('.so-link').length >= 1, 'obsidian should display wiki-links');
+
+    ctrl.syncNav({ modeId: 'journey-1', unlockedChapters: new Set([1]), quoteLength: 'all', cbMode: true });
+    assert.equal(shellEl.querySelector('.so-note-title').textContent, 'Note 1');
+    assert.equal(globalThis.document.title, 'Note 1 — notes-vault');
+    assert.ok(iconLink.getAttribute('href').includes('%23ff9f43'));
+    ctrl.exit();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test('stealth viewports show 2 lines (including Excel C6:G7) and typing-view scrolls active line to top in 2-line mode', async () => {
+  const css = fs.readFileSync('static/stealth.css', 'utf8');
+  for (const [sel, expected] of [
+    ['.sv-code-col .words-viewport', 'calc(2 * 14px * 1.8)'],
+    ['.sx-merged-cell .words-viewport', 'calc(2 * 13.5px * 1.65)'],
+    ['.sc-composer .words-viewport', 'calc(2 * 15px * 1.65)'],
+    ['.so-doc .words-viewport', 'calc(2 * 15.5px * 1.75)'],
+  ]) {
+    assert.ok(extractRuleBody(css, sel).includes(expected), `${sel} should be ${expected}`);
+  }
+  assert.ok(extractRuleBody(css, '.sx-merged-cell').includes('grid-row: 7 / 9'), '.sx-merged-cell should span 2 rows (C6:G7)');
+
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    getComputedStyle: globalThis.getComputedStyle,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  try {
+    globalThis.window = { matchMedia: () => ({ matches: true }), addEventListener() {} };
+    globalThis.document = {
+      createElement: (tag) => makeMockEl(tag),
+      createDocumentFragment: () => ({ ...makeMockEl('fragment'), isFragment: true }),
+      body: makeMockEl('body'),
+      getElementById: () => null,
+    };
+    globalThis.getComputedStyle = () => ({ lineHeight: '30px' });
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const { createTypingView } = await import(`../static/js/typing-view.js?t=${Date.now() + 6}`);
+    const viewportEl = makeMockEl('div');
+    const wordsInnerEl = makeMockEl('div');
+    const caretEl = makeMockEl('div');
+    const stageEl = makeMockEl('div');
+    const typingSectionEl = makeMockEl('section');
+    viewportEl.appendChild(wordsInnerEl);
+    stageEl.appendChild(viewportEl);
+    typingSectionEl.appendChild(stageEl);
+    wordsInnerEl.getBoundingClientRect = () => ({ top: 0, left: 0, right: 200, width: 200, height: 90 });
+
+    const view = createTypingView({
+      stageEl, wordsInnerEl, caretEl,
+      focusOverlayEl: makeMockEl('div'), timerEl: makeMockEl('span'), timerLabelEl: makeMockEl('span'),
+      liveWpmEl: makeMockEl('span'), resultsEl: makeMockEl('section'), typingSectionEl,
+      resWpmEl: makeMockEl('span'), resAccEl: makeMockEl('span'), resRawEl: makeMockEl('span'),
+      resCharsEl: makeMockEl('span'), resLapsEl: makeMockEl('span'), resPointsEl: makeMockEl('span'),
+      resNoteEl: makeMockEl('p'), resChartEl: makeMockEl('div'), errorBannerEl: makeMockEl('div'),
+    });
+
+    view.renderWords(['line0', 'line1', 'line2']);
+    wordsInnerEl.children.forEach((wEl, i) => {
+      wEl.offsetTop = i * 30;
+      wEl.getBoundingClientRect = () => ({ top: i * 30, left: 0, right: 50, width: 50, height: 30 });
+      wEl.children[0].getBoundingClientRect = () => ({ top: i * 30, left: 0, right: 10, width: 10, height: 30 });
+    });
+
+    // Normal 3-line viewport: line 1 stays unshifted (keeps line 0 above & line 2 below)
+    viewportEl.clientHeight = 90;
+    view.syncSnapshot({ status: 'running', activeIndex: 1, typed: ['line0', ''], remainingSecs: 20, liveWpm: 50 }, [0]);
+    view.syncLayout();
+    assert.equal(wordsInnerEl.style.transform, 'translate3d(0, -0.00px, 0)');
+
+    // Stealth 2-line viewport: line 1 shifts to top so upcoming line 2 stays visible
+    viewportEl.clientHeight = 60;
+    view.syncLayout();
+    assert.equal(wordsInnerEl.style.transform, 'translate3d(0, -30.00px, 0)');
+  } finally {
+    Object.assign(globalThis, saved);
+  }
 });

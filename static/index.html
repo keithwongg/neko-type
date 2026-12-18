@@ -13,16 +13,17 @@
       if (cb) r.classList.add('cb-mode');
       if (localStorage.getItem('neko_stealth_active') === '1') {
         var raw = localStorage.getItem('neko_stealth_skin');
-        var s = ['vscode', 'excel', 'chatgpt', 'claude'].includes(raw) ? raw : 'vscode';
+        var s = ['vscode', 'excel', 'chatgpt', 'claude', 'obsidian'].includes(raw) ? raw : 'vscode';
         r.dataset.stealth = s;
-        document.title = s === 'vscode' ? 'notes-30.ts — workspace' : s === 'excel' ? 'Q4_Tracker.xlsx' : 'New chat';
+        document.title = s === 'vscode' ? 'notes-30.ts — workspace' : s === 'excel' ? 'Q4_Tracker.xlsx' : s === 'obsidian' ? 'Daily Note 30 — notes-vault' : 'New chat';
         var ic = document.querySelector('link[rel="icon"]');
         if (ic) {
           var svgs = {
             vscode: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#005fb8"/><path d="M6 4.5L2.8 8 6 11.5M10 4.5L13.2 8 10 11.5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
             excel: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="' + (cb ? '#0b4ab8' : '#217346') + '"/><rect x="3" y="3" width="4.2" height="4.2" fill="#fff"/><rect x="8.8" y="3" width="4.2" height="4.2" fill="#fff"/><rect x="3" y="8.8" width="4.2" height="4.2" fill="#fff"/><rect x="8.8" y="8.8" width="4.2" height="4.2" fill="#fff"/></svg>',
             chatgpt: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#171717"/><rect x="4" y="5" width="8" height="6" rx="3" fill="#fff"/></svg>',
-            claude: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#262624"/><path d="M8 2.5v11M2.5 8h11M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="' + (cb ? '#ff9f43' : '#d97757') + '" stroke-width="1.8" stroke-linecap="round"/></svg>'
+            claude: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#262624"/><path d="M8 2.5v11M2.5 8h11M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="' + (cb ? '#ff9f43' : '#d97757') + '" stroke-width="1.8" stroke-linecap="round"/></svg>',
+            obsidian: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#1e1e1e"/><polygon points="8,2.2 13,8 8,13.8 3,8" fill="' + (cb ? '#ff9f43' : '#a882ff') + '"/></svg>'
           };
           ic.href = 'data:image/svg+xml,' + encodeURIComponent(svgs[s]);
         }
@@ -53,6 +54,7 @@
               <button type="button" class="stealth-menu-item" role="menuitem" data-stealth-skin="excel">Excel</button>
               <button type="button" class="stealth-menu-item" role="menuitem" data-stealth-skin="chatgpt">ChatGPT</button>
               <button type="button" class="stealth-menu-item" role="menuitem" data-stealth-skin="claude">Claude</button>
+              <button type="button" class="stealth-menu-item" role="menuitem" data-stealth-skin="obsidian">Obsidian</button>
             </div>
           </div>
           <button id="btn-open-guide" type="button" class="meta-pill guide-pill" title="About Neko Type">?</button>
@@ -1049,6 +1051,17 @@
   </main>
 
   <section id="stealth-shell" class="stealth-shell" hidden></section>
+
+  <dialog id="stealth-hint-modal" class="stealth-hint-modal" aria-labelledby="stealth-hint-title" aria-describedby="stealth-hint-body">
+    <div class="stealth-hint-modal-inner">
+      <h3 id="stealth-hint-title">Switching views &amp; exiting</h3>
+      <p id="stealth-hint-body">Use the corner button at the bottom-right (code ▾ / sheet ▾ / note ▾) or bottom-left (gpt ▾ / claude ▾) to switch layouts, toggle high contrast, or exit. You can also press Alt+Shift+S between runs.</p>
+      <div class="stealth-hint-modal-actions">
+        <button id="btn-stealth-hint-ok" type="button" class="stealth-hint-btn-primary">got it</button>
+        <button id="btn-stealth-hint-dismiss" type="button" class="stealth-hint-btn-ghost">dismiss forever</button>
+      </div>
+    </div>
+  </dialog>
 
   <script type="module" src="/js/app.js"></script>
 </body>

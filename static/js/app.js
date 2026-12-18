@@ -11,13 +11,14 @@ import { createGachaController } from './gacha.js';
 import { createCatsController } from './cats.js';
 import { createHouseController } from './house.js';
 import { createStatsController } from './stats.js';
-import { createStealthController, isStealthBlockedState, sanitizeStealthSkin } from './stealth.js';
+import { createStealthController, isStealthBlockedState, sanitizeStealthSkin, shouldShowStealthHint } from './stealth.js';
 
 const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
 const STORAGE_CB_MODE = 'neko_cb_mode';
 const STORAGE_DARK_MODE = 'neko_dark_mode';
 const STORAGE_STEALTH_ACTIVE = 'neko_stealth_active';
 const STORAGE_STEALTH_SKIN = 'neko_stealth_skin';
+const STORAGE_STEALTH_HINT_DISMISSED = 'neko_stealth_hint_dismissed';
 const STORAGE_DISMISSED_EVENTS = 'neko_dismissed_event_banners';
 const dismissedEventsMem = new Set();
 const appEventBannerEl = document.getElementById('app-event-banner');
@@ -61,6 +62,9 @@ const topStreakEl = document.getElementById('hud-top-streak');
 const cbToggleBtn = document.getElementById('btn-toggle-cb');
 const darkToggleBtn = document.getElementById('btn-toggle-dark');
 const stealthShellEl = document.getElementById('stealth-shell');
+const stealthHintModal = document.getElementById('stealth-hint-modal');
+const stealthHintOkBtn = document.getElementById('btn-stealth-hint-ok');
+const stealthHintDismissBtn = document.getElementById('btn-stealth-hint-dismiss');
 const stealthMenuWrap = document.getElementById('stealth-menu-wrap');
 const stealthMenuBtn = document.getElementById('btn-stealth-menu');
 const stealthMenuPopover = document.getElementById('stealth-menu-popover');
@@ -1562,6 +1566,7 @@ stageEl.addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
+  if (stealthHintModal?.open) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key.length === 1 && e.key !== ' ' && isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
@@ -1612,6 +1617,46 @@ function persistStealth(active, skin) {
     if (skin) localStorage.setItem(STORAGE_STEALTH_SKIN, sanitizeStealthSkin(skin));
   } catch { /* ignore */ }
 }
+
+let stealthHintDismissed = false;
+try {
+  stealthHintDismissed = localStorage.getItem(STORAGE_STEALTH_HINT_DISMISSED) === '1';
+} catch { /* ignore */ }
+
+function closeStealthHint() {
+  if (!stealthHintModal) return;
+  if (typeof stealthHintModal.close === 'function') {
+    if (stealthHintModal.open) stealthHintModal.close();
+  } else {
+    stealthHintModal.removeAttribute('open');
+  }
+}
+
+function openStealthHint() {
+  if (!stealthHintModal) return;
+  if (typeof stealthHintModal.showModal === 'function') {
+    if (!stealthHintModal.open) stealthHintModal.showModal();
+  } else {
+    stealthHintModal.setAttribute('open', '');
+  }
+}
+
+stealthHintOkBtn?.addEventListener('click', closeStealthHint);
+stealthHintDismissBtn?.addEventListener('click', () => {
+  stealthHintDismissed = true;
+  try {
+    localStorage.setItem(STORAGE_STEALTH_HINT_DISMISSED, '1');
+  } catch { /* ignore */ }
+  closeStealthHint();
+});
+stealthHintModal?.addEventListener('click', (e) => {
+  if (e.target === stealthHintModal) closeStealthHint();
+});
+stealthHintModal?.addEventListener('close', () => {
+  if (stealth.isActive() && isInputAllowed() && engine?.getSnapshot(performance.now()).status !== 'finished') {
+    inputEl.focus();
+  }
+});
 
 function closeStealthMenu() {
   if (!stealthMenuPopover || !stealthMenuBtn) return;
@@ -1811,10 +1856,14 @@ function enterStealth(rawSkin, { fromReload = false, roomCode = null } = {}) {
   stealth.syncNav(navOpts());
   syncStealthStatus();
   syncStealthLock();
+  if (shouldShowStealthHint({ fromReload, dismissed: stealthHintDismissed })) {
+    openStealthHint();
+  }
 }
 
 function exitStealth() {
   if (!stealth.isActive() || isStealthBlocked()) return;
+  closeStealthHint();
   persistStealth(false, stealth.getSkin());
   const saved = stealthPrevView;
   stealthPrevView = null;

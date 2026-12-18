@@ -1,18 +1,19 @@
-export const STEALTH_SKINS = Object.freeze(['vscode', 'excel', 'chatgpt', 'claude']);
+export const STEALTH_SKINS = Object.freeze(['vscode', 'excel', 'chatgpt', 'claude', 'obsidian']);
 
 const SKIN_LABELS = {
   vscode: { name: 'VS Code', trigger: 'code ▾' },
   excel: { name: 'Excel', trigger: 'sheet ▾' },
   chatgpt: { name: 'ChatGPT', trigger: 'gpt ▾' },
   claude: { name: 'Claude', trigger: 'claude ▾' },
+  obsidian: { name: 'Obsidian', trigger: 'note ▾' },
 };
 
 const QLEN_LABELS = { all: 'all', short: 's', medium: 'm', long: 'l' };
 
 const MODES = [
-  { id: 'speed-30', vscode: 'notes-30.ts', excel: 'Summary', chat: 'Sprint notes 30', tip: 'Summary (00:30)' },
-  { id: 'speed-60', vscode: 'notes-60.ts', excel: 'Tracker', chat: 'Sprint notes 60', tip: 'Tracker (01:00)' },
-  { id: 'quotes', vscode: 'brief.md', excel: 'Notes', chat: 'Draft review', tip: 'Notes draft' },
+  { id: 'speed-30', vscode: 'notes-30.ts', excel: 'Summary', chat: 'Sprint notes 30', obsidian: 'Daily Note 30', tip: 'Summary (00:30)' },
+  { id: 'speed-60', vscode: 'notes-60.ts', excel: 'Tracker', chat: 'Sprint notes 60', obsidian: 'Daily Note 60', tip: 'Tracker (01:00)' },
+  { id: 'quotes', vscode: 'brief.md', excel: 'Notes', chat: 'Draft review', obsidian: 'Reading Notes', tip: 'Notes draft' },
   ...Array.from({ length: 8 }, (_, i) => {
     const n = i + 1;
     return {
@@ -21,6 +22,7 @@ const MODES = [
       vscode: `doc-${n}.md`,
       excel: `Ref${n}`,
       chat: `Brief ${n}`,
+      obsidian: `Note ${n}`,
       tip: `Reference ${n}`,
     };
   }),
@@ -44,7 +46,179 @@ const EXCEL_FILLER = new Map([
   ['11,4', ['L. Gomez', false]], ['11,5', ['Open', false]], ['11,6', ['Dec 04', false]],
 ]);
 
+const EXCEL_ROW_HEIGHT = 28;
+const EXCEL_CHROME_HEIGHT = 116;
+
+const VSCODE_PREFIX_LINES = [
+  [['sv-kw', 'import'], ['', ' '], ['sv-kw', 'type'], ['', ' { '], ['sv-type', 'ReleaseItem'], ['', ', '], ['sv-type', 'OwnerRef'], ['', ' } '], ['sv-kw', 'from'], ['', ' '], ['sv-str', "'./types'"], ['', ';']],
+  [['']],
+  [['sv-kw', 'export'], ['', ' '], ['sv-kw2', 'interface'], ['', ' '], ['sv-type', 'DraftDigest'], ['', ' {']],
+  [['', '  '], ['sv-var', 'quarter'], ['', ': '], ['sv-type', 'string'], ['', ';']],
+  [['', '  '], ['sv-var', 'owner'], ['', ': '], ['sv-type', 'OwnerRef'], ['', ';']],
+  [['', '  '], ['sv-var', 'openCount'], ['', ': '], ['sv-type', 'number'], ['', ';']],
+  [['', '  '], ['sv-var', 'items'], ['', ': '], ['sv-kw2', 'readonly'], ['', ' '], ['sv-type', 'ReleaseItem'], ['', '[];']],
+  [['', '}']],
+  [['']],
+  [['sv-kw2', 'const'], ['', ' '], ['sv-var', 'DEFAULT_QUARTER'], ['', ' = '], ['sv-str', "'Q4'"], ['', ';']],
+  [['sv-kw2', 'const'], ['', ' '], ['sv-var', 'MAX_DIGEST_ITEMS'], ['', ' = '], ['sv-num', '24'], ['', ';']],
+  [['']],
+  [['sv-cm', '/**']],
+];
+
+const VSCODE_SUFFIX_LINES = [
+  [['sv-cm', ' */']],
+  [['sv-kw', 'export'], ['', ' '], ['sv-kw2', 'function'], ['', ' '], ['sv-fn', 'buildDigest'], ['', '('], ['sv-var', 'items'], ['', ': '], ['sv-type', 'ReleaseItem'], ['', '[], '], ['sv-var', 'owner'], ['', ': '], ['sv-type', 'OwnerRef'], ['', '): '], ['sv-type', 'DraftDigest'], ['', ' {']],
+  [['', '  '], ['sv-kw2', 'const'], ['', ' '], ['sv-var', 'trimmed'], ['', ' = '], ['sv-var', 'items'], ['', '.'], ['sv-fn', 'slice'], ['', '('], ['sv-num', '0'], ['', ', '], ['sv-var', 'MAX_DIGEST_ITEMS'], ['', ');']],
+  [['', '  '], ['sv-kw2', 'const'], ['', ' '], ['sv-var', 'openCount'], ['', ' = '], ['sv-var', 'trimmed'], ['', '.'], ['sv-fn', 'filter'], ['', '(('], ['sv-var', 'it'], ['', ') => '], ['sv-var', 'it'], ['', '.'], ['sv-var', 'status'], ['', ' !== '], ['sv-str', "'done'"], ['', ').'], ['sv-var', 'length'], ['', ';']],
+  [['', '  '], ['sv-kw', 'return'], ['', ' { '], ['sv-var', 'quarter'], ['', ': '], ['sv-var', 'DEFAULT_QUARTER'], ['', ', '], ['sv-var', 'owner'], ['', ', '], ['sv-var', 'openCount'], ['', ', '], ['sv-var', 'items'], ['', ': '], ['sv-var', 'trimmed'], ['', ' };']],
+  [['', '}']],
+  [['']],
+  [['sv-cm', '// Flag digests that still carry unresolved handoff items before review']],
+  [['sv-kw', 'export'], ['', ' '], ['sv-kw2', 'function'], ['', ' '], ['sv-fn', 'hasPendingReview'], ['', '('], ['sv-var', 'digest'], ['', ': '], ['sv-type', 'DraftDigest'], ['', '): '], ['sv-type', 'boolean'], ['', ' {']],
+  [['', '  '], ['sv-kw', 'if'], ['', ' ('], ['sv-var', 'digest'], ['', '.'], ['sv-var', 'openCount'], ['', ' > '], ['sv-num', '0'], ['', ') '], ['sv-kw', 'return'], ['', ' '], ['sv-kw2', 'true'], ['', ';']],
+  [['', '  '], ['sv-kw', 'return'], ['', ' '], ['sv-var', 'digest'], ['', '.'], ['sv-var', 'items'], ['', '.'], ['sv-fn', 'some'], ['', '(('], ['sv-var', 'it'], ['', ') => '], ['sv-var', 'it'], ['', '.'], ['sv-var', 'priority'], ['', ' === '], ['sv-str', "'high'"], ['', ');']],
+  [['', '}']],
+  [['']],
+  [['sv-kw', 'export'], ['', ' '], ['sv-kw2', 'const'], ['', ' '], ['sv-var', 'formatLabel'], ['', ' = ('], ['sv-var', 'id'], ['', ': '], ['sv-type', 'string'], ['', '): '], ['sv-type', 'string'], ['', ' => '], ['sv-str', '`doc-${id.trim()}`'], ['', ';']],
+  [['sv-kw', 'export'], ['', ' '], ['sv-kw2', 'const'], ['', ' '], ['sv-var', 'updated'], ['', ' = '], ['sv-kw2', 'true'], ['', ';']],
+];
+
+const STORAGE_CHAT_TOPIC = 'neko_stealth_chat_topic';
+
+export const CHAT_TOPICS = Object.freeze(['business', 'programming', 'data', 'finance']);
+
+const CHAT_TOPIC_DATA = {
+  business: {
+    label: 'Business',
+    turns: [
+      ['user', 'Can you outline the key discussion items for Friday’s Q4 account renewal review?'],
+      ['assistant', [
+        'Here is a clean 20-minute structure that keeps the review focused on decisions rather than status recitals:',
+        '',
+        '• Retention snapshot — open with net and gross renewal rates across the top enterprise cohort compared against Q3, flagging any early-renewal pull-forwards separately.',
+        '• Open legal & procurement items — walk through the two accounts still waiting on redlines, the exact clause holding each up, and the latest target signature date.',
+        '• Expansion & risk list — note which customers are adding seats next quarter alongside any accounts showing softer weekly adoption.',
+        '• Q1 onboarding schedule — confirm owner handoffs, enablement milestones, and whether implementation capacity needs a buffer in January.',
+        '',
+        'Ending each block with a single owner and follow-up date usually prevents the meeting from spilling into side threads.',
+      ].join('\n')],
+      ['user', 'Should we keep the vendor renegotiation memo attached or summarize it in two bullets?'],
+      ['assistant', [
+        'Summarize it directly in the pre-read and link the full memo in the appendix. Most executives want the commercial trade-off first and only open the background sheet if a number surprises them:',
+        '',
+        '• Projected annual savings — state the baseline spend, the revised tier rate, and whether the discount requires a 24-month commitment.',
+        '• Decision cutoff & fallback — give the notice deadline before auto-renewal kicks in, plus the backup option if procurement needs an extra week.',
+        '',
+        'If there is a non-standard exit clause or migration cost, add one brief line underneath so nobody feels blindsided during Q&A.',
+      ].join('\n')],
+      ['user', 'Tighten the wording on these meeting notes before I circulate them.'],
+      ['assistant', "Sure — paste or draft your notes below and I'll tighten the wording while keeping the owners and dates intact."],
+    ],
+  },
+  programming: {
+    label: 'Programming',
+    turns: [
+      ['user', 'What is the cleanest way to guard our webhook retry handler against duplicate writes?'],
+      ['assistant', [
+        'The most dependable pattern is to make the write path idempotent at the database boundary rather than relying on an in-memory cache:',
+        '',
+        '• Require a stable key — read the provider’s event ID (or Idempotency-Key header) and scope it per tenant so two accounts can never collide.',
+        '• Enforce uniqueness atomically — insert into a dedicated processed_events table with a UNIQUE index inside the exact same transaction as your domain update.',
+        '• Handle conflicts cleanly — when the unique constraint triggers, look up and return the original 2xx response payload so the sender stops retrying without treating it as a failure.',
+        '• Prune old records — keep a created_at column and sweep entries older than the sender’s maximum retry window (commonly 7–14 days) via a scheduled job.',
+        '',
+        'If the handler also fires an outbound call, persist an outbox row inside the same transaction so a crash mid-flight cannot leave the two sides out of sync.',
+      ].join('\n')],
+      ['user', 'Should we split the exponential backoff helper into its own module?'],
+      ['assistant', [
+        'Keep it as a compact helper right beside the client until a second caller actually shares it. Extracting a generic retry library too early usually adds config flags nobody uses:',
+        '',
+        '• Add full jitter — pick a random delay between 0 and the capped backoff so concurrent workers do not stampede the upstream service at the exact same second.',
+        '• Cap both delay and attempts — enforce a ceiling on per-attempt wait time and total elapsed budget, and respect Retry-After headers when a 429 or 503 includes one.',
+        '• Retry only transient failures — leave 400, 401, 403, and 404 errors untouched so genuine payload or permission bugs surface immediately in logs.',
+      ].join('\n')],
+      ['user', 'Summarize the upcoming release notes and open items from my draft.'],
+      ['assistant', "Sure — paste or draft your notes below and I'll tighten the wording into a crisp changelog summary."],
+    ],
+  },
+  data: {
+    label: 'Data Engineering',
+    turns: [
+      ['user', 'Our nightly warehouse backfill stalled on the October event partitions. What should I check first?'],
+      ['assistant', [
+        'Check schema and partition boundaries before bumping cluster size — most October-style stalls come from one unexpected input slice rather than raw volume:',
+        '',
+        '• Schema drift in Parquet — compare the October file footers against September for widened numeric types, renamed nested fields, or nullable-to-required mismatches.',
+        '• Skew & shuffle spill — inspect the task duration histogram on the failing stage; a single straggler reading 10× more bytes usually signals a hot join key such as null or an empty user ID.',
+        '• Partition pruning — confirm the physical execution plan filters on the event_date partition column instead of wrapping it in a timezone cast that forces a full bucket scan.',
+        '• Upstream late arrivals — check whether a duplicate export dropped overlapping small files that inflated metadata listing and commit latency.',
+      ].join('\n')],
+      ['user', 'Once it finishes, should we rebuild the downstream daily rollups incrementally?'],
+      ['assistant', [
+        'Yes — rebuild only the affected October date window instead of truncating the full historical table. That keeps compute predictable and avoids locking untouched partitions:',
+        '',
+        '• Stage and merge — write the recomputed slice into a temporary staging table, verify row counts and null rates against the ingestion manifest, and apply a keyed MERGE or atomic partition overwrite.',
+        '• Guard downstream freshness — hold off updating the watermark table until every dependent mart passes its reconciliation check so morning dashboards never mix old and new totals.',
+        '• Log the backfill window — record the exact commit SHA, date range, and runtime in the runbook in case finance or analytics compares figures against last week’s snapshot.',
+      ].join('\n')],
+      ['user', 'Can you polish the pipeline handoff notes I am writing for the on-call doc?'],
+      ['assistant', "Sure — paste or draft your notes below and I'll tighten the wording and make the recovery steps easy to scan."],
+    ],
+  },
+  finance: {
+    label: 'Finance',
+    turns: [
+      ['user', 'Can you help structure the Q4 operating variance summary before the close call?'],
+      ['assistant', [
+        'Organize the bridge from plan to actual into three predictable buckets so reviewers can tell recurring run-rate shifts apart from timing noise:',
+        '',
+        '• Revenue timing — separate delayed enterprise go-lives and deferred recognition from true pipeline changes, noting which items slide cleanly into Q1.',
+        '• Headcount & compensation — tie payroll variance to actual hire dates versus budget assumptions, plus any seasonal contractor overlap or recruiting fees.',
+        '• Cloud & vendor spend — isolate usage-driven infrastructure growth from one-off annual prepayments, license true-ups, or delayed invoice credits.',
+        '• Full-year margin impact — finish with a short table showing how much of the Q4 variance carries forward into next year’s baseline run rate.',
+      ].join('\n')],
+      ['user', 'When should we lock vendor invoice accruals for the December ledger?'],
+      ['assistant', [
+        'A reliable close cadence locks standard vendor accruals at end of day on business day two, leaving business day three for review and late exceptions:',
+        '',
+        '• Materiality threshold — accrue every open PO or unbilled service above your standard threshold, and document why smaller tail invoices were deferred to the next period.',
+        '• Estimation basis — pull actual usage exports where available; otherwise average the prior three months and note the assumption right inside the journal line memo.',
+        '• Auto-reversing entries — set accrual journals to reverse automatically on January 1 and attach manager approval emails in the reconciliation folder for clean audit traceability.',
+      ].join('\n')],
+      ['user', 'Draft a concise close update from these rough notes below.'],
+      ['assistant', "Sure — paste or draft your notes below and I'll tighten the wording for the close call recap."],
+    ],
+  },
+};
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export function sanitizeChatTopic(raw) {
+  return CHAT_TOPICS.includes(raw) ? raw : 'business';
+}
+
+function readSavedChatTopic() {
+  try {
+    return typeof localStorage !== 'undefined' ? sanitizeChatTopic(localStorage.getItem(STORAGE_CHAT_TOPIC)) : 'business';
+  } catch {
+    return 'business';
+  }
+}
+
+function persistChatTopic(topic) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_CHAT_TOPIC, sanitizeChatTopic(topic));
+  } catch { /* ignore */ }
+}
+
+export function shouldShowStealthHint({ fromReload, dismissed }) {
+  return !fromReload && !dismissed;
+}
+
+export function calcExcelRowCount(containerHeightPx, rowHeightPx = EXCEL_ROW_HEIGHT, minRows = 18, maxRows = 120) {
+  const needed = Math.ceil(Math.max(0, containerHeightPx || 0) / rowHeightPx) + 2;
+  return Math.max(minRows, Math.min(maxRows, needed));
+}
 
 export function sanitizeStealthSkin(raw) {
   return STEALTH_SKINS.includes(raw) ? raw : 'vscode';
@@ -62,6 +236,11 @@ export function getStealthFilename(modeId = 'speed-30') {
   return found ? found.vscode : 'notes-30.ts';
 }
 
+function getStealthNoteTitle(modeId = 'speed-30') {
+  const found = MODES.find((m) => m.id === modeId);
+  return found ? found.obsidian : 'Daily Note 30';
+}
+
 export function getStealthMeta(skin, modeId = 'speed-30', cbMode = false) {
   const s = sanitizeStealthSkin(skin);
   let title = 'New chat';
@@ -75,6 +254,10 @@ export function getStealthMeta(skin, modeId = 'speed-30', cbMode = false) {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="${fill}"/><rect x="3" y="3" width="4.2" height="4.2" fill="#fff"/><rect x="8.8" y="3" width="4.2" height="4.2" fill="#fff"/><rect x="3" y="8.8" width="4.2" height="4.2" fill="#fff"/><rect x="8.8" y="8.8" width="4.2" height="4.2" fill="#fff"/></svg>`;
   } else if (s === 'chatgpt') {
     svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#171717"/><rect x="4" y="5" width="8" height="6" rx="3" fill="#fff"/></svg>';
+  } else if (s === 'obsidian') {
+    title = `${getStealthNoteTitle(modeId)} — notes-vault`;
+    const fill = cbMode ? '#ff9f43' : '#a882ff';
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#1e1e1e"/><polygon points="8,2.2 13,8 8,13.8 3,8" fill="${fill}"/></svg>`;
   } else {
     const stroke = cbMode ? '#ff9f43' : '#d97757';
     svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#262624"/><path d="M8 2.5v11M2.5 8h11M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
@@ -155,6 +338,11 @@ function makeSvgIcon(name, className = '') {
     add('path', { d: 'M8 3.2v9.6M3.2 8h9.6', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round' });
   } else if (name === 'up') {
     add('path', { d: 'M8 12.5V3.8M4.4 7.2L8 3.5l3.6 3.7', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  } else if (name === 'graph') {
+    add('path', { d: 'M4.5 11L8 4.5M11.5 11L8 4.5M4.5 11h7', stroke: 'currentColor', 'stroke-width': '1.2' });
+    for (const [cx, cy] of [['8', '4.5'], ['4.5', '11'], ['11.5', '11']]) {
+      add('circle', { cx, cy, r: '1.7', fill: 'currentColor' });
+    }
   }
   return svg;
 }
@@ -242,6 +430,19 @@ function makeNavButton(mode, className, onSelectMode) {
   return btn;
 }
 
+function renderCodeLine(tokens) {
+  const line = el('div', 'sv-code-line');
+  line.setAttribute('aria-hidden', 'true');
+  if (tokens.length === 1 && tokens[0].length === 1) {
+    line.textContent = '\u00a0';
+    return line;
+  }
+  for (const [cls, text] of tokens) {
+    line.appendChild(cls ? el('span', cls, text) : el('span', '', text));
+  }
+  return line;
+}
+
 function renderVscodeSkin(root, handlers) {
   const wrap = el('div', 'sv-root');
   const mainRow = el('div', 'sv-main-row');
@@ -281,18 +482,16 @@ function renderVscodeSkin(root, handlers) {
   const breadcrumb = el('div', 'sv-breadcrumb', 'workspace › notes-30.ts');
 
   const body = el('div', 'sv-editor-body');
+  const totalLines = VSCODE_PREFIX_LINES.length + 2 + VSCODE_SUFFIX_LINES.length;
   const gutter = el('div', 'sv-gutter');
   gutter.setAttribute('aria-hidden', 'true');
-  for (let i = 1; i <= 18; i++) gutter.appendChild(el('div', '', String(i)));
+  for (let i = 1; i <= totalLines; i++) gutter.appendChild(el('div', '', String(i)));
 
   const codeCol = el('div', 'sv-code-col');
-  const dim1 = el('div', 'sv-dim-line', '// workspace draft');
-  const dim2 = el('div', 'sv-dim-line', '/**');
+  for (const tokens of VSCODE_PREFIX_LINES) codeCol.appendChild(renderCodeLine(tokens));
   const slot = el('div', 'stealth-typing-slot');
-  const dim3 = el('div', 'sv-dim-line', ' */');
-  const dim4 = el('div', 'sv-dim-line', 'export const updated = true;');
-  for (const d of [dim1, dim2, dim3, dim4]) d.setAttribute('aria-hidden', 'true');
-  codeCol.append(dim1, dim2, slot, dim3, dim4);
+  codeCol.appendChild(slot);
+  for (const tokens of VSCODE_SUFFIX_LINES) codeCol.appendChild(renderCodeLine(tokens));
   body.append(gutter, codeCol);
 
   pane.append(tabs, breadcrumb, body);
@@ -343,24 +542,42 @@ function renderExcelSkin(root, handlers) {
     grid.appendChild(h);
   }
 
-  for (let r = 1; r <= 18; r++) {
-    const rh = el('div', 'sx-row-head', String(r));
-    rh.setAttribute('aria-hidden', 'true');
-    grid.appendChild(rh);
-    for (let c = 1; c <= 8; c++) {
-      // Skip cells covered by merged C6:G9 (cols 3..7, rows 6..9)
-      if (r >= 6 && r <= 9 && c >= 3 && c <= 7) continue;
-      const entry = EXCEL_FILLER.get(`${r},${c}`);
-      const cell = el('div', entry?.[1] ? 'sx-cell is-head' : 'sx-cell', entry ? entry[0] : '');
-      cell.setAttribute('aria-hidden', 'true');
-      grid.appendChild(cell);
-    }
-  }
-
   const merged = el('div', 'sx-merged-cell');
   const slot = el('div', 'stealth-typing-slot');
   merged.appendChild(slot);
   grid.appendChild(merged);
+
+  let renderedRows = 0;
+  function appendRows(targetCount) {
+    if (targetCount <= renderedRows) return;
+    for (let r = renderedRows + 1; r <= targetCount; r++) {
+      const rh = el('div', 'sx-row-head', String(r));
+      rh.setAttribute('aria-hidden', 'true');
+      grid.appendChild(rh);
+      for (let c = 1; c <= 8; c++) {
+        // Skip cells covered by merged C6:G7 (cols 3..7, rows 6..7)
+        if (r >= 6 && r <= 7 && c >= 3 && c <= 7) continue;
+        const entry = EXCEL_FILLER.get(`${r},${c}`);
+        const cell = el('div', entry?.[1] ? 'sx-cell is-head' : 'sx-cell', entry ? entry[0] : '');
+        cell.setAttribute('aria-hidden', 'true');
+        grid.appendChild(cell);
+      }
+    }
+    renderedRows = targetCount;
+  }
+
+  function syncRows() {
+    const winH = typeof window !== 'undefined' ? (window.innerHeight || 0) : 0;
+    const h = gridWrap.clientHeight || Math.max(0, winH - EXCEL_CHROME_HEIGHT);
+    appendRows(calcExcelRowCount(h));
+  }
+
+  syncRows();
+  let ro = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(syncRows);
+    ro.observe(gridWrap);
+  }
   gridWrap.appendChild(grid);
 
   const bottombar = el('footer', 'sx-bottombar');
@@ -381,10 +598,15 @@ function renderExcelSkin(root, handlers) {
 
   wrap.append(topbar, ribbon, formulaBar, gridWrap, bottombar);
   root.appendChild(wrap);
-  return { slot, statusEl, qlenChip, switcher, navBtns, restartBtn, tabLabel: null, breadcrumb: null, fxEl };
+  return {
+    slot, statusEl, qlenChip, switcher, navBtns, restartBtn,
+    tabLabel: null, breadcrumb: null, fxEl,
+    syncRows,
+    cleanup() { ro?.disconnect(); },
+  };
 }
 
-function renderChatSkin(root, handlers, skin, modelLabel) {
+function renderChatSkin(root, handlers, skin, modelLabel, initialTopic, onSelectTopic) {
   const wrap = el('div', 'sc-root');
 
   const sidebar = el('aside', 'sc-sidebar');
@@ -415,21 +637,63 @@ function renderChatSkin(root, handlers, skin, modelLabel) {
   const threadWrap = el('div', 'sc-thread-wrap');
   const messages = el('div', 'sc-messages');
   messages.setAttribute('aria-hidden', 'true');
-  messages.append(
-    el('div', 'sc-msg-user', 'Summarize the upcoming sprint notes and open items.'),
-    el('div', 'sc-msg-assistant', "Sure — paste or draft your notes below and I'll tighten the wording."),
-  );
+  const scrollBottom = () => { messages.scrollTop = messages.scrollHeight || 0; };
+  const topicItems = new Map();
+  function renderMessages(topicId) {
+    const id = sanitizeChatTopic(topicId);
+    messages.replaceChildren();
+    for (const [role, text] of CHAT_TOPIC_DATA[id].turns) {
+      messages.appendChild(el('div', role === 'user' ? 'sc-msg-user' : 'sc-msg-assistant', text));
+    }
+    for (const [k, btn] of topicItems) btn.classList.toggle('is-active', k === id);
+    scrollBottom();
+  }
 
   const composerArea = el('div', 'sc-composer-area');
   const composer = el('div', 'sc-composer');
   const slot = el('div', 'stealth-typing-slot');
   const row = el('div', 'sc-composer-row');
   const left = el('div', 'sc-composer-left');
-  const plus = el('span', 'sc-plus-icon');
-  plus.setAttribute('aria-hidden', 'true');
-  plus.appendChild(makeSvgIcon('plus'));
+
+  const topicWrap = el('div', 'stealth-switcher sc-topic-wrap');
+  const plusBtn = el('button', 'sc-plus-btn');
+  plusBtn.type = 'button';
+  plusBtn.title = 'Conversation topic';
+  plusBtn.setAttribute('aria-label', 'Conversation topic');
+  plusBtn.setAttribute('aria-haspopup', 'menu');
+  plusBtn.setAttribute('aria-expanded', 'false');
+  plusBtn.appendChild(makeSvgIcon('plus'));
+  const menu = el('div', 'stealth-switcher-menu align-left sc-topic-menu');
+  menu.setAttribute('role', 'menu');
+  menu.hidden = true;
+  const closeTopicMenu = () => {
+    menu.hidden = true;
+    plusBtn.setAttribute('aria-expanded', 'false');
+  };
+  for (const id of CHAT_TOPICS) {
+    const item = el('button', 'stealth-switcher-item', CHAT_TOPIC_DATA[id].label);
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.dataset.chatTopic = id;
+    item.addEventListener('click', () => {
+      closeTopicMenu();
+      renderMessages(id);
+      onSelectTopic?.(id);
+    });
+    topicItems.set(id, item);
+    menu.appendChild(item);
+  }
+  plusBtn.addEventListener('click', () => {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    plusBtn.setAttribute('aria-expanded', String(open));
+  });
+  topicWrap.append(plusBtn, menu);
+  const topicMenu = { wrap: topicWrap, close: closeTopicMenu };
+  renderMessages(initialTopic);
+
   const qlenChip = makeQuoteChip(handlers.onCycleQuoteLength);
-  left.append(plus, qlenChip);
+  left.append(topicWrap, qlenChip);
 
   const restartBtn = el('button', 'stealth-restart-btn');
   restartBtn.type = 'button';
@@ -447,7 +711,94 @@ function renderChatSkin(root, handlers, skin, modelLabel) {
 
   wrap.append(sidebar, main);
   root.appendChild(wrap);
-  return { slot, statusEl, qlenChip, switcher, navBtns, restartBtn, tabLabel: null, breadcrumb: null, fxEl: null };
+  return {
+    slot, statusEl, qlenChip, switcher, topicMenu, navBtns, restartBtn,
+    tabLabel: null, breadcrumb: null, fxEl: null,
+    afterMount: scrollBottom,
+  };
+}
+
+function renderObsidianSkin(root, handlers) {
+  const wrap = el('div', 'so-root');
+  const mainRow = el('div', 'so-main-row');
+
+  const ribbon = el('div', 'so-ribbon');
+  ribbon.setAttribute('aria-hidden', 'true');
+  ribbon.append(makeSvgIcon('files', 'is-active'), makeSvgIcon('search'), makeSvgIcon('graph'));
+
+  const sidebar = el('aside', 'so-sidebar');
+  sidebar.appendChild(el('div', 'so-vault-head', 'notes-vault'));
+  const navList = el('nav', 'so-nav-list');
+  navList.setAttribute('aria-label', 'Vault notes');
+  const navBtns = new Map();
+  let addedFolder = false;
+  for (const m of MODES) {
+    if (m.chapterId && !addedFolder) {
+      navList.appendChild(el('div', 'so-folder-label', '▾ journal'));
+      addedFolder = true;
+    }
+    const btn = makeNavButton(m, m.chapterId ? 'so-nav-btn is-nested' : 'so-nav-btn', handlers.onSelectMode);
+    navBtns.set(m.id, btn);
+    navList.appendChild(btn);
+  }
+  sidebar.appendChild(navList);
+
+  const pane = el('div', 'so-pane');
+  const tabs = el('div', 'so-tabs');
+  const tab = el('div', 'so-tab');
+  const tabLabel = el('span', 'so-tab-label', 'Daily Note 30');
+  const restartBtn = el('button', 'stealth-restart-btn', '↻');
+  restartBtn.type = 'button';
+  restartBtn.title = 'New note draft (Tab + Enter)';
+  restartBtn.addEventListener('click', () => handlers.onRestart?.());
+  tab.append(tabLabel, restartBtn);
+  tabs.appendChild(tab);
+
+  const scroll = el('div', 'so-editor-scroll');
+  const doc = el('article', 'so-doc');
+  const noteTitle = el('h1', 'so-note-title', 'Daily Note 30');
+
+  const props = el('div', 'so-props');
+  props.setAttribute('aria-hidden', 'true');
+  for (const t of ['#daily', '#notes', '#q4']) props.appendChild(el('span', 'so-tag', t));
+  props.appendChild(el('span', 'so-meta', 'Updated today'));
+
+  const tasksHead = el('h2', 'so-h2', 'Focus');
+  const tasks = el('ul', 'so-checklist');
+  const li1 = el('li', 'so-done', '☑ Review agenda and confirm owners for ');
+  li1.appendChild(el('span', 'so-link', '[[Weekly Summary]]'));
+  const li2 = el('li', '', '☐ Consolidate draft edits before handoff');
+  tasks.append(li1, li2);
+
+  const draftHead = el('h2', 'so-h2', 'Draft');
+  const slot = el('div', 'stealth-typing-slot');
+
+  const hr = el('hr', 'so-hr');
+  const linksHead = el('h2', 'so-h2', 'Related');
+  const linksRow = el('p', 'so-links-row');
+  linksRow.append(el('span', 'so-link', '[[Q4 Roadmap]]'), el('span', '', '  ·  '), el('span', 'so-link', '[[Meeting Log]]'), el('span', '', '  ·  '), el('span', 'so-link', '[[Reading Queue]]'));
+
+  for (const d of [tasksHead, tasks, draftHead, hr, linksHead, linksRow]) d.setAttribute('aria-hidden', 'true');
+  doc.append(noteTitle, props, tasksHead, tasks, draftHead, slot, hr, linksHead, linksRow);
+  scroll.appendChild(doc);
+  pane.append(tabs, scroll);
+  mainRow.append(ribbon, sidebar, pane);
+
+  const statusbar = el('footer', 'so-statusbar');
+  statusbar.appendChild(el('span', '', 'notes-vault'));
+  const right = el('div', 'so-status-right');
+  const statusEl = el('span', 'stealth-status-text');
+  const qlenChip = makeQuoteChip(handlers.onCycleQuoteLength);
+  const switcher = makeCornerSwitcher('obsidian', false, handlers);
+  right.append(statusEl, qlenChip, switcher.wrap);
+  statusbar.appendChild(right);
+
+  wrap.append(mainRow, statusbar);
+  root.appendChild(wrap);
+  return {
+    slot, statusEl, qlenChip, switcher, navBtns, restartBtn,
+    tabLabel, noteTitle, breadcrumb: null, fxEl: null,
+  };
 }
 
 export function createStealthController(opts) {
@@ -473,6 +824,12 @@ export function createStealthController(opts) {
   let unlockedSet = new Set([1]);
   let lastModeId = 'speed-30';
   let lastCbMode = false;
+  let chatTopic = readSavedChatTopic();
+
+  const onSelectTopic = (id) => {
+    chatTopic = sanitizeChatTopic(id);
+    persistChatTopic(chatTopic);
+  };
 
   const handlers = { onSelectMode, onCycleQuoteLength, onSelectSkin, onToggleCb, onRestart, onExit };
 
@@ -485,7 +842,10 @@ export function createStealthController(opts) {
 
   function applyLockState() {
     if (!refs) return;
-    if (locked) refs.switcher.close();
+    if (locked) {
+      refs.switcher.close();
+      refs.topicMenu?.close();
+    }
     for (const node of shellEl.querySelectorAll('[data-stealth-lock]')) {
       const modeId = node.dataset?.modeId;
       if (modeId) {
@@ -505,11 +865,13 @@ export function createStealthController(opts) {
       stageHomeParent = stageEl.parentElement;
       stageHomeNextSibling = stageEl.nextSibling;
     }
+    refs?.cleanup?.();
     shellEl.replaceChildren();
     if (skin === 'vscode') refs = renderVscodeSkin(shellEl, handlers);
     else if (skin === 'excel') refs = renderExcelSkin(shellEl, handlers);
-    else if (skin === 'chatgpt') refs = renderChatSkin(shellEl, handlers, 'chatgpt', 'Workspace 4o');
-    else refs = renderChatSkin(shellEl, handlers, 'claude', 'Sonnet 4');
+    else if (skin === 'chatgpt') refs = renderChatSkin(shellEl, handlers, 'chatgpt', 'Workspace 4o', chatTopic, onSelectTopic);
+    else if (skin === 'claude') refs = renderChatSkin(shellEl, handlers, 'claude', 'Sonnet 5.5', chatTopic, onSelectTopic);
+    else refs = renderObsidianSkin(shellEl, handlers);
 
     refs.slot.appendChild(stageEl);
     document.documentElement.dataset.stealth = skin;
@@ -518,6 +880,14 @@ export function createStealthController(opts) {
     syncNav(navState);
     if (navState.status) updateStatus(navState.status, navState.activeLine);
     applyLockState();
+    refs.syncRows?.();
+    refs.afterMount?.();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        refs?.syncRows?.();
+        refs?.afterMount?.();
+      });
+    }
     onLayoutSync?.();
   }
 
@@ -527,7 +897,7 @@ export function createStealthController(opts) {
     if (unlockedChapters !== undefined) unlockedSet = new Set(unlockedChapters);
     if (!active || !refs) return;
 
-    const labelKey = skin === 'vscode' ? 'vscode' : skin === 'excel' ? 'excel' : 'chat';
+    const labelKey = skin === 'vscode' ? 'vscode' : skin === 'excel' ? 'excel' : skin === 'obsidian' ? 'obsidian' : 'chat';
     for (const m of MODES) {
       const btn = refs.navBtns.get(m.id);
       if (!btn) continue;
@@ -544,6 +914,10 @@ export function createStealthController(opts) {
       refs.breadcrumb.textContent = lastModeId.startsWith('journey-')
         ? `workspace › docs › ${file}`
         : `workspace › ${file}`;
+    } else if (refs.noteTitle && refs.tabLabel) {
+      const title = getStealthNoteTitle(lastModeId);
+      refs.noteTitle.textContent = title;
+      refs.tabLabel.textContent = title;
     }
 
     refs.qlenChip.hidden = lastModeId !== 'quotes';
@@ -568,6 +942,7 @@ export function createStealthController(opts) {
     if (stageHomeParent) {
       stageHomeParent.insertBefore(stageEl, stageHomeNextSibling);
     }
+    refs?.cleanup?.();
     shellEl.replaceChildren();
     shellEl.hidden = true;
     delete document.documentElement.dataset.stealth;
@@ -582,6 +957,7 @@ export function createStealthController(opts) {
     if (!active || !refs) return;
     if (e.key === 'Escape') {
       refs.switcher.close();
+      refs.topicMenu?.close();
       return;
     }
     if (
@@ -590,6 +966,7 @@ export function createStealthController(opts) {
       && !e.altKey
       && !e.ctrlKey
       && !e.metaKey
+      && !document.querySelector?.('dialog[open]')
       && (document.activeElement === inputEl || !shellEl.contains(document.activeElement))
     ) {
       e.preventDefault();
@@ -597,9 +974,16 @@ export function createStealthController(opts) {
     }
   });
 
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', () => {
+      if (active) refs?.syncRows?.();
+    });
+  }
+
   document.addEventListener('click', (e) => {
     if (!active || !refs) return;
     if (!refs.switcher.wrap.contains(e.target)) refs.switcher.close();
+    if (refs.topicMenu && !refs.topicMenu.wrap.contains(e.target)) refs.topicMenu.close();
   });
 
   return {
