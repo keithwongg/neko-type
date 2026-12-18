@@ -142,7 +142,7 @@ test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', asy
 test('PIXEL_FONT covers every glyph used in duel floating combat text', async () => {
   installMockDom();
   const { PIXEL_FONT } = await import('../static/js/duel-arena.js');
-  for (const ch of '-012345!CRITKOLASHPYMBEGUDNWX ') {
+  for (const ch of '-+012345!CRITKOLASHPYMBEGUDNWXF ') {
     assert.ok(PIXEL_FONT[ch], `PIXEL_FONT missing glyph for "${ch}"`);
   }
 });
@@ -460,5 +460,194 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   assert.equal(bannerEl.hidden, true);
   assert.equal(bannerEl.classList.contains('is-parry-qte'), false);
   arena.stop();
+});
+
+test('drawDuelFrame and createDuelArena render Book orb arc, live preview, ice shield, heal popup, and HUD pills', async () => {
+  installMockDom();
+  let rafCb = null;
+  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+  const fs = await import('node:fs');
+  const { ELEMENTS } = await import('../static/js/weapons.js');
+  const { drawDuelFrame, createDuelArena } = await import('../static/js/duel-arena.js');
+  const { hydrateCatalogCats } = await import('../static/js/cat-sprites.js');
+  hydrateCatalogCats([{ id: 'mochi', name: 'Mochi', rarity: 'common', palette: {}, trail: ['#ffe066'] }]);
+
+  const hasColor = (cv, hex) => cv.fills.some((f) => f.startsWith(`${hex}@`));
+  const baseLeft = { id: 'p1', name: 'Mage', cat_id: 'mochi', weapon: 'staff', hp: 5, max_hp: 5, orbs: [], shield: 0 };
+  const baseRight = { id: 'p2', name: 'Bot', cat_id: 'mochi', weapon: 'sword', hp: 5, max_hp: 5 };
+
+  // Unlit vs banked vs live preview (ignores unknown/duplicates, does not leak onto sword cat)
+  const cvEmpty = makeMockCanvas();
+  drawDuelFrame(cvEmpty.ctx, { left: baseLeft, right: baseRight, animTime: 0.2 });
+  assert.equal(hasColor(cvEmpty, ELEMENTS.fire.color), false);
+  const cvBanked = makeMockCanvas();
+  drawDuelFrame(cvBanked.ctx, {
+    left: { ...baseLeft, orbs: ['fire', 'ice', 'fire', 'bogus'] },
+    right: baseRight,
+    animTime: 0.2,
+  });
+  assert.ok(hasColor(cvBanked, ELEMENTS.fire.color), 'fire banked orb drawn');
+  assert.ok(hasColor(cvBanked, ELEMENTS.ice.color), 'ice banked orb drawn');
+  assert.equal(hasColor(cvBanked, ELEMENTS.earth.color), false);
+  assert.notDeepEqual(cvBanked.fills, cvEmpty.fills);
+
+  const cvLive = makeMockCanvas();
+  drawDuelFrame(cvLive.ctx, {
+    left: { ...baseLeft, orbs: ['ice'] },
+    right: baseRight,
+    leftLiveOrbs: ['earth', 'bogus'],
+    animTime: 0.2,
+  });
+  assert.ok(hasColor(cvLive, ELEMENTS.ice.color), 'banked ice stays lit');
+  assert.ok(hasColor(cvLive, ELEMENTS.earth.color), 'live earth orb drawn');
+
+  // Ice shield barrier & BLOCKED! on 0-dmg slash/beam + heal popup
+  const cvNoShield = makeMockCanvas();
+  drawDuelFrame(cvNoShield.ctx, { left: baseLeft, right: baseRight, animTime: 0.2 });
+  const cvShield = makeMockCanvas();
+  drawDuelFrame(cvShield.ctx, { left: { ...baseLeft, shield: 1 }, right: baseRight, animTime: 0.2 });
+  assert.equal(hasColor(cvNoShield, '#2cb8ff'), false);
+  assert.ok(hasColor(cvShield, '#2cb8ff'), 'ice shield barrier drawn');
+
+  for (const attackKind of ['slash', 'beam', 'smash', 'iai']) {
+    const cvBlk = makeMockCanvas();
+    const cvHit = makeMockCanvas();
+    drawDuelFrame(cvBlk.ctx, {
+      left: baseRight,
+      right: baseLeft,
+      action: { type: 'hit', attackKind, attackerSide: 'left', damage: 0, shieldBlocked: true, t: 0.55 },
+      animTime: 0.55,
+    });
+    drawDuelFrame(cvHit.ctx, {
+      left: baseRight,
+      right: baseLeft,
+      action: { type: 'hit', attackKind, attackerSide: 'left', damage: 1, shieldBlocked: false, t: 0.55 },
+      animTime: 0.55,
+    });
+    assert.ok(hasColor(cvBlk, '#7cf7ff'), `${attackKind} blocked renders cyan BLOCKED! text`);
+    assert.notDeepEqual(cvBlk.fills, cvHit.fills);
+  }
+
+  const cvHeal = makeMockCanvas();
+  drawDuelFrame(cvHeal.ctx, {
+    left: baseLeft,
+    right: baseRight,
+    healPopups: [{ side: 'left', t: 0.2, duration: 0.9 }],
+    animTime: 0.2,
+  });
+  assert.ok(hasColor(cvHeal, '#6ad476'), 'heal popup draws green +1');
+
+  // createDuelArena HUD pills, cache key, live orbs lifecycle, spectator isolation, and banners
+  const cv = makeMockCanvas();
+  const leftStatusEl = makeMockEl('ls');
+  const rightStatusEl = makeMockEl('rs');
+  const bannerEl = makeMockEl('bn');
+  const arena = createDuelArena(cv, { leftStatusEl, rightStatusEl, bannerEl });
+  arena.start();
+  let now = 100;
+  const renderOnce = () => { cv.fills.length = 0; now += 32; rafCb(now); };
+
+  arena.setState({
+    racers: [
+      { ...baseLeft, orbs: ['ice'], shield: 0 },
+      baseRight,
+    ],
+    youId: 'p1',
+    racing: true,
+    round: 2,
+  });
+  assert.ok(leftStatusEl.innerHTML.includes('Book'));
+  assert.equal(leftStatusEl.innerHTML.includes('SHIELD'), false);
+  arena.setLocalOrbs(['fire', 'fire', 'nope']);
+  renderOnce();
+  assert.ok(hasColor(cv, ELEMENTS.fire.color) && hasColor(cv, ELEMENTS.ice.color));
+
+  // Dropping live orb keeps banked ice
+  arena.setLocalOrbs([]);
+  renderOnce();
+  assert.equal(hasColor(cv, ELEMENTS.fire.color), false);
+  assert.ok(hasColor(cv, ELEMENTS.ice.color));
+
+  // Re-add live orb, then spectator view must not leak localOrbs
+  arena.setLocalOrbs(['fire']);
+  arena.setState({
+    racers: [{ ...baseLeft, orbs: ['ice'], shield: 1 }, baseRight],
+    youId: 'spec-1',
+    racing: true,
+    round: 2,
+  });
+  assert.ok(leftStatusEl.innerHTML.includes('SHIELD'), 'syncHud updates when only shield changes');
+  renderOnce();
+  assert.equal(hasColor(cv, ELEMENTS.fire.color), false, 'spectator does not see localOrbs');
+
+  // Non-racing clears localOrbs; 4/4 orbs shows SURGE READY
+  arena.setState({
+    racers: [{ ...baseLeft, orbs: ['fire', 'ice', 'earth', 'air'], shield: 1 }, baseRight],
+    youId: 'p1',
+    racing: false,
+    round: 2,
+  });
+  assert.ok(leftStatusEl.innerHTML.includes('SURGE READY'));
+  arena.setState({
+    racers: [{ ...baseLeft, orbs: [], shield: 0 }, baseRight],
+    youId: 'p1',
+    racing: true,
+    round: 2,
+  });
+  renderOnce();
+  assert.equal(hasColor(cv, ELEMENTS.fire.color), false, 'stale localOrbs cleared when !racing');
+
+  // triggerRoundResult clears localOrbs & formats SHIELD / +1 HP / blocked SMASH / Clash heal banners
+  arena.setLocalOrbs(['earth']);
+  arena.triggerRoundResult({
+    round: 2,
+    winner_id: 'p2',
+    loser_id: 'p1',
+    damage: 0,
+    attack_kind: 'slash',
+    attacker_weapon: 'sword',
+    defender_weapon: 'staff',
+    shield_blocked: true,
+    fighters: [
+      { ...baseLeft, hp: 5, orbs: [], shield: 0, healed: true },
+      { ...baseRight, hp: 5 },
+    ],
+  });
+  assert.equal(bannerEl.textContent, 'Bot deals 0 dmg · SHIELD · Mage +1 HP');
+  renderOnce();
+  assert.equal(hasColor(cv, ELEMENTS.earth.color), false, 'triggerRoundResult clears localOrbs');
+
+  arena.triggerRoundResult({
+    round: 3,
+    winner_id: 'p2',
+    loser_id: 'p1',
+    damage: 0,
+    attack_kind: 'smash',
+    attacker_weapon: 'hammer',
+    defender_weapon: 'staff',
+    shield_blocked: true,
+    fighters: [baseLeft, { ...baseRight, weapon: 'hammer' }],
+  });
+  assert.equal(bannerEl.textContent, 'SMASH! Bot deals 0 dmg · SHIELD');
+
+  arena.triggerRoundResult({
+    round: 4,
+    winner_id: null,
+    loser_id: null,
+    damage: 0,
+    attack_kind: 'clash',
+    fighters: [{ ...baseLeft, healed: true }, baseRight],
+  });
+  assert.equal(bannerEl.textContent, 'ROUND 4: CLASH! 0 DMG · Mage +1 HP');
+
+  arena.setLocalOrbs(['fire']);
+  arena.reset();
+  renderOnce();
+  assert.equal(hasColor(cv, ELEMENTS.fire.color), false, 'reset clears localOrbs');
+  arena.stop();
+
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.duel-status-pill.is-shield'));
+  assert.ok(css.includes('.duel-status-pill.is-surge'));
 });
 
