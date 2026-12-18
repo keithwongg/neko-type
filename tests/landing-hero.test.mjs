@@ -162,3 +162,50 @@ test('pickHeroPreset and createLandingHero adapt canvas resolution for mobile, t
   assert.equal(cv.height, 420);
   hero.stop();
 });
+
+test('brand logos standardize on =^._.^= and favicon.svg is symmetrical Mochi frontal pixel face', async () => {
+  const fs = await import('node:fs');
+  const { STARTER_CAT } = await import('../static/js/cat-sprites.js');
+
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.equal(html.includes('brand-paw'), false, 'paw img logo should be removed from index.html');
+  assert.equal(/<img[^>]+src="\/favicon\.svg"/.test(html), false, 'brand headers should not render favicon img');
+  const markCount = html.split('<span class="brand-mark" aria-hidden="true">=^._.^=</span>').length - 1;
+  assert.equal(markCount, 2, 'both app topbar and landing topbar should show =^._.^= brand-mark');
+  assert.ok(html.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />'));
+
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  assert.equal(css.includes('.brand-paw'), false, 'unused .brand-paw CSS should be removed');
+  const markRule = css.match(/\.brand-mark\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(markRule, /color:\s*var\(--accent\)/);
+  assert.match(markRule, /white-space:\s*nowrap/);
+  assert.match(markRule, /flex-shrink:\s*0/);
+
+  const svg = fs.readFileSync(new URL('../static/favicon.svg', import.meta.url), 'utf8');
+  assert.match(svg, /viewBox="0 0 18 18"/);
+  assert.match(svg, /shape-rendering="crispEdges"/);
+  assert.equal(svg.includes('#ff709d'), false, 'old pink paw color must not remain in favicon.svg');
+  assert.equal(svg.includes('<ellipse'), false, 'old paw ellipses must not remain in favicon.svg');
+  for (const hex of Object.values(STARTER_CAT.palette)) {
+    assert.ok(svg.includes(`fill="${hex}"`), `favicon.svg missing Mochi palette color ${hex}`);
+  }
+
+  // Reconstruct 18x18 pixel grid from <rect> runs and verify exact horizontal symmetry
+  const grid = Array.from({ length: 18 }, () => Array(18).fill(null));
+  const rects = [...svg.matchAll(/<rect\s+x="(\d+)"\s+y="(\d+)"\s+width="(\d+)"\s+height="(\d+)"\s+fill="([^"]+)"\s*\/>/g)];
+  assert.ok(rects.length >= 20, 'expected crisp pixel <rect> runs');
+  for (const [, xs, ys, ws, hs, fill] of rects) {
+    const [x, y, w, h] = [xs, ys, ws, hs].map(Number);
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        assert.ok(x + dx < 18 && y + dy < 18, `pixel out of bounds at ${x + dx},${y + dy}`);
+        grid[y + dy][x + dx] = fill;
+      }
+    }
+  }
+  for (let y = 0; y < 18; y++) {
+    for (let x = 0; x < 9; x++) {
+      assert.equal(grid[y][x], grid[y][17 - x], `asymmetry at row ${y}, col ${x}`);
+    }
+  }
+});

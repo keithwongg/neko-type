@@ -459,8 +459,13 @@ body.is-typing .topbar {
   color: var(--accent);
 }
 
-.brand-paw {
-  display: block;
+.brand-mark {
+  color: var(--accent);
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -4346,6 +4351,19 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   .nav-play-btn {
     padding: 6px 13px;
     font-size: 0.8rem;
+  }
+  .topbar-row-top {
+    flex-wrap: wrap;
+  }
+  .brand,
+  .landing-brand {
+    gap: 6px;
+  }
+  .brand-mark {
+    font-size: 0.78rem;
+  }
+  .brand-name {
+    font-size: 1.05rem;
   }
   .landing-topbar {
     padding: 8px 12px;
