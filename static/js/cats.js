@@ -78,7 +78,11 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       : `${ownedRegular} / ${regularCount} owned`;
     ownedGridEl.replaceChildren();
 
-    const sorted = [...profile.cats].sort((a, b) => compareCatsByRarity(getCat(a.cat_id), getCat(b.cat_id)));
+    const sorted = [...profile.cats].sort((a, b) => {
+      if (a.cat_id === profile.active_cat_id) return -1;
+      if (b.cat_id === profile.active_cat_id) return 1;
+      return compareCatsByRarity(getCat(a.cat_id), getCat(b.cat_id));
+    });
 
     for (const owned of sorted) {
       const cat = getCat(owned.cat_id);

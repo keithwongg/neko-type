@@ -185,14 +185,14 @@ test('gacha dex, cats wardrobe, house cats, and multiplayer pickers all share st
   assert.deepEqual(evDexNames, ['Santa']);
   assert.deepEqual(BASE_CATALOG.cats.map((c) => c.id), catalogSnapshot, 'catalog.cats must not be mutated');
 
-  // 2. Cats & Wardrobe (standardized even with common active cat)
+  // 2. Cats & Wardrobe (active cat pinned first, rest sorted by rarity desc then name)
   const cats = createCatsController({ onProfileRefresh() {}, onEquipCat() {} });
   cats.setData(BASE_CATALOG, profile);
   cats.show();
   const ownedCards = env.getEl('cats-owned-grid').children;
   const ownedNames = ownedCards.map((card) => walk(card).find((n) => n.classList.contains('dex-name'))?.textContent);
-  assert.deepEqual(ownedNames, EXPECTED_ALL);
-  assert.equal(ownedCards[ownedCards.length - 1].classList.contains('is-equipped'), true);
+  assert.deepEqual(ownedNames, ['Tux', 'Santa', 'Prismatic', 'Sora', 'Boba', 'Matcha', 'Mochi']);
+  assert.equal(ownedCards[0].classList.contains('is-equipped'), true);
 
   // 3. House > cats in house: dex-card layout, rarity classes, inside/full/place states, standardized order
   const posted = [];
@@ -211,6 +211,8 @@ test('gacha dex, cats wardrobe, house cats, and multiplayer pickers all share st
   for (let i = 0; i < houseCards.length; i += 1) {
     const card = houseCards[i];
     const cat = SAMPLE_CATS.find((c) => c.name === EXPECTED_ALL[i]);
+    assert.equal(card.tagName, 'BUTTON', `${cat.name} card itself must be clickable`);
+    assert.equal(walk(card).filter((n) => n !== card && n.tagName === 'BUTTON').length, 0, 'no nested button inside house card');
     assert.ok(card.classList.contains('dex-card'), `${cat.name} must use .dex-card`);
     assert.ok(card.classList.contains('house-cat-card'));
     assert.ok(card.classList.contains(`rarity-${cat.rarity}`), `${cat.name} missing .rarity-${cat.rarity}`);
@@ -219,28 +221,33 @@ test('gacha dex, cats wardrobe, house cats, and multiplayer pickers all share st
     const cv = walk(card).find((n) => n.classList.contains('cat-preview-canvas'));
     assert.ok(cv, `${cat.name} missing .cat-preview-canvas`);
   }
-  // Capacity 2/2: Santa & Sora are inside (enabled 'remove'); Prismatic is outside (disabled 'full')
-  const santaBtn = walk(houseCards[0]).find((n) => n.tagName === 'BUTTON');
-  assert.equal(houseCards[0].classList.contains('is-equipped'), true);
-  assert.equal(santaBtn.textContent, 'remove');
-  assert.equal(santaBtn.disabled, false);
-  const prismaticBtn = walk(houseCards[1]).find((n) => n.tagName === 'BUTTON');
-  assert.equal(houseCards[1].classList.contains('is-equipped'), false);
-  assert.equal(prismaticBtn.textContent, 'full');
-  assert.equal(prismaticBtn.disabled, true);
-  // Clicking remove on Santa posts remaining ['sora']
-  await santaBtn.click();
+  // Capacity 2/2: Santa & Sora are inside (enabled whole-card button, 'is-in-house', 'remove' pill); Prismatic is outside (disabled, 'full' pill)
+  const santaCard = houseCards[0];
+  const santaPill = walk(santaCard).find((n) => n.classList.contains('house-cat-action'));
+  assert.equal(santaCard.classList.contains('is-in-house'), true);
+  assert.equal(santaCard.getAttribute('aria-pressed'), 'true');
+  assert.equal(santaCard.disabled, false);
+  assert.equal(santaPill?.textContent, 'remove');
+  const prismaticCard = houseCards[1];
+  const prismaticPill = walk(prismaticCard).find((n) => n.classList.contains('house-cat-action'));
+  assert.equal(prismaticCard.classList.contains('is-in-house'), false);
+  assert.equal(prismaticCard.getAttribute('aria-pressed'), 'false');
+  assert.equal(prismaticCard.disabled, true);
+  assert.equal(prismaticPill?.textContent, 'full');
+  // Clicking the whole Santa card posts remaining ['sora']
+  await santaCard.click();
   assert.deepEqual(posted[0], { url: '/api/house/cats', body: { cat_ids: ['sora'] } });
   assert.equal(refreshed, 1);
 
-  // Under capacity 1/2: Prismatic shows enabled 'place' and clicking posts ['sora', 'prismatic']
+  // Under capacity 1/2: Prismatic whole card is enabled with 'place' pill and clicking posts ['sora', 'prismatic']
   house.setData(BASE_CATALOG, makeProfile({
     cats: profile.cats.map((c) => ({ ...c, in_house: c.cat_id === 'sora' })),
   }));
-  const prismaticBtnOpen = walk(env.getEl('house-cats-grid').children[1]).find((n) => n.tagName === 'BUTTON');
-  assert.equal(prismaticBtnOpen.textContent, 'place');
-  assert.equal(prismaticBtnOpen.disabled, false);
-  await prismaticBtnOpen.click();
+  const prismaticCardOpen = env.getEl('house-cats-grid').children[1];
+  const prismaticPillOpen = walk(prismaticCardOpen).find((n) => n.classList.contains('house-cat-action'));
+  assert.equal(prismaticCardOpen.disabled, false);
+  assert.equal(prismaticPillOpen?.textContent, 'place');
+  await prismaticCardOpen.click();
   assert.deepEqual(posted[1].body.cat_ids.sort(), ['prismatic', 'sora']);
   house.hide();
   cats.hide();
@@ -273,7 +280,8 @@ test('house-cats-grid uses cat-dex-grid and solo hub back button stays single-li
     || '';
   assert.match(ghostRule, /white-space:\s*nowrap/);
   assert.match(ghostRule, /flex-shrink:\s*0/);
-  assert.match(css, /\.house-cat-card \.btn-dex-equipped\s*\{[^}]*cursor:\s*pointer/);
+  assert.match(css, /\.house-cat-card\s*\{[^}]*cursor:\s*pointer/);
+  assert.match(css, /\.house-cat-card\.is-in-house\s*\{[^}]*filter:\s*grayscale\(1\)/);
   assert.equal(css.includes('.house-cat-chip'), false);
   assert.equal(css.includes('.house-cat-meta'), false);
 });

@@ -2773,14 +2773,55 @@ body.is-typing .controls-row {
   gap: 14px;
 }
 
-.house-cat-card .btn-dex-equipped {
+.house-cat-card {
+  font: inherit;
+  color: var(--text);
+  width: 100%;
   cursor: pointer;
+  transition: transform 90ms ease, filter 120ms ease, opacity 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
 
-.house-cat-card .btn-dex-equipped:hover {
+.house-cat-action {
+  cursor: inherit;
+  pointer-events: none;
+}
+
+.house-cat-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.house-cat-card:hover:not(:disabled) .btn-dex-equip {
+  background: var(--accent);
+  color: #fffaf2;
+}
+
+html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
+  color: #10131a;
+}
+
+.house-cat-card:hover:not(:disabled) .btn-dex-equipped {
   background: var(--surface);
   color: var(--text);
   border-color: var(--border);
+}
+
+.house-cat-card:disabled {
+  cursor: not-allowed;
+}
+
+.house-cat-card:disabled .btn-dex-equip {
+  opacity: 0.45;
+}
+
+.house-cat-card.is-in-house {
+  filter: grayscale(1);
+  opacity: 0.68;
+  animation-play-state: paused;
+}
+
+.house-cat-card.is-in-house:hover {
+  filter: grayscale(0.55);
+  opacity: 0.88;
 }
 
 .house-decor-block {

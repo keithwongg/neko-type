@@ -729,8 +729,11 @@ export function createHouseController({ onProfileRefresh }) {
     for (const owned of sorted) {
       const cat = getCat(owned.cat_id);
       const isIn = inHouseIds.has(owned.cat_id);
-      const card = document.createElement('div');
-      card.className = `dex-card house-cat-card rarity-${cat.rarity}${isIn ? ' is-equipped' : ''}`;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `dex-card house-cat-card rarity-${cat.rarity}${isIn ? ' is-in-house' : ''}`;
+      card.disabled = !isIn && isFull;
+      card.setAttribute('aria-pressed', String(isIn));
 
       const top = document.createElement('div');
       top.className = 'dex-card-top';
@@ -759,12 +762,11 @@ export function createHouseController({ onProfileRefresh }) {
       const totalBonus = cat.house_bonus_pct + friendPct;
       sub.textContent = `+${totalBonus}% house${friendPct > 0 ? ` (+${friendPct}% ♥)` : ''}`;
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = isIn ? 'btn-dex-equipped' : 'btn-dex-equip';
-      btn.textContent = isIn ? 'remove' : (isFull ? 'full' : 'place');
-      btn.disabled = !isIn && isFull;
-      btn.addEventListener('click', async () => {
+      const pill = document.createElement('span');
+      pill.className = `house-cat-action ${isIn ? 'btn-dex-equipped' : 'btn-dex-equip'}`;
+      pill.textContent = isIn ? 'remove' : (isFull ? 'full' : 'place');
+
+      card.addEventListener('click', async () => {
         showError('');
         const next = new Set(inHouseIds);
         if (isIn) next.delete(owned.cat_id);
@@ -783,7 +785,7 @@ export function createHouseController({ onProfileRefresh }) {
         }
       });
 
-      card.append(top, cv, name, sub, btn);
+      card.append(top, cv, name, sub, pill);
       houseCatsGridEl.appendChild(card);
     }
   }
