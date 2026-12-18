@@ -437,3 +437,204 @@ test('index.html includes stealth.css, no-flash head bootstrap, menu popover, an
   const appIdx = html.indexOf('src="/js/app.js"');
   assert.ok(mainClose > 0 && shellIdx > mainClose && shellIdx < appIdx, '#stealth-shell must sit between </main> and app.js');
 });
+
+test('stealth pure helpers sanitize skins, block mid-run, cloak metadata, and emit zero game words', async () => {
+  const {
+    STEALTH_SKINS,
+    sanitizeStealthSkin,
+    isStealthBlockedState,
+    getStealthFilename,
+    getStealthMeta,
+    formatStealthStatus,
+  } = await import('../static/js/stealth.js');
+
+  assert.deepEqual([...STEALTH_SKINS], ['vscode', 'excel', 'chatgpt', 'claude']);
+  assert.equal(sanitizeStealthSkin('excel'), 'excel');
+  assert.equal(sanitizeStealthSkin('claude'), 'claude');
+  for (const bad of ['notion', '', null, undefined, '__proto__', 'constructor']) {
+    assert.equal(sanitizeStealthSkin(bad), 'vscode', `bad skin ${String(bad)} must coerce to vscode`);
+  }
+
+  assert.equal(isStealthBlockedState({ finishing: true, engineStatus: 'idle', isBattleTyping: false, battleTypingLocked: true }), true);
+  assert.equal(isStealthBlockedState({ finishing: false, engineStatus: 'running', isBattleTyping: false, battleTypingLocked: true }), true);
+  assert.equal(isStealthBlockedState({ finishing: false, engineStatus: 'idle', isBattleTyping: true, battleTypingLocked: false }), true);
+  assert.equal(isStealthBlockedState({ finishing: false, engineStatus: 'idle', isBattleTyping: false, battleTypingLocked: true }), false);
+  assert.equal(isStealthBlockedState({ finishing: false, engineStatus: 'finished', isBattleTyping: false, battleTypingLocked: true }), false);
+  assert.equal(isStealthBlockedState({ finishing: false, engineStatus: 'idle', isBattleTyping: true, battleTypingLocked: true }), false);
+
+  assert.equal(getStealthFilename('speed-30'), 'notes-30.ts');
+  assert.equal(getStealthFilename('speed-60'), 'notes-60.ts');
+  assert.equal(getStealthFilename('quotes'), 'brief.md');
+  assert.equal(getStealthFilename('journey-4'), 'doc-4.md');
+
+  assert.equal(getStealthMeta('vscode', 'speed-30', false).title, 'notes-30.ts — workspace');
+  assert.equal(getStealthMeta('vscode', 'quotes', false).title, 'brief.md — workspace');
+  assert.equal(getStealthMeta('excel', 'speed-30', false).title, 'Q4_Tracker.xlsx');
+  assert.equal(getStealthMeta('chatgpt', 'speed-30', false).title, 'New chat');
+  assert.equal(getStealthMeta('claude', 'speed-30', false).title, 'New chat');
+
+  for (const skin of STEALTH_SKINS) {
+    for (const cb of [false, true]) {
+      const meta = getStealthMeta(skin, 'speed-30', cb);
+      assert.ok(meta.favicon.startsWith('data:image/svg+xml,'), `${skin} favicon must be inline SVG data URI`);
+      assert.ok(!/https?:\/\//i.test(meta.favicon), `${skin} favicon must not reference remote URL`);
+      assert.ok(!/neko/i.test(meta.favicon) && !/neko/i.test(meta.title), `${skin} meta must not contain neko`);
+    }
+  }
+  assert.ok(getStealthMeta('excel', 'speed-30', false).favicon.includes('%23217346'));
+  assert.ok(getStealthMeta('excel', 'speed-30', true).favicon.includes('%230b4ab8'));
+  assert.ok(getStealthMeta('claude', 'speed-30', false).favicon.includes('%23d97757'));
+  assert.ok(getStealthMeta('claude', 'speed-30', true).favicon.includes('%23ff9f43'));
+
+  const states = {
+    idle: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 1250, lastDelta: null, story: null },
+    running: { phase: 'running', seconds: 19, wpm: 72, acc: 98.4, totalPoints: 1250, lastDelta: null, story: null },
+    finished: { phase: 'finished', seconds: 0, wpm: 76, acc: 97.5, totalPoints: 1250, lastDelta: 42, story: null },
+    finishedWithZeroDelta: { phase: 'finished', seconds: 0, wpm: 12, acc: 40, totalPoints: 0, lastDelta: 0, story: null },
+    finishedWithNullDelta: { phase: 'finished', seconds: 0, wpm: 50, acc: 95, totalPoints: 0, lastDelta: null, story: null },
+    journeyClear: { phase: 'finished', seconds: 44, wpm: 80, acc: 99, totalPoints: 1250, lastDelta: 85, story: { chapter_id: 2, stars: 3 } },
+    offline: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 0, lastDelta: null, story: null, offline: true },
+  };
+  for (const skin of STEALTH_SKINS) {
+    for (const [name, st] of Object.entries(states)) {
+      const out = formatStealthStatus(skin, st);
+      assert.ok(!/neko|wpm|point|star/i.test(out), `game word leaked in ${skin}/${name}: ${out}`);
+    }
+    assert.equal(formatStealthStatus(skin, states.offline), 'offline');
+  }
+
+  assert.equal(formatStealthStatus('vscode', states.idle), '00:30 · 1,250');
+  assert.ok(formatStealthStatus('vscode', states.finished).includes('· +42 (1,250)'));
+  assert.equal(formatStealthStatus('vscode', states.journeyClear), 'doc-2 · 3/3 · +85 (1,250)');
+  assert.equal(formatStealthStatus('excel', states.idle), '00:30  SUM: 1,250');
+  assert.equal(formatStealthStatus('excel', states.journeyClear), 'doc-2  3/3  SUM: 1,250 (+85)');
+  assert.equal(formatStealthStatus('chatgpt', states.journeyClear), 'doc-2 · 3/3 · 1,250 (+85)');
+  assert.equal(formatStealthStatus('claude', states.journeyClear), 'doc-2 · 3/3 · 1,250 (+85)');
+});
+
+test('createStealthController reparents cleanly, locks mid-run controls, redirects Tab, guards locked chapters, and escapes activeLine', async () => {
+  const saved = { document: globalThis.document };
+  const docListeners = new Map();
+  const rootEl = makeMockEl('html');
+  const iconLink = makeMockEl('link');
+  iconLink.setAttribute('href', '/favicon.svg');
+  const typingSection = makeMockEl('section');
+  const hud = makeMockEl('div');
+  const stageEl = makeMockEl('div');
+  const quoteSourceLine = makeMockEl('p');
+  const shellEl = makeMockEl('section');
+  shellEl.hidden = true;
+  const inputEl = makeMockEl('input');
+  typingSection.append(hud, stageEl, quoteSourceLine);
+
+  const mockDoc = {
+    documentElement: rootEl,
+    title: 'Neko Type',
+    activeElement: null,
+    createElement: (tag) => makeMockEl(tag),
+    createElementNS: (_ns, tag) => makeMockEl(tag),
+    querySelector: (sel) => (sel === 'link[rel="icon"]' ? iconLink : null),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+  globalThis.document = mockDoc;
+
+  try {
+    const { createStealthController } = await import('../static/js/stealth.js');
+    const selectedModes = [];
+    let layoutSyncs = 0;
+    const ctrl = createStealthController({
+      shellEl,
+      stageEl,
+      inputEl,
+      onSelectMode: (m) => selectedModes.push(m),
+      onCycleQuoteLength: () => {},
+      onSelectSkin: () => {},
+      onToggleCb: () => {},
+      onRestart: () => {},
+      onExit: () => {},
+      onLayoutSync: () => { layoutSyncs += 1; },
+    });
+
+    const baseOpts = {
+      modeId: 'speed-30',
+      unlockedChapters: new Set([1, 2]),
+      quoteLength: 'short',
+      cbMode: false,
+      status: { phase: 'idle', seconds: 30, wpm: 0, acc: 0, totalPoints: 100, lastDelta: null, story: null },
+    };
+
+    ctrl.enter('vscode', baseOpts);
+    assert.equal(ctrl.isActive(), true);
+    assert.equal(shellEl.hidden, false);
+    assert.ok(shellEl.contains(stageEl), 'stageEl must be reparented inside #stealth-shell');
+    assert.equal(rootEl.dataset.stealth, 'vscode');
+    assert.equal(mockDoc.title, 'notes-30.ts — workspace');
+    assert.equal(layoutSyncs, 1);
+
+    ctrl.setSkin('excel', baseOpts);
+    assert.equal(ctrl.getSkin(), 'excel');
+    assert.ok(shellEl.contains(stageEl));
+    const payload = '<img onerror=1> alpha beta';
+    ctrl.updateStatus(baseOpts.status, payload);
+    const fxEl = shellEl.querySelector('.sx-fx-text');
+    assert.ok(fxEl, 'excel must render .sx-fx-text');
+    assert.equal(fxEl.textContent, payload);
+    assert.equal(fxEl.innerHTMLWrites, 0);
+
+    for (const skin of ['chatgpt', 'claude']) {
+      ctrl.setSkin(skin, baseOpts);
+      assert.ok(shellEl.contains(stageEl));
+    }
+
+    const lockedBtn = shellEl.querySelector('[data-mode-id="journey-3"]');
+    assert.ok(lockedBtn, 'journey-3 nav button missing');
+    assert.equal(lockedBtn.disabled, true);
+    assert.ok(/\[locked\]|·/.test(lockedBtn.textContent), 'locked chapter needs non-color indicator');
+    lockedBtn.click();
+    assert.deepEqual(selectedModes, []);
+
+    const unlockedBtn = shellEl.querySelector('[data-mode-id="journey-2"]');
+    assert.equal(unlockedBtn.disabled, false);
+
+    ctrl.setLocked(true);
+    const lockable = shellEl.querySelectorAll('[data-stealth-lock]');
+    assert.ok(lockable.length >= 10, 'expected lockable nav/skin/exit/new-chat controls');
+    for (const el of lockable) assert.equal(el.disabled, true, `expected locked: ${el.textContent}`);
+    const restartBtn = shellEl.querySelector('.stealth-restart-btn');
+    assert.ok(restartBtn, 'missing .stealth-restart-btn');
+    assert.equal(restartBtn.disabled, false, 'restart button stays enabled for Tab+Enter');
+
+    mockDoc.activeElement = inputEl;
+    let prevented = false;
+    for (const fn of docListeners.get('keydown') || []) {
+      fn({ key: 'Tab', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, preventDefault() { prevented = true; } });
+    }
+    assert.equal(prevented, true);
+    assert.equal(restartBtn.focused, true);
+
+    // Unlocking keeps journey-3 disabled because it is not unlocked
+    ctrl.setLocked(false);
+    assert.equal(lockedBtn.disabled, true);
+    assert.equal(unlockedBtn.disabled, false);
+
+    ctrl.exit();
+    assert.equal(ctrl.isActive(), false);
+    assert.equal(shellEl.hidden, true);
+    assert.equal(stageEl.parentElement, typingSection);
+    assert.equal(stageEl.nextSibling, quoteSourceLine);
+    assert.equal(rootEl.dataset.stealth, undefined);
+    assert.equal(mockDoc.title, 'Neko Type');
+    assert.equal(iconLink.getAttribute('href'), '/favicon.svg');
+
+    const src = fs.readFileSync('static/js/stealth.js', 'utf8');
+    assert.ok(!/\.innerHTML\s*=/.test(src), 'stealth.js must never assign innerHTML');
+    for (const label of ['code ▾', 'sheet ▾', 'gpt ▾', 'claude ▾']) {
+      assert.ok(src.includes(label), `missing corner trigger label ${label}`);
+    }
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
