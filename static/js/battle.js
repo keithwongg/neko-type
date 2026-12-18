@@ -166,6 +166,9 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   let activeRaceStyle = profile.style; // 'space' | 'track' | 'beach' | 'city' | 'duel'
   let ws = null;
   let pendingSend = null;
+  let needsGuestSession = false;
+  let sessionInitPromise = null;
+  let connectGen = 0;
   let youId = null;
   let roomState = null;
   let waitTimerId = null;
@@ -382,6 +385,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function syncFromProfile(serverProfile) {
     if (!serverProfile) return;
+    needsGuestSession = !serverProfile.player_id;
     ownedCatIds = serverProfile.cats.map((c) => c.cat_id);
     if (serverProfile.nickname) {
       profile.name = serverProfile.nickname;
@@ -542,54 +546,78 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     pendingSend = onOpenMsg;
     if (ws && ws.readyState === WebSocket.CONNECTING) return;
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${proto}//${window.location.host}/ws/rooms`);
-    ws = socket;
+    const openSocketNow = () => {
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(`${proto}//${window.location.host}/ws/rooms`);
+      ws = socket;
 
-    socket.addEventListener('open', () => {
-      if (ws !== socket) return;
-      if (pendingSend) {
-        socket.send(JSON.stringify(pendingSend));
-        pendingSend = null;
-      }
-    });
-
-    socket.addEventListener('message', (evt) => {
-      if (ws !== socket) return;
-      let msg;
-      try { msg = JSON.parse(evt.data); } catch { return; }
-      handleServerMsg(msg);
-    });
-
-    socket.addEventListener('close', () => {
-      if (ws !== socket) return;
-      const hadPendingJoin = Boolean(pendingSend) || window.location.pathname.startsWith('/room/');
-      ws = null;
-      pendingSend = null;
-      clearWaitTimer();
-      clearProgressTimer();
-      clearPingCooldowns();
-      hidePingBanner();
-      clearParryQte();
-      if (spectateBannerEl) spectateBannerEl.hidden = true;
-      if (active && (roomState || hadPendingJoin)) {
-        const wasInRoom = Boolean(roomState);
-        const wasPractice = Boolean(practiceConfig || roomState?.is_practice);
-        roomState = null;
-        practiceConfig = null;
-        onDurationLock(false, preferredDuration);
-        if (wasPractice) {
-          showSubView('none');
-          onExitPractice?.();
-        } else {
-          showSubView('mode');
+      socket.addEventListener('open', () => {
+        if (ws !== socket) return;
+        if (pendingSend) {
+          socket.send(JSON.stringify(pendingSend));
+          pendingSend = null;
         }
-        setUrlPath('/');
-        showBattleError(wasInRoom
-          ? 'Disconnected from battle server. Try rejoining.'
-          : 'Could not connect to battle server. Try rejoining.');
+      });
+
+      socket.addEventListener('message', (evt) => {
+        if (ws !== socket) return;
+        let msg;
+        try { msg = JSON.parse(evt.data); } catch { return; }
+        handleServerMsg(msg);
+      });
+
+      socket.addEventListener('close', () => {
+        if (ws !== socket) return;
+        const hadPendingJoin = Boolean(pendingSend) || window.location.pathname.startsWith('/room/');
+        ws = null;
+        pendingSend = null;
+        clearWaitTimer();
+        clearProgressTimer();
+        clearPingCooldowns();
+        hidePingBanner();
+        clearParryQte();
+        if (spectateBannerEl) spectateBannerEl.hidden = true;
+        if (active && (roomState || hadPendingJoin)) {
+          const wasInRoom = Boolean(roomState);
+          const wasPractice = Boolean(practiceConfig || roomState?.is_practice);
+          roomState = null;
+          practiceConfig = null;
+          onDurationLock(false, preferredDuration);
+          if (wasPractice) {
+            showSubView('none');
+            onExitPractice?.();
+          } else {
+            showSubView('mode');
+          }
+          setUrlPath('/');
+          showBattleError(wasInRoom
+            ? 'Disconnected from battle server. Try rejoining.'
+            : 'Could not connect to battle server. Try rejoining.');
+        }
+      });
+    };
+
+    if (needsGuestSession) {
+      const gen = connectGen;
+      if (!sessionInitPromise) {
+        sessionInitPromise = fetch('/api/profile/update', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((prof) => { if (prof) syncFromProfile(prof); })
+          .catch(() => {})
+          .finally(() => {
+            sessionInitPromise = null;
+            if (gen === connectGen) openSocketNow();
+          });
       }
-    });
+      return;
+    }
+
+    openSocketNow();
   }
 
   function sendMsg(payload) {
@@ -1209,6 +1237,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function exit() {
     active = false;
+    connectGen += 1;
     practiceConfig = null;
     clearWaitTimer();
     clearProgressTimer();

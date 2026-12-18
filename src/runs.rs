@@ -280,9 +280,14 @@ pub async fn start_run(
     if let Some(ch_id) = req.story_chapter {
         let chapter = catalog::find_story_chapter(ch_id)
             .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "unknown story chapter"))?;
-        let (pid, cookie) = profile::ensure_player(&db, &headers)
-            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
-        if !db.is_chapter_unlocked(&pid, ch_id) {
+        let (unlocked, cookie) = db
+            .run(move |db| {
+                let (pid, cookie) = profile::ensure_player(db, &headers)
+                    .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
+                Ok((db.is_chapter_unlocked(&pid, ch_id), cookie))
+            })
+            .await?;
+        if !unlocked {
             return Err(api_error(
                 StatusCode::BAD_REQUEST,
                 "complete the previous chapter to unlock this one",
@@ -351,7 +356,7 @@ pub async fn finish_run(
     let mut scored = score_run(&record.words, record.duration_secs, &req)
         .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
 
-    let run_mode = if record.story_chapter.is_some() {
+    let run_mode: Option<&'static str> = if record.story_chapter.is_some() {
         Some("story")
     } else if record.quote.is_some() {
         Some("quote")
@@ -359,81 +364,93 @@ pub async fn finish_run(
         None
     };
 
-    let (pid, cookie) = profile::ensure_player(&db, &headers)
-        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
-    if let Ok(outcome) = db.credit_run_reward(
-        &pid,
-        scored.points_preview,
-        db::RunLogInput {
-            source: "solo",
-            mode: run_mode,
-            duration_secs: record.duration_secs,
-            net_wpm: scored.net_wpm,
-            raw_wpm: scored.raw_wpm,
-            accuracy: scored.accuracy,
-            laps: scored.laps,
-            cat_id: None,
-        },
-        db::utc_days_now(),
-    ) {
-        scored.points_awarded = outcome.points_awarded;
-        scored.house_bonus_pct = outcome.house_bonus_pct;
-        scored.house_bonus_points = outcome.house_bonus_points;
-        scored.daily_bonus_points = outcome.daily_bonus_points;
-        scored.streak_days = outcome.streak_days;
-        scored.total_points = outcome.total_points;
-    }
-
+    let duration_secs = record.duration_secs;
+    let story_chapter = record.story_chapter;
+    let all_done = req.completed_words.len() == record.words.len();
     scored.quote = record.quote;
 
-    if let Some(ch_id) = record.story_chapter {
-        if let Some(chapter) = catalog::find_story_chapter(ch_id) {
-            let all_done = req.completed_words.len() == record.words.len();
-            let stars: u8 = if !all_done || scored.accuracy < 75.0 || scored.net_wpm == 0 {
-                0
-            } else if scored.net_wpm >= chapter.star3_wpm && scored.accuracy >= chapter.star3_acc {
-                3
-            } else if scored.net_wpm >= chapter.star2_wpm && scored.accuracy >= chapter.star2_acc {
-                2
-            } else {
-                1
-            };
-            let next_chapter_id = catalog::find_story_chapter(ch_id + 1).map(|c| c.id);
-
-            if stars >= 1 {
-                if let Ok(clear) = db.record_story_clear(
-                    &pid,
-                    ch_id,
-                    stars,
-                    scored.net_wpm,
-                    chapter.first_clear_bonus,
-                    chapter.reward_accessory,
-                ) {
-                    scored.points_awarded = scored.points_awarded.saturating_add(clear.bonus_points);
-                    scored.total_points = clear.total_points;
-                    scored.story = Some(StoryFinishSummary {
-                        chapter_id: ch_id,
-                        cleared: true,
-                        first_clear: clear.first_clear,
-                        stars,
-                        bonus_points: clear.bonus_points,
-                        unlocked_accessory: clear.unlocked_accessory.map(str::to_string),
-                        next_chapter_id,
-                    });
-                }
-            } else {
-                scored.story = Some(StoryFinishSummary {
-                    chapter_id: ch_id,
-                    cleared: false,
-                    first_clear: false,
-                    stars: 0,
-                    bonus_points: 0,
-                    unlocked_accessory: None,
-                    next_chapter_id: None,
-                });
+    let (scored, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = profile::ensure_player(db, &headers)
+                .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
+            if let Ok(outcome) = db.credit_run_reward(
+                &pid,
+                scored.points_preview,
+                db::RunLogInput {
+                    source: "solo",
+                    mode: run_mode,
+                    duration_secs,
+                    net_wpm: scored.net_wpm,
+                    raw_wpm: scored.raw_wpm,
+                    accuracy: scored.accuracy,
+                    laps: scored.laps,
+                    cat_id: None,
+                },
+                db::utc_days_now(),
+            ) {
+                scored.points_awarded = outcome.points_awarded;
+                scored.house_bonus_pct = outcome.house_bonus_pct;
+                scored.house_bonus_points = outcome.house_bonus_points;
+                scored.daily_bonus_points = outcome.daily_bonus_points;
+                scored.streak_days = outcome.streak_days;
+                scored.total_points = outcome.total_points;
             }
-        }
-    }
+
+            if let Some(ch_id) = story_chapter {
+                if let Some(chapter) = catalog::find_story_chapter(ch_id) {
+                    let stars: u8 = if !all_done || scored.accuracy < 75.0 || scored.net_wpm == 0 {
+                        0
+                    } else if scored.net_wpm >= chapter.star3_wpm
+                        && scored.accuracy >= chapter.star3_acc
+                    {
+                        3
+                    } else if scored.net_wpm >= chapter.star2_wpm
+                        && scored.accuracy >= chapter.star2_acc
+                    {
+                        2
+                    } else {
+                        1
+                    };
+                    let next_chapter_id = catalog::find_story_chapter(ch_id + 1).map(|c| c.id);
+
+                    if stars >= 1 {
+                        if let Ok(clear) = db.record_story_clear(
+                            &pid,
+                            ch_id,
+                            stars,
+                            scored.net_wpm,
+                            chapter.first_clear_bonus,
+                            chapter.reward_accessory,
+                        ) {
+                            scored.points_awarded =
+                                scored.points_awarded.saturating_add(clear.bonus_points);
+                            scored.total_points = clear.total_points;
+                            scored.story = Some(StoryFinishSummary {
+                                chapter_id: ch_id,
+                                cleared: true,
+                                first_clear: clear.first_clear,
+                                stars,
+                                bonus_points: clear.bonus_points,
+                                unlocked_accessory: clear.unlocked_accessory.map(str::to_string),
+                                next_chapter_id,
+                            });
+                        }
+                    } else {
+                        scored.story = Some(StoryFinishSummary {
+                            chapter_id: ch_id,
+                            cleared: false,
+                            first_clear: false,
+                            stars: 0,
+                            bonus_points: 0,
+                            unlocked_accessory: None,
+                            next_chapter_id: None,
+                        });
+                    }
+                }
+            }
+            Ok((scored, cookie))
+        })
+        .await?;
 
     let mut res = (StatusCode::OK, Json(scored)).into_response();
     if let Some(c) = cookie {

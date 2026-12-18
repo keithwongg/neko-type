@@ -19,14 +19,22 @@ const LINK_WINDOW: Duration = Duration::from_secs(300);
 const LINK_MAX_FAILURES: usize = 5;
 const LINK_MAX_TRACKED_IPS: usize = 10_000;
 
-// ponytail: in-memory per-IP rate limiter for /api/profile/link; move to Redis/edge WAF only if multi-instance
+// ponytail: in-memory per-IP rate limiter for /api/profile/link & CreatePrivate; move to Redis/edge WAF only if multi-instance
 pub struct LinkRateLimiter {
+    window: Duration,
+    max_hits: usize,
     buckets: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 impl LinkRateLimiter {
     pub fn new() -> Self {
+        Self::with_limits(LINK_WINDOW, LINK_MAX_FAILURES)
+    }
+
+    pub(crate) fn with_limits(window: Duration, max_hits: usize) -> Self {
         Self {
+            window,
+            max_hits,
             buckets: Mutex::new(HashMap::new()),
         }
     }
@@ -34,10 +42,10 @@ impl LinkRateLimiter {
     pub fn retry_after_secs(&self, ip: &str, now: Instant) -> Option<u64> {
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         let entries = map.get_mut(ip)?;
-        entries.retain(|t| now.saturating_duration_since(*t) < LINK_WINDOW);
-        if entries.len() >= LINK_MAX_FAILURES {
+        entries.retain(|t| now.saturating_duration_since(*t) < self.window);
+        if entries.len() >= self.max_hits {
             let oldest = entries[0];
-            let rem = LINK_WINDOW.saturating_sub(now.saturating_duration_since(oldest));
+            let rem = self.window.saturating_sub(now.saturating_duration_since(oldest));
             return Some(rem.as_secs().max(1));
         }
         None
@@ -47,17 +55,40 @@ impl LinkRateLimiter {
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= LINK_MAX_TRACKED_IPS {
             map.retain(|_, v| {
-                v.retain(|t| now.saturating_duration_since(*t) < LINK_WINDOW);
+                v.retain(|t| now.saturating_duration_since(*t) < self.window);
                 !v.is_empty()
             });
         }
         let entries = map.entry(ip.to_string()).or_default();
-        entries.retain(|t| now.saturating_duration_since(*t) < LINK_WINDOW);
+        entries.retain(|t| now.saturating_duration_since(*t) < self.window);
         entries.push(now);
+    }
+
+    pub(crate) fn check_and_record(&self, ip: &str, now: Instant) -> bool {
+        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= LINK_MAX_TRACKED_IPS {
+            map.retain(|_, v| {
+                v.retain(|t| now.saturating_duration_since(*t) < self.window);
+                !v.is_empty()
+            });
+        }
+        let entries = map.entry(ip.to_string()).or_default();
+        entries.retain(|t| now.saturating_duration_since(*t) < self.window);
+        if entries.len() >= self.max_hits {
+            return false;
+        }
+        entries.push(now);
+        true
     }
 }
 
-fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+    if let Some(fly_ip) = headers.get("fly-client-ip").and_then(|v| v.to_str().ok()) {
+        let trimmed = fly_ip.trim();
+        if !trimmed.is_empty() && trimmed.len() <= 64 {
+            return trimmed.to_string();
+        }
+    }
     if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
         if let Some(first) = xff.split(',').next().map(str::trim) {
             if !first.is_empty() && first.len() <= 64 {
@@ -136,24 +167,35 @@ pub struct CatalogResponse {
     events: Vec<db::EventStatus>,
 }
 
-pub async fn get_catalog(State(db): State<Arc<Db>>) -> Json<CatalogResponse> {
+pub async fn get_catalog(State(db): State<Arc<Db>>) -> Response {
+    let events = db.run(|db| db.list_events(None, false)).await;
     let mut catalog = catalog::full_catalog();
-    let events = db.list_events(None, false);
     let active_unclaimed = catalog::active_event()
         .filter(|ev| events.iter().any(|s| s.id == ev.id && s.claimed_by.is_none()));
     catalog.gacha.rates = catalog::gacha_rates_for_event(active_unclaimed);
-    Json(CatalogResponse { catalog, events })
+    let mut res = (StatusCode::OK, Json(CatalogResponse { catalog, events })).into_response();
+    res.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("public, max-age=15"));
+    res
 }
 
 pub async fn get_profile(
     State(db): State<Arc<Db>>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
+    let Some(tok) = extract_session_token(&headers) else {
+        return Ok(with_optional_cookie(db::default_guest_profile(), None));
+    };
     let profile = db
-        .get_profile(&pid, db::utc_days_now())
+        .run(move |db| {
+            let Some(pid) = db.resolve_session(&tok) else {
+                return Ok(db::default_guest_profile());
+            };
+            db.get_profile(&pid, db::utc_days_now())
+        })
+        .await
         .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
-    Ok(with_optional_cookie(profile, cookie))
+    Ok(with_optional_cookie(profile, None))
 }
 
 #[derive(Deserialize)]
@@ -167,12 +209,17 @@ pub async fn post_profile_update(
     headers: HeaderMap,
     Json(req): Json<UpdateProfileRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    db.update_profile(&pid, req.nickname.as_deref(), req.active_cat_id.as_deref())
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
-    let profile = db
-        .get_profile(&pid, db::utc_days_now())
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    let (profile, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            db.update_profile(&pid, req.nickname.as_deref(), req.active_cat_id.as_deref())
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            let profile = db
+                .get_profile(&pid, db::utc_days_now())
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            Ok((profile, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(profile, cookie))
 }
 
@@ -185,10 +232,15 @@ pub async fn post_sync_code(
     State(db): State<Arc<Db>>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let sync_code = db
-        .generate_sync_code(&pid)
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    let (sync_code, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let sync_code = db
+                .generate_sync_code(&pid)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            Ok((sync_code, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(SyncCodeResponse { sync_code }, cookie))
 }
 
@@ -203,7 +255,6 @@ pub async fn get_stats(
     headers: HeaderMap,
     Query(q): Query<StatsQuery>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
     let dur_filter = match q.duration.as_deref() {
         Some("30") => Some(30),
         Some("60") => Some(60),
@@ -214,9 +265,15 @@ pub async fn get_stats(
         Some("battle") => Some("battle"),
         _ => None,
     };
-    let stats = db
-        .get_stats(&pid, dur_filter, src_filter)
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    let (stats, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let stats = db
+                .get_stats(&pid, dur_filter, src_filter)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            Ok((stats, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(stats, cookie))
 }
 
@@ -250,16 +307,28 @@ pub async fn post_link(
     }
 
     let old_token = extract_session_token(&headers);
-    let (pid, new_token) = match db.link_sync_code(&req.sync_code, old_token.as_deref()) {
+    let sync_code = req.sync_code;
+    let outcome = db
+        .run(move |db| {
+            let (pid, new_token) = db
+                .link_sync_code(&sync_code, old_token.as_deref())
+                .map_err(|msg| (true, msg))?;
+            let profile = db
+                .get_profile(&pid, db::utc_days_now())
+                .map_err(|msg| (false, msg))?;
+            Ok((profile, new_token))
+        })
+        .await;
+    let (profile, new_token) = match outcome {
         Ok(pair) => pair,
-        Err(msg) => {
+        Err((true, msg)) => {
             limiter.record_failure(&ip, now);
             return Err(api_err(StatusCode::NOT_FOUND, msg).into_response());
         }
+        Err((false, msg)) => {
+            return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response());
+        }
     };
-    let profile = db
-        .get_profile(&pid, db::utc_days_now())
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response())?;
     let cookie = build_session_cookie(&new_token, &headers);
     Ok(with_optional_cookie(profile, Some(cookie)))
 }
@@ -278,7 +347,7 @@ pub fn build_clear_session_cookie(headers: &HeaderMap) -> HeaderValue {
 
 pub async fn post_logout(State(db): State<Arc<Db>>, headers: HeaderMap) -> Response {
     if let Some(tok) = extract_session_token(&headers) {
-        db.delete_session(&tok);
+        db.run(move |db| db.delete_session(&tok)).await;
     }
     with_optional_cookie(OkResponse { ok: true }, Some(build_clear_session_cookie(&headers)))
 }
@@ -295,10 +364,15 @@ pub async fn post_gacha_pull(
     headers: HeaderMap,
     Json(req): Json<GachaPullRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let res = db
-        .pull_gacha_with_event(&pid, req.count, req.expected_event_id.as_deref())
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let (res, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let res = db
+                .pull_gacha_with_event(&pid, req.count, req.expected_event_id.as_deref())
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok((res, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(res, cookie))
 }
 
@@ -312,10 +386,15 @@ pub async fn post_house_upgrade(
     State(db): State<Arc<Db>>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let (house_tier, total_points) = db
-        .upgrade_house(&pid)
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let ((house_tier, total_points), cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let pair = db
+                .upgrade_house(&pid)
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok((pair, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(
         UpgradeHouseResponse {
             house_tier,
@@ -340,10 +419,15 @@ pub async fn post_house_cats(
     headers: HeaderMap,
     Json(req): Json<SetHouseCatsRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let house_bonus_pct = db
-        .set_house_cats(&pid, &req.cat_ids)
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let (house_bonus_pct, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let pct = db
+                .set_house_cats(&pid, &req.cat_ids)
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok((pct, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(
         SetHouseCatsResponse { house_bonus_pct },
         cookie,
@@ -366,10 +450,15 @@ pub async fn post_house_buy_decor(
     headers: HeaderMap,
     Json(req): Json<BuyDecorRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let total_points = db
-        .buy_decor(&pid, &req.kind, &req.id)
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let (total_points, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let pts = db
+                .buy_decor(&pid, &req.kind, &req.id)
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok((pts, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(
         BuyDecorResponse { total_points },
         cookie,
@@ -393,9 +482,14 @@ pub async fn put_house_layout(
     headers: HeaderMap,
     Json(req): Json<SaveLayoutRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    db.save_house_layout(&pid, &req.wall_theme, &req.floor_theme, &req.placements)
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let cookie = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            db.save_house_layout(&pid, &req.wall_theme, &req.floor_theme, &req.placements)
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok(cookie)
+        })
+        .await?;
     Ok(with_optional_cookie(OkResponse { ok: true }, cookie))
 }
 
@@ -409,10 +503,15 @@ pub async fn post_buy_accessory(
     headers: HeaderMap,
     Json(req): Json<BuyAccessoryRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let total_points = db
-        .buy_accessory(&pid, &req.accessory_id)
-        .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let (total_points, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let pts = db
+                .buy_accessory(&pid, &req.accessory_id)
+                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok((pts, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(
         BuyDecorResponse { total_points },
         cookie,
@@ -431,14 +530,19 @@ pub async fn post_cat_outfit(
     headers: HeaderMap,
     Json(req): Json<CatOutfitRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    db.set_cat_outfit(
-        &pid,
-        &req.cat_id,
-        req.hat_id.as_deref(),
-        req.necklace_id.as_deref(),
-    )
-    .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+    let cookie = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            db.set_cat_outfit(
+                &pid,
+                &req.cat_id,
+                req.hat_id.as_deref(),
+                req.necklace_id.as_deref(),
+            )
+            .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            Ok(cookie)
+        })
+        .await?;
     Ok(with_optional_cookie(OkResponse { ok: true }, cookie))
 }
 
@@ -453,23 +557,41 @@ pub async fn get_leaderboard(
     headers: HeaderMap,
     Query(q): Query<LeaderboardQuery>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let viewer_id = extract_session_token(&headers).and_then(|t| db.resolve_session(&t));
-    let metric = q.metric.as_deref().unwrap_or("wpm");
-    let period = q.period.as_deref().unwrap_or("all");
+    let tok = extract_session_token(&headers);
+    let metric = q.metric.unwrap_or_else(|| "wpm".to_string());
+    let period = q.period.unwrap_or_else(|| "all".to_string());
     let board = db
-        .get_leaderboard(metric, period, viewer_id.as_deref(), db::utc_days_now())
+        .run(move |db| {
+            let viewer_id = tok.and_then(|t| db.resolve_session(&t));
+            db.get_leaderboard_cached(
+                &metric,
+                &period,
+                viewer_id.as_deref(),
+                db::utc_days_now(),
+                Duration::from_secs(15),
+            )
+        })
+        .await
         .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
-    Ok((StatusCode::OK, Json(board)).into_response())
+    let mut res = (StatusCode::OK, Json(board)).into_response();
+    res.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("private, max-age=15"));
+    Ok(res)
 }
 
 pub async fn get_cat_stats(
     State(db): State<Arc<Db>>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let stats = db
-        .get_cat_stats(&pid)
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    let (stats, cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let stats = db
+                .get_cat_stats(&pid)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            Ok((stats, cookie))
+        })
+        .await?;
     Ok(with_optional_cookie(stats, cookie))
 }
 
@@ -490,10 +612,15 @@ pub async fn get_profile_backup(
     State(secret): State<BackupSecret>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (pid, cookie) = ensure_player(&db, &headers)?;
-    let (envelope, nickname) = db
-        .export_signed_backup(&pid, &secret)
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+    let ((envelope, nickname), cookie) = db
+        .run(move |db| {
+            let (pid, cookie) = ensure_player(db, &headers)?;
+            let pair = db
+                .export_signed_backup(&pid, &secret)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            Ok((pair, cookie))
+        })
+        .await?;
     let body = serde_json::to_vec(&envelope)
         .map_err(|_| api_err(StatusCode::INTERNAL_SERVER_ERROR, "backup serialization failed"))?;
     let filename = safe_backup_filename(&nickname);
@@ -557,17 +684,27 @@ pub async fn post_restore_backup(
     };
 
     let old_token = extract_session_token(&headers);
-    let (pid, new_token, mode) = match db.restore_signed_backup(&envelope, &secret, old_token.as_deref()) {
+    let outcome = db
+        .run(move |db| {
+            let (pid, new_token, mode) = db
+                .restore_signed_backup(&envelope, &secret, old_token.as_deref())
+                .map_err(|msg| (true, msg))?;
+            let profile = db
+                .get_profile(&pid, db::utc_days_now())
+                .map_err(|msg| (false, msg))?;
+            Ok((profile, new_token, mode))
+        })
+        .await;
+    let (profile, new_token, mode) = match outcome {
         Ok(triple) => triple,
-        Err(msg) => {
+        Err((true, msg)) => {
             limiter.record_failure(&ip, now);
             return Err(api_err(StatusCode::BAD_REQUEST, msg).into_response());
         }
+        Err((false, msg)) => {
+            return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response());
+        }
     };
-
-    let profile = db
-        .get_profile(&pid, db::utc_days_now())
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response())?;
     let cookie = build_session_cookie(&new_token, &headers);
     Ok(with_optional_cookie(
         RestoreBackupResponse { mode, profile },
@@ -598,15 +735,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cat_res.status(), StatusCode::OK);
+        assert_eq!(
+            cat_res.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("public, max-age=15")
+        );
 
-        // First /api/profile provisions guest + Set-Cookie
+        // First GET /api/profile returns default profile without writing a guest row or setting a cookie
         let prof_res = app
             .clone()
             .oneshot(Request::builder().uri("/api/profile").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(prof_res.status(), StatusCode::OK);
-        let cookie_hdr = prof_res
+        assert!(prof_res.headers().get(SET_COOKIE).is_none());
+        let prof_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(prof_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(prof_json["player_id"], "");
+        assert_eq!(prof_json["points"], 150);
+
+        // First mutating POST /api/profile/update provisions guest + Set-Cookie
+        let init_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/update")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(init_res.status(), StatusCode::OK);
+        let cookie_hdr = init_res
             .headers()
             .get(SET_COOKIE)
             .unwrap()
@@ -948,5 +1109,36 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(pull_res.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn client_ip_prefers_fly_client_ip_over_xff() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static("1.2.3.4, 5.6.7.8"));
+        h.insert("fly-client-ip", HeaderValue::from_static("203.0.113.77"));
+        assert_eq!(client_ip(&h, None), "203.0.113.77");
+
+        h.remove("fly-client-ip");
+        assert_eq!(client_ip(&h, None), "1.2.3.4");
+    }
+
+    #[tokio::test]
+    async fn leaderboard_endpoint_sets_private_cache_control() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            db,
+            "static",
+        );
+        let res = app
+            .oneshot(Request::builder().uri("/api/leaderboard").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("private, max-age=15")
+        );
     }
 }

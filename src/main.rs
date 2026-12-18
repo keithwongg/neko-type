@@ -69,12 +69,18 @@ impl FromRef<AppState> for BackupSecret {
 }
 
 async fn revalidate_static_assets(req: Request, next: Next) -> Response {
-    let path = req.uri().path();
+    let path = req.uri().path().to_string();
     let is_static = !path.starts_with("/api/") && !path.starts_with("/ws/");
     let mut res = next.run(req).await;
     if is_static && !res.headers().contains_key(CACHE_CONTROL) {
-        res.headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        // ponytail: short TTL instead of a JS/CSS bundler with content hashes; add hashing if 5m post-deploy staleness hurts
+        let is_subresource = path.ends_with(".js") || path.ends_with(".css") || path.ends_with(".svg");
+        let val = if is_subresource {
+            HeaderValue::from_static("public, max-age=300, stale-while-revalidate=3600")
+        } else {
+            HeaderValue::from_static("no-cache")
+        };
+        res.headers_mut().insert(CACHE_CONTROL, val);
     }
     res
 }
@@ -195,7 +201,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn static_assets_send_cache_control_no_cache() {
+    async fn static_assets_cache_headers_keep_html_no_cache_and_cache_subresources() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let app = build_app(
             Arc::new(RunStore::new()),
@@ -204,7 +210,7 @@ mod tests {
             "static",
         );
 
-        for uri in ["/", "/js/house.js", "/styles.css"] {
+        for uri in ["/", "/room/ABC123"] {
             let res = app
                 .clone()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
@@ -215,6 +221,20 @@ mod tests {
                 res.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
                 Some("no-cache"),
                 "uri {uri} must send Cache-Control: no-cache"
+            );
+        }
+
+        for uri in ["/js/house.js", "/styles.css", "/favicon.svg"] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "uri {uri}");
+            assert_eq!(
+                res.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+                Some("public, max-age=300, stale-while-revalidate=3600"),
+                "uri {uri} should be short-term cached"
             );
         }
     }

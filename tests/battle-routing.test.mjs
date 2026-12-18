@@ -833,3 +833,56 @@ test('duel_round_result after duel_parry_qte immediately renders parry impact in
     battle.exit();
   }
 });
+
+test('lazy guest session ensures cookie via POST /api/profile/update before opening WebSocket', async () => {
+  const env = setupBattleEnv('/room/LAZY01');
+  const events = [];
+  const origFetch = globalThis.fetch;
+  const OrigWS = globalThis.WebSocket;
+  globalThis.WebSocket = class TrackingWS extends OrigWS {
+    constructor(...args) {
+      events.push('ws');
+      super(...args);
+    }
+  };
+  let resolveFetch;
+  globalThis.fetch = (url, opts) => {
+    events.push(`fetch:${opts?.method || 'GET'}:${url}`);
+    return new Promise((res) => { resolveFetch = res; });
+  };
+  try {
+    const { createBattleController } = await import('../static/js/battle.js');
+    const battle = createBattleController({
+      typingHost: { clearBattleTyping() {} },
+      onDurationLock() {},
+      onCatChange() {},
+      onProfileRefresh() {},
+      onBackToPlay() {},
+    });
+    battle.syncFromProfile({
+      player_id: '',
+      nickname: 'Guest-Neko',
+      active_cat_id: 'mochi',
+      cats: [{ cat_id: 'mochi' }],
+    });
+    battle.enter({ durationSecs: 30, roomCode: 'LAZY01' });
+    assert.deepEqual(events, ['fetch:POST:/api/profile/update']);
+    assert.equal(env.getSocket(), null, 'WebSocket must wait for guest session POST');
+
+    resolveFetch({
+      ok: true,
+      json: async () => ({
+        player_id: 'real-pid',
+        nickname: 'Guest-Neko-1234',
+        active_cat_id: 'mochi',
+        cats: [{ cat_id: 'mochi' }],
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(events, ['fetch:POST:/api/profile/update', 'ws']);
+    assert.ok(env.getSocket());
+    battle.exit();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rand::{Rng, RngCore};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -350,6 +350,20 @@ pub struct RunLogInput<'a> {
     pub cat_id: Option<&'a str>,
 }
 
+#[derive(Clone, Debug)]
+pub struct BattleRewardInput {
+    pub player_id: String,
+    pub base_points: u32,
+    pub source: &'static str,
+    pub mode: Option<&'static str>,
+    pub duration_secs: u16,
+    pub net_wpm: u32,
+    pub raw_wpm: u32,
+    pub accuracy: f64,
+    pub laps: f64,
+    pub cat_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RunHistoryRow {
     pub id: i64,
@@ -482,9 +496,74 @@ pub enum RestoreMode {
     Restored,
 }
 
-// ponytail: single Mutex<Connection> over WAL SQLite; swap to connection pool only if write contention appears
+type EventClaimsMap = HashMap<String, (String, String, i64)>;
+type LeaderboardCacheKey = (&'static str, &'static str, i64);
+
+struct CachedLeaderboard {
+    fetched_at: Instant,
+    top: Vec<(String, LeaderboardEntry)>,
+}
+
+// ponytail: single writer Mutex<Connection> + single read-only Connection over WAL SQLite;
+// swap `read_conn` to a small pool only if read contention appears on multi-core hosts.
 pub struct Db {
     conn: Mutex<Connection>,
+    read_conn: Option<Mutex<Connection>>,
+    event_claims_cache: Mutex<Option<EventClaimsMap>>,
+    leaderboard_cache: Mutex<HashMap<LeaderboardCacheKey, CachedLeaderboard>>,
+}
+
+pub fn default_guest_profile() -> ProfilePayload {
+    let cats = vec![OwnedCat {
+        cat_id: "mochi".to_string(),
+        count: 1,
+        in_house: true,
+        hat_id: None,
+        necklace_id: None,
+        runs: 0,
+        friendship_bonus_pct: 0,
+    }];
+    let house_bonus_pct = compute_house_bonus_pct(&cats, 0);
+    let mut owned_decor = HashMap::new();
+    owned_decor.insert("cushion".to_string(), 1);
+    owned_decor.insert("bowl".to_string(), 1);
+    ProfilePayload {
+        player_id: String::new(),
+        nickname: "Guest-Neko".to_string(),
+        active_cat_id: "mochi".to_string(),
+        points: 150,
+        house_tier: 0,
+        wall_theme: "cream".to_string(),
+        floor_theme: "oak".to_string(),
+        streak_days: 0,
+        best_streak: 0,
+        daily_claimed_today: false,
+        house_bonus_pct,
+        total_runs: 0,
+        best_wpm: 0,
+        is_synced: false,
+        sync_code: None,
+        cats,
+        owned_accessories: Vec::new(),
+        story_progress: Vec::new(),
+        owned_decor,
+        owned_walls: vec!["cream".to_string()],
+        owned_floors: vec!["oak".to_string()],
+        placements: vec![
+            Placement {
+                item_id: "cushion".to_string(),
+                zone: "floor".to_string(),
+                gx: 1,
+                gy: 1,
+            },
+            Placement {
+                item_id: "bowl".to_string(),
+                zone: "floor".to_string(),
+                gx: 4,
+                gy: 2,
+            },
+        ],
+    }
 }
 
 const SCHEMA_SQL: &str = r#"
@@ -604,42 +683,98 @@ impl Db {
             }
         }
         let conn = Connection::open(path).map_err(|e| format!("open sqlite: {e}"))?;
-        Self::init(conn)
+        Self::init_schema(&conn)?;
+        let read_conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("open sqlite reader: {e}"))?;
+        read_conn
+            .execute_batch(
+                "PRAGMA query_only = ON;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA busy_timeout = 5000;",
+            )
+            .map_err(|e| format!("sqlite reader pragmas: {e}"))?;
+        Ok(Self::from_conns(conn, Some(read_conn)))
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| format!("open mem sqlite: {e}"))?;
-        Self::init(conn)
+        Self::init_schema(&conn)?;
+        Ok(Self::from_conns(conn, None))
     }
 
-    fn init(conn: Connection) -> Result<Self, String> {
+    fn from_conns(conn: Connection, read_conn: Option<Connection>) -> Self {
+        Self {
+            conn: Mutex::new(conn),
+            read_conn: read_conn.map(Mutex::new),
+            event_claims_cache: Mutex::new(None),
+            leaderboard_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn lock_read(&self) -> MutexGuard<'_, Connection> {
+        self.read_conn
+            .as_ref()
+            .unwrap_or(&self.conn)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub async fn run<T, F>(self: &Arc<Self>, f: F) -> T
+    where
+        T: Send + 'static,
+        F: FnOnce(&Db) -> T + Send + 'static,
+    {
+        let db = Arc::clone(self);
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .expect("blocking db task panicked")
+    }
+
+    fn invalidate_event_claims_cache(&self) {
+        *self
+            .event_claims_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn init_schema(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;",
         )
         .map_err(|e| format!("sqlite pragmas: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("sqlite schema: {e}"))?;
-        // Idempotent migrations for pre-existing DBs
-        let _ = conn.execute("ALTER TABLE players ADD COLUMN sync_code TEXT", []);
-        let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN hat_id TEXT", []);
-        let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN necklace_id TEXT", []);
-        let _ = conn.execute("ALTER TABLE run_history ADD COLUMN mode TEXT", []);
-        // Migrate renamed sky-blue legendary cat id 'capu' -> 'sora' cleanly for existing DBs
-        let _ = conn.execute("UPDATE players SET active_cat_id = 'sora' WHERE active_cat_id = 'capu'", []);
-        let _ = conn.execute("UPDATE player_cats SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
-        let _ = conn.execute("UPDATE run_history SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
-        backfill_legacy_point_spends(&conn);
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        let user_version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap_or(0);
+        if user_version < 1 {
+            // Idempotent migrations for pre-existing DBs
+            let _ = conn.execute("ALTER TABLE players ADD COLUMN sync_code TEXT", []);
+            let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN hat_id TEXT", []);
+            let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN necklace_id TEXT", []);
+            let _ = conn.execute("ALTER TABLE run_history ADD COLUMN mode TEXT", []);
+            // Migrate renamed sky-blue legendary cat id 'capu' -> 'sora' cleanly for existing DBs
+            let _ = conn.execute("UPDATE players SET active_cat_id = 'sora' WHERE active_cat_id = 'capu'", []);
+            let _ = conn.execute("UPDATE player_cats SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
+            let _ = conn.execute("UPDATE run_history SET cat_id = 'sora' WHERE cat_id = 'capu'", []);
+            backfill_legacy_point_spends(conn);
+            conn.pragma_update(None, "user_version", 1)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
+        Ok(())
     }
 
     pub fn resolve_session(&self, raw_token: &str) -> Option<String> {
         let hash = sha256_hex(raw_token);
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         conn.query_row(
             "SELECT player_id FROM sessions WHERE token_hash = ?1",
             params![hash],
@@ -658,7 +793,7 @@ impl Db {
 
     #[cfg(test)]
     pub fn session_count(&self, player_id: &str) -> u32 {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         conn.query_row(
             "SELECT COUNT(*) FROM sessions WHERE player_id = ?1",
             params![player_id],
@@ -723,7 +858,7 @@ impl Db {
     }
 
     pub fn owns_cat(&self, player_id: &str, cat_id: &str) -> bool {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         conn.query_row(
             "SELECT 1 FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
             params![player_id, cat_id],
@@ -736,7 +871,7 @@ impl Db {
     }
 
     pub fn get_cat_outfit(&self, player_id: &str, cat_id: &str) -> (Option<String>, Option<String>) {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         conn.query_row(
             "SELECT hat_id, necklace_id FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
             params![player_id, cat_id],
@@ -749,7 +884,7 @@ impl Db {
     }
 
     pub fn get_profile(&self, player_id: &str, today_days: i64) -> Result<ProfilePayload, &'static str> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         let today = format_utc_date(today_days);
         let yesterday = format_utc_date(today_days - 1);
 
@@ -953,6 +1088,9 @@ impl Db {
         }
 
         tx.commit().map_err(|_| "db commit failed")?;
+        if nickname.is_some() {
+            self.invalidate_event_claims_cache();
+        }
         Ok(())
     }
 
@@ -1032,170 +1170,64 @@ impl Db {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
-
-        struct RewardRow {
-            points: u32,
-            house_tier: u8,
-            active_cat_id: String,
-            stored_streak: u32,
-            best_streak: u32,
-            last_daily_date: Option<String>,
-            total_runs: u32,
-            best_wpm: u32,
-        }
-
-        let p = tx
-            .query_row(
-                "SELECT points, house_tier, active_cat_id, streak_days, best_streak, last_daily_date, total_runs, best_wpm
-                 FROM players WHERE id = ?1",
-                params![player_id],
-                |r| {
-                    Ok(RewardRow {
-                        points: r.get(0)?,
-                        house_tier: r.get(1)?,
-                        active_cat_id: r.get(2)?,
-                        stored_streak: r.get(3)?,
-                        best_streak: r.get(4)?,
-                        last_daily_date: r.get(5)?,
-                        total_runs: r.get(6)?,
-                        best_wpm: r.get(7)?,
-                    })
-                },
-            )
-            .map_err(|_| "player not found")?;
-
-        let logged_cat = log.cat_id.unwrap_or(&p.active_cat_id);
-        let eligible = base_points > 0 && log.net_wpm > 0 && log.accuracy >= 50.0;
-        if !eligible {
-            let eff_streak = match p.last_daily_date.as_deref() {
-                Some(d) if d == today || d == yesterday => p.stored_streak,
-                _ => 0,
-            };
-            tx.execute(
-                "UPDATE players SET total_runs = ?1 WHERE id = ?2",
-                params![p.total_runs.saturating_add(1), player_id],
-            )
-            .map_err(|_| "db update failed")?;
-            tx.execute(
-                "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
-                params![
-                    player_id,
-                    log.source,
-                    log.mode,
-                    log.duration_secs,
-                    log.net_wpm,
-                    log.raw_wpm,
-                    log.accuracy,
-                    log.laps,
-                    logged_cat,
-                    now_secs
-                ],
-            )
-            .map_err(|_| "db insert history failed")?;
-            tx.commit().map_err(|_| "db commit failed")?;
-            return Ok(RewardOutcome {
-                points_awarded: 0,
-                house_bonus_pct: 0,
-                house_bonus_points: 0,
-                daily_bonus_points: 0,
-                streak_days: eff_streak,
-                total_points: p.points,
-            });
-        }
-
-        let in_house_cats: Vec<OwnedCat> = {
-            let run_counts = cat_run_counts(&tx, player_id);
-            let mut stmt = tx
-                .prepare("SELECT cat_id, count, in_house FROM player_cats WHERE player_id = ?1 AND in_house = 1 ORDER BY discovered_at ASC")
-                .map_err(|_| "db query failed")?;
-            let list = stmt
-                .query_map(params![player_id], |r| {
-                    let cat_id: String = r.get(0)?;
-                    let runs = run_counts.get(&cat_id).copied().unwrap_or(0);
-                    Ok(OwnedCat {
-                        cat_id,
-                        count: r.get(1)?,
-                        in_house: true,
-                        hat_id: None,
-                        necklace_id: None,
-                        runs,
-                        friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
-                    })
-                })
-                .map_err(|_| "db query failed")?
-                .filter_map(Result::ok)
-                .collect();
-            list
-        };
-
-        let house_bonus_pct = compute_house_bonus_pct(&in_house_cats, p.house_tier);
-        let house_bonus_points =
-            (f64::from(base_points) * (f64::from(house_bonus_pct) / 100.0)).round() as u32;
-
-        let (new_streak, new_best_streak, daily_bonus_points, new_daily_date) =
-            if p.last_daily_date.as_deref() == Some(today.as_str()) {
-                (p.stored_streak, p.best_streak, 0, today)
-            } else {
-                let s = if p.last_daily_date.as_deref() == Some(yesterday.as_str()) {
-                    p.stored_streak.saturating_add(1)
-                } else {
-                    1
-                };
-                let bonus = (30u32.saturating_add(s.saturating_sub(1).saturating_mul(15))).min(150);
-                (s, p.best_streak.max(s), bonus, today)
-            };
-
-        let points_awarded = base_points
-            .saturating_add(house_bonus_points)
-            .saturating_add(daily_bonus_points);
-        let new_points = p.points.saturating_add(points_awarded);
-
-        tx.execute(
-            "UPDATE players
-             SET points = ?1, streak_days = ?2, best_streak = ?3, last_daily_date = ?4,
-                 total_runs = ?5, best_wpm = ?6
-             WHERE id = ?7",
-            params![
-                new_points,
-                new_streak,
-                new_best_streak,
-                new_daily_date,
-                p.total_runs.saturating_add(1),
-                p.best_wpm.max(log.net_wpm),
-                player_id
-            ],
-        )
-        .map_err(|_| "db update failed")?;
-
-        tx.execute(
-            "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                player_id,
-                log.source,
-                log.mode,
-                log.duration_secs,
-                log.net_wpm,
-                log.raw_wpm,
-                log.accuracy,
-                log.laps,
-                logged_cat,
-                points_awarded,
-                now_secs
-            ],
-        )
-        .map_err(|_| "db insert history failed")?;
+        let outcome = credit_run_reward_in_tx(
+            &tx,
+            player_id,
+            base_points,
+            log,
+            &today,
+            &yesterday,
+            now_secs,
+        )?;
         tx.commit().map_err(|_| "db commit failed")?;
+        Ok(outcome)
+    }
 
-        Ok(RewardOutcome {
-            points_awarded,
-            house_bonus_pct,
-            house_bonus_points,
-            daily_bonus_points,
-            streak_days: new_streak,
-            total_points: new_points,
-        })
+    pub fn credit_battle_rewards(
+        &self,
+        batch: &[BattleRewardInput],
+        today_days: i64,
+    ) -> Vec<Option<RewardOutcome>> {
+        if batch.is_empty() {
+            return Vec::new();
+        }
+        let today = format_utc_date(today_days);
+        let yesterday = format_utc_date(today_days - 1);
+        let now_secs = unix_secs_now();
+
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) else {
+            return vec![None; batch.len()];
+        };
+        let mut outcomes = Vec::with_capacity(batch.len());
+        for item in batch {
+            let log = RunLogInput {
+                source: item.source,
+                mode: item.mode,
+                duration_secs: item.duration_secs,
+                net_wpm: item.net_wpm,
+                raw_wpm: item.raw_wpm,
+                accuracy: item.accuracy,
+                laps: item.laps,
+                cat_id: item.cat_id.as_deref(),
+            };
+            outcomes.push(
+                credit_run_reward_in_tx(
+                    &tx,
+                    &item.player_id,
+                    item.base_points,
+                    log,
+                    &today,
+                    &yesterday,
+                    now_secs,
+                )
+                .ok(),
+            );
+        }
+        if tx.commit().is_err() {
+            return vec![None; batch.len()];
+        }
+        outcomes
     }
 
     pub fn get_stats(
@@ -1204,7 +1236,7 @@ impl Db {
         duration_filter: Option<u16>,
         source_filter: Option<&str>,
     ) -> Result<StatsPayload, &'static str> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         let dur_param: i64 = duration_filter.map(i64::from).unwrap_or(0);
         let src_param: &str = source_filter.unwrap_or("");
 
@@ -1295,8 +1327,26 @@ impl Db {
     }
 
     pub fn list_events(&self, viewer_id: Option<&str>, include_is_you: bool) -> Vec<EventStatus> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        list_events_with_conn(&conn, viewer_id, include_is_you)
+        let cached = self
+            .event_claims_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let claims = match cached {
+            Some(c) => c,
+            None => {
+                let loaded = {
+                    let conn = self.lock_read();
+                    load_event_claims(&conn)
+                };
+                *self
+                    .event_claims_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(loaded.clone());
+                loaded
+            }
+        };
+        build_event_statuses(&claims, viewer_id, include_is_you)
     }
 
     pub fn pull_gacha(&self, player_id: &str, count: u8) -> Result<GachaPullResponse, &'static str> {
@@ -1333,7 +1383,7 @@ impl Db {
         // 1. Briefly read active event claim status without holding a write transaction.
         let eligible_event = if let Some(ev) = catalog::active_event() {
             let claim: Option<(String, i64)> = {
-                let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+                let conn = self.lock_read();
                 conn.query_row(
                     "SELECT player_id, claimed_at FROM event_claims WHERE event_id = ?1",
                     params![ev.id],
@@ -1507,6 +1557,9 @@ impl Db {
         )
         .map_err(|_| "db insert spend failed")?;
         tx.commit().map_err(|_| "db commit failed")?;
+        if pulls.iter().any(|p| p.rarity == Rarity::Event && p.is_new) {
+            self.invalidate_event_claims_cache();
+        }
 
         Ok(GachaPullResponse {
             pulls,
@@ -1915,7 +1968,7 @@ impl Db {
     }
 
     pub fn get_cat_stats(&self, player_id: &str) -> Result<HashMap<String, CatStatsRow>, &'static str> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         let mut stmt = conn
             .prepare(
                 "SELECT cat_id, COUNT(*), COALESCE(AVG(net_wpm), 0.0), COALESCE(MAX(net_wpm), 0), COALESCE(AVG(accuracy), 0.0)
@@ -1950,7 +2003,7 @@ impl Db {
         if chapter_id <= 1 {
             return chapter_id == 1;
         }
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         conn.query_row(
             "SELECT 1 FROM player_story WHERE player_id = ?1 AND chapter_id = ?2",
             params![player_id, chapter_id - 1],
@@ -2047,7 +2100,7 @@ impl Db {
         player_id: &str,
         secret: &BackupSecret,
     ) -> Result<(SignedBackupEnvelope, String), &'static str> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_read();
         let mut data: PlayerBackupData = conn
             .query_row(
                 "SELECT nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
@@ -2425,6 +2478,9 @@ impl Db {
         .map_err(|_| "failed to create restored session")?;
 
         tx.commit().map_err(|_| "db commit failed")?;
+        if mode == RestoreMode::Restored {
+            self.invalidate_event_claims_cache();
+        }
         Ok((data.player_id, new_token, mode))
     }
 
@@ -2435,12 +2491,25 @@ impl Db {
         viewer_id: Option<&str>,
         today_days: i64,
     ) -> Result<LeaderboardPayload, &'static str> {
+        self.get_leaderboard_cached(metric, period, viewer_id, today_days, Duration::ZERO)
+    }
+
+    pub fn get_leaderboard_cached(
+        &self,
+        metric: &str,
+        period: &str,
+        viewer_id: Option<&str>,
+        today_days: i64,
+        ttl: Duration,
+    ) -> Result<LeaderboardPayload, &'static str> {
         let norm_metric = match metric {
-            "wpm" | "tests" | "spent" => metric,
+            "tests" => "tests",
+            "spent" => "spent",
             _ => "wpm",
         };
         let norm_period = match period {
-            "all" | "week" | "day" => period,
+            "week" => "week",
+            "day" => "day",
             _ => "all",
         };
         let cutoff: i64 = match norm_period {
@@ -2448,164 +2517,90 @@ impl Db {
             "week" => (today_days - 6).max(0) * 86_400,
             _ => 0,
         };
+        let cache_key = (norm_metric, norm_period, today_days);
+        let now = Instant::now();
 
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut entries: Vec<LeaderboardEntry> = Vec::with_capacity(50);
-        let mut me: Option<LeaderboardEntry> = None;
-
-        struct RawRow {
-            player_id: String,
-            nickname: String,
-            active_cat_id: String,
-            hat_id: Option<String>,
-            necklace_id: Option<String>,
-            value: u64,
-            secondary: String,
-        }
-
-        let raw_rows: Vec<RawRow> = match norm_metric {
-            "wpm" => {
-                let mut stmt = conn
-                    .prepare(
-                        "WITH best_runs AS (
-                             SELECT r.player_id, r.net_wpm, r.accuracy, r.duration_secs, r.mode, r.created_at,
-                                    ROW_NUMBER() OVER (
-                                        PARTITION BY r.player_id
-                                        ORDER BY r.net_wpm DESC, r.accuracy DESC, r.created_at ASC, r.id ASC
-                                    ) AS rn
-                             FROM run_history r
-                             WHERE r.net_wpm > 0 AND r.accuracy >= 50.0 AND r.created_at >= ?1
-                         )
-                         SELECT b.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
-                                b.net_wpm, b.accuracy, b.duration_secs, b.mode
-                         FROM best_runs b
-                         JOIN players p ON p.id = b.player_id
-                         LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
-                         WHERE b.rn = 1
-                         ORDER BY b.net_wpm DESC, b.accuracy DESC, b.created_at ASC",
-                    )
-                    .map_err(|_| "leaderboard query failed")?;
-                let rows = stmt
-                    .query_map(params![cutoff], |r| {
-                        let wpm: u64 = r.get(5)?;
-                        let acc: f64 = r.get(6)?;
-                        let dur: u16 = r.get(7)?;
-                        let mode: Option<String> = r.get(8)?;
-                        let tag = match (dur, mode.as_deref()) {
-                            (0, Some("quote")) => "quote",
-                            (0, Some("duel")) => "duel",
-                            (0, Some("train")) => "train",
-                            (0, _) => "story",
-                            (60, _) => "1m",
-                            _ => "30s",
-                        };
-                        Ok(RawRow {
-                            player_id: r.get(0)?,
-                            nickname: r.get(1)?,
-                            active_cat_id: r.get(2)?,
-                            hat_id: r.get(3)?,
-                            necklace_id: r.get(4)?,
-                            value: wpm,
-                            secondary: format!("{acc:.1}% acc · {tag}"),
-                        })
-                    })
-                    .map_err(|_| "leaderboard query failed")?
-                    .filter_map(Result::ok)
-                    .collect();
-                rows
-            }
-            "tests" => {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
-                                COUNT(*) AS cnt, COALESCE(AVG(r.net_wpm), 0.0) AS avg_wpm
-                         FROM run_history r
-                         JOIN players p ON p.id = r.player_id
-                         LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
-                         WHERE r.created_at >= ?1
-                         GROUP BY r.player_id
-                         ORDER BY cnt DESC, avg_wpm DESC, MIN(r.created_at) ASC",
-                    )
-                    .map_err(|_| "leaderboard query failed")?;
-                let rows = stmt
-                    .query_map(params![cutoff], |r| {
-                        let cnt: u64 = r.get(5)?;
-                        let avg_wpm: f64 = r.get(6)?;
-                        Ok(RawRow {
-                            player_id: r.get(0)?,
-                            nickname: r.get(1)?,
-                            active_cat_id: r.get(2)?,
-                            hat_id: r.get(3)?,
-                            necklace_id: r.get(4)?,
-                            value: cnt,
-                            secondary: format!("avg {avg_wpm:.1} wpm"),
-                        })
-                    })
-                    .map_err(|_| "leaderboard query failed")?
-                    .filter_map(Result::ok)
-                    .collect();
-                rows
-            }
-            _ => {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT s.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
-                                SUM(s.amount) AS total_spent, COUNT(*) AS tx_cnt
-                         FROM point_spends s
-                         JOIN players p ON p.id = s.player_id
-                         LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
-                         WHERE s.created_at >= ?1
-                         GROUP BY s.player_id
-                         ORDER BY total_spent DESC, tx_cnt DESC, MIN(s.created_at) ASC",
-                    )
-                    .map_err(|_| "leaderboard query failed")?;
-                let rows = stmt
-                    .query_map(params![cutoff], |r| {
-                        let spent: u64 = r.get(5)?;
-                        let tx_cnt: u64 = r.get(6)?;
-                        let sec = if tx_cnt == 1 {
-                            "1 purchase".to_string()
-                        } else {
-                            format!("{tx_cnt} purchases")
-                        };
-                        Ok(RawRow {
-                            player_id: r.get(0)?,
-                            nickname: r.get(1)?,
-                            active_cat_id: r.get(2)?,
-                            hat_id: r.get(3)?,
-                            necklace_id: r.get(4)?,
-                            value: spent,
-                            secondary: sec,
-                        })
-                    })
-                    .map_err(|_| "leaderboard query failed")?
-                    .filter_map(Result::ok)
-                    .collect();
-                rows
-            }
+        let cached_top = if !ttl.is_zero() {
+            let cache = self.leaderboard_cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache
+                .get(&cache_key)
+                .filter(|c| now.saturating_duration_since(c.fetched_at) < ttl)
+                .map(|c| c.top.clone())
+        } else {
+            None
         };
 
-        for (idx, row) in raw_rows.into_iter().enumerate() {
-            let is_you = viewer_id == Some(row.player_id.as_str());
-            let entry = LeaderboardEntry {
-                rank: (idx + 1) as u32,
-                nickname: row.nickname,
-                active_cat_id: row.active_cat_id,
-                hat_id: row.hat_id,
-                necklace_id: row.necklace_id,
-                value: row.value,
-                secondary: row.secondary,
-                is_you,
+        let (top_rows, mut me) = if let Some(top) = cached_top {
+            let in_top = viewer_id.and_then(|vid| {
+                top.iter().find(|(pid, _)| pid == vid).map(|(_, e)| {
+                    let mut entry = e.clone();
+                    entry.is_you = true;
+                    entry
+                })
+            });
+            let viewer_row = match (viewer_id, in_top) {
+                (_, Some(found)) => Some(found),
+                (Some(vid), None) => {
+                    let conn = self.lock_read();
+                    query_leaderboard_rows(&conn, norm_metric, cutoff, Some(vid), false)?
+                        .into_iter()
+                        .next()
+                        .map(|(_, mut e)| {
+                            e.is_you = true;
+                            e
+                        })
+                }
+                (None, None) => None,
             };
-            if is_you {
-                me = Some(entry.clone());
+            (top, viewer_row)
+        } else {
+            let rows = {
+                let conn = self.lock_read();
+                query_leaderboard_rows(&conn, norm_metric, cutoff, viewer_id, true)?
+            };
+            let mut top = Vec::with_capacity(rows.len().min(50));
+            let mut found_me = None;
+            for (pid, entry) in rows {
+                if viewer_id == Some(pid.as_str()) {
+                    let mut me_entry = entry.clone();
+                    me_entry.is_you = true;
+                    found_me = Some(me_entry);
+                }
+                if entry.rank <= 50 {
+                    top.push((pid, entry));
+                }
             }
-            if entries.len() < 50 {
-                entries.push(entry);
+            if !ttl.is_zero() {
+                let mut cache = self.leaderboard_cache.lock().unwrap_or_else(|e| e.into_inner());
+                if cache.len() > 32 {
+                    cache.retain(|_, v| now.saturating_duration_since(v.fetched_at) < ttl);
+                }
+                cache.insert(
+                    cache_key,
+                    CachedLeaderboard {
+                        fetched_at: now,
+                        top: top.clone(),
+                    },
+                );
             }
-        }
+            (top, found_me)
+        };
 
-        let active_event = list_events_with_conn(&conn, viewer_id, true)
+        let entries: Vec<LeaderboardEntry> = top_rows
+            .into_iter()
+            .map(|(pid, mut entry)| {
+                if viewer_id == Some(pid.as_str()) {
+                    entry.is_you = true;
+                    if me.is_none() {
+                        me = Some(entry.clone());
+                    }
+                }
+                entry
+            })
+            .collect();
+
+        let active_event = self
+            .list_events(viewer_id, true)
             .into_iter()
             .find(|e| e.active);
 
@@ -2619,12 +2614,353 @@ impl Db {
     }
 }
 
-fn list_events_with_conn(
+fn query_leaderboard_rows(
     conn: &Connection,
+    norm_metric: &str,
+    cutoff: i64,
     viewer_id: Option<&str>,
-    include_is_you: bool,
-) -> Vec<EventStatus> {
-    let mut claims: HashMap<String, (String, String, i64)> = HashMap::new();
+    include_top: bool,
+) -> Result<Vec<(String, LeaderboardEntry)>, &'static str> {
+    let top_flag: i64 = if include_top { 1 } else { 0 };
+    match norm_metric {
+        "wpm" => {
+            let mut stmt = conn
+                .prepare(
+                    "WITH best_runs AS (
+                         SELECT r.player_id, r.net_wpm, r.accuracy, r.duration_secs, r.mode, r.created_at,
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY r.player_id
+                                    ORDER BY r.net_wpm DESC, r.accuracy DESC, r.created_at ASC, r.id ASC
+                                ) AS rn
+                         FROM run_history r
+                         WHERE r.net_wpm > 0 AND r.accuracy >= 50.0 AND r.created_at >= ?1
+                     ),
+                     ranked AS (
+                         SELECT b.player_id, b.net_wpm, b.accuracy, b.duration_secs, b.mode,
+                                ROW_NUMBER() OVER (
+                                    ORDER BY b.net_wpm DESC, b.accuracy DESC, b.created_at ASC
+                                ) AS pos
+                         FROM best_runs b
+                         WHERE b.rn = 1
+                     )
+                     SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
+                            r.net_wpm, r.accuracy, r.duration_secs, r.mode
+                     FROM ranked r
+                     JOIN players p ON p.id = r.player_id
+                     LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                     WHERE (?3 = 1 AND r.pos <= 50) OR (?2 IS NOT NULL AND r.player_id = ?2)
+                     ORDER BY r.pos ASC",
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            let rows = stmt
+                .query_map(params![cutoff, viewer_id, top_flag], |r| {
+                    let wpm: u64 = r.get(6)?;
+                    let acc: f64 = r.get(7)?;
+                    let dur: u16 = r.get(8)?;
+                    let mode: Option<String> = r.get(9)?;
+                    let tag = match (dur, mode.as_deref()) {
+                        (0, Some("quote")) => "quote",
+                        (0, Some("duel")) => "duel",
+                        (0, Some("train")) => "train",
+                        (0, _) => "story",
+                        (60, _) => "1m",
+                        _ => "30s",
+                    };
+                    Ok((
+                        r.get::<_, String>(1)?,
+                        LeaderboardEntry {
+                            rank: r.get(0)?,
+                            nickname: r.get(2)?,
+                            active_cat_id: r.get(3)?,
+                            hat_id: r.get(4)?,
+                            necklace_id: r.get(5)?,
+                            value: wpm,
+                            secondary: format!("{acc:.1}% acc · {tag}"),
+                            is_you: false,
+                        },
+                    ))
+                })
+                .map_err(|_| "leaderboard query failed")?
+                .filter_map(Result::ok)
+                .collect();
+            Ok(rows)
+        }
+        "tests" => {
+            let mut stmt = conn
+                .prepare(
+                    "WITH agg AS (
+                         SELECT player_id, COUNT(*) AS cnt, COALESCE(AVG(net_wpm), 0.0) AS avg_wpm,
+                                MIN(created_at) AS first_at
+                         FROM run_history
+                         WHERE created_at >= ?1
+                         GROUP BY player_id
+                     ),
+                     ranked AS (
+                         SELECT player_id, cnt, avg_wpm,
+                                ROW_NUMBER() OVER (ORDER BY cnt DESC, avg_wpm DESC, first_at ASC) AS pos
+                         FROM agg
+                     )
+                     SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
+                            r.cnt, r.avg_wpm
+                     FROM ranked r
+                     JOIN players p ON p.id = r.player_id
+                     LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                     WHERE (?3 = 1 AND r.pos <= 50) OR (?2 IS NOT NULL AND r.player_id = ?2)
+                     ORDER BY r.pos ASC",
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            let rows = stmt
+                .query_map(params![cutoff, viewer_id, top_flag], |r| {
+                    let cnt: u64 = r.get(6)?;
+                    let avg_wpm: f64 = r.get(7)?;
+                    Ok((
+                        r.get::<_, String>(1)?,
+                        LeaderboardEntry {
+                            rank: r.get(0)?,
+                            nickname: r.get(2)?,
+                            active_cat_id: r.get(3)?,
+                            hat_id: r.get(4)?,
+                            necklace_id: r.get(5)?,
+                            value: cnt,
+                            secondary: format!("avg {avg_wpm:.1} wpm"),
+                            is_you: false,
+                        },
+                    ))
+                })
+                .map_err(|_| "leaderboard query failed")?
+                .filter_map(Result::ok)
+                .collect();
+            Ok(rows)
+        }
+        _ => {
+            let mut stmt = conn
+                .prepare(
+                    "WITH agg AS (
+                         SELECT player_id, SUM(amount) AS total_spent, COUNT(*) AS tx_cnt,
+                                MIN(created_at) AS first_at
+                         FROM point_spends
+                         WHERE created_at >= ?1
+                         GROUP BY player_id
+                     ),
+                     ranked AS (
+                         SELECT player_id, total_spent, tx_cnt,
+                                ROW_NUMBER() OVER (ORDER BY total_spent DESC, tx_cnt DESC, first_at ASC) AS pos
+                         FROM agg
+                     )
+                     SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
+                            r.total_spent, r.tx_cnt
+                     FROM ranked r
+                     JOIN players p ON p.id = r.player_id
+                     LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                     WHERE (?3 = 1 AND r.pos <= 50) OR (?2 IS NOT NULL AND r.player_id = ?2)
+                     ORDER BY r.pos ASC",
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            let rows = stmt
+                .query_map(params![cutoff, viewer_id, top_flag], |r| {
+                    let spent: u64 = r.get(6)?;
+                    let tx_cnt: u64 = r.get(7)?;
+                    let sec = if tx_cnt == 1 {
+                        "1 purchase".to_string()
+                    } else {
+                        format!("{tx_cnt} purchases")
+                    };
+                    Ok((
+                        r.get::<_, String>(1)?,
+                        LeaderboardEntry {
+                            rank: r.get(0)?,
+                            nickname: r.get(2)?,
+                            active_cat_id: r.get(3)?,
+                            hat_id: r.get(4)?,
+                            necklace_id: r.get(5)?,
+                            value: spent,
+                            secondary: sec,
+                            is_you: false,
+                        },
+                    ))
+                })
+                .map_err(|_| "leaderboard query failed")?
+                .filter_map(Result::ok)
+                .collect();
+            Ok(rows)
+        }
+    }
+}
+
+fn credit_run_reward_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    player_id: &str,
+    base_points: u32,
+    log: RunLogInput<'_>,
+    today: &str,
+    yesterday: &str,
+    now_secs: i64,
+) -> Result<RewardOutcome, &'static str> {
+    struct RewardRow {
+        points: u32,
+        house_tier: u8,
+        active_cat_id: String,
+        stored_streak: u32,
+        best_streak: u32,
+        last_daily_date: Option<String>,
+        total_runs: u32,
+        best_wpm: u32,
+    }
+
+    let p = tx
+        .query_row(
+            "SELECT points, house_tier, active_cat_id, streak_days, best_streak, last_daily_date, total_runs, best_wpm
+             FROM players WHERE id = ?1",
+            params![player_id],
+            |r| {
+                Ok(RewardRow {
+                    points: r.get(0)?,
+                    house_tier: r.get(1)?,
+                    active_cat_id: r.get(2)?,
+                    stored_streak: r.get(3)?,
+                    best_streak: r.get(4)?,
+                    last_daily_date: r.get(5)?,
+                    total_runs: r.get(6)?,
+                    best_wpm: r.get(7)?,
+                })
+            },
+        )
+        .map_err(|_| "player not found")?;
+
+    let logged_cat = log.cat_id.unwrap_or(&p.active_cat_id);
+    let eligible = base_points > 0 && log.net_wpm > 0 && log.accuracy >= 50.0;
+    if !eligible {
+        let eff_streak = match p.last_daily_date.as_deref() {
+            Some(d) if d == today || d == yesterday => p.stored_streak,
+            _ => 0,
+        };
+        tx.execute(
+            "UPDATE players SET total_runs = ?1 WHERE id = ?2",
+            params![p.total_runs.saturating_add(1), player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        tx.execute(
+            "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
+            params![
+                player_id,
+                log.source,
+                log.mode,
+                log.duration_secs,
+                log.net_wpm,
+                log.raw_wpm,
+                log.accuracy,
+                log.laps,
+                logged_cat,
+                now_secs
+            ],
+        )
+        .map_err(|_| "db insert history failed")?;
+        return Ok(RewardOutcome {
+            points_awarded: 0,
+            house_bonus_pct: 0,
+            house_bonus_points: 0,
+            daily_bonus_points: 0,
+            streak_days: eff_streak,
+            total_points: p.points,
+        });
+    }
+
+    let in_house_cats: Vec<OwnedCat> = {
+        let run_counts = cat_run_counts(tx, player_id);
+        let mut stmt = tx
+            .prepare("SELECT cat_id, count, in_house FROM player_cats WHERE player_id = ?1 AND in_house = 1 ORDER BY discovered_at ASC")
+            .map_err(|_| "db query failed")?;
+        let list = stmt
+            .query_map(params![player_id], |r| {
+                let cat_id: String = r.get(0)?;
+                let runs = run_counts.get(&cat_id).copied().unwrap_or(0);
+                Ok(OwnedCat {
+                    cat_id,
+                    count: r.get(1)?,
+                    in_house: true,
+                    hat_id: None,
+                    necklace_id: None,
+                    runs,
+                    friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
+                })
+            })
+            .map_err(|_| "db query failed")?
+            .filter_map(Result::ok)
+            .collect();
+        list
+    };
+
+    let house_bonus_pct = compute_house_bonus_pct(&in_house_cats, p.house_tier);
+    let house_bonus_points =
+        (f64::from(base_points) * (f64::from(house_bonus_pct) / 100.0)).round() as u32;
+
+    let (new_streak, new_best_streak, daily_bonus_points, new_daily_date) =
+        if p.last_daily_date.as_deref() == Some(today) {
+            (p.stored_streak, p.best_streak, 0, today)
+        } else {
+            let s = if p.last_daily_date.as_deref() == Some(yesterday) {
+                p.stored_streak.saturating_add(1)
+            } else {
+                1
+            };
+            let bonus = (30u32.saturating_add(s.saturating_sub(1).saturating_mul(15))).min(150);
+            (s, p.best_streak.max(s), bonus, today)
+        };
+
+    let points_awarded = base_points
+        .saturating_add(house_bonus_points)
+        .saturating_add(daily_bonus_points);
+    let new_points = p.points.saturating_add(points_awarded);
+
+    tx.execute(
+        "UPDATE players
+         SET points = ?1, streak_days = ?2, best_streak = ?3, last_daily_date = ?4,
+             total_runs = ?5, best_wpm = ?6
+         WHERE id = ?7",
+        params![
+            new_points,
+            new_streak,
+            new_best_streak,
+            new_daily_date,
+            p.total_runs.saturating_add(1),
+            p.best_wpm.max(log.net_wpm),
+            player_id
+        ],
+    )
+    .map_err(|_| "db update failed")?;
+
+    tx.execute(
+        "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            player_id,
+            log.source,
+            log.mode,
+            log.duration_secs,
+            log.net_wpm,
+            log.raw_wpm,
+            log.accuracy,
+            log.laps,
+            logged_cat,
+            points_awarded,
+            now_secs
+        ],
+    )
+    .map_err(|_| "db insert history failed")?;
+
+    Ok(RewardOutcome {
+        points_awarded,
+        house_bonus_pct,
+        house_bonus_points,
+        daily_bonus_points,
+        streak_days: new_streak,
+        total_points: new_points,
+    })
+}
+
+fn load_event_claims(conn: &Connection) -> EventClaimsMap {
+    let mut claims: EventClaimsMap = HashMap::new();
     if let Ok(mut stmt) = conn.prepare(
         "SELECT c.event_id, c.player_id, p.nickname, c.claimed_at
          FROM event_claims c
@@ -2643,6 +2979,14 @@ fn list_events_with_conn(
             }
         }
     }
+    claims
+}
+
+fn build_event_statuses(
+    claims: &EventClaimsMap,
+    viewer_id: Option<&str>,
+    include_is_you: bool,
+) -> Vec<EventStatus> {
     catalog::EVENTS
         .iter()
         .map(|ev| {
@@ -3441,5 +3785,185 @@ mod tests {
         let mut fake = db.get_profile(&pid, 20_800).unwrap().cats;
         fake[0].friendship_bonus_pct = 99;
         assert_eq!(compute_house_bonus_pct(&fake, 0), MAX_HOUSE_BONUS_PCT);
+    }
+
+    #[test]
+    fn open_file_db_sets_wal_pragmas_user_version_and_reader_conn() {
+        let mut path = env::temp_dir();
+        path.push(format!("neko-type-scale-test-{}.db", gen_hex_token(8)));
+        let cleanup = |p: &Path| {
+            let _ = fs::remove_file(p);
+            let _ = fs::remove_file(format!("{}-wal", p.display()));
+            let _ = fs::remove_file(format!("{}-shm", p.display()));
+        };
+        cleanup(&path);
+
+        let db = Db::open(&path).unwrap();
+        assert!(db.read_conn.is_some());
+        {
+            let conn = db.conn.lock().unwrap();
+            let mode: String = conn.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
+            let sync: i64 = conn.pragma_query_value(None, "synchronous", |r| r.get(0)).unwrap();
+            let temp: i64 = conn.pragma_query_value(None, "temp_store", |r| r.get(0)).unwrap();
+            let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            assert_eq!(mode.to_ascii_lowercase(), "wal");
+            assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
+            assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
+            assert_eq!(ver, 1, "user_version should mark legacy migrations done");
+        }
+
+        // Writer commit is immediately visible through read_conn
+        let (pid, tok) = db.create_guest().unwrap();
+        assert_eq!(db.resolve_session(&tok).as_deref(), Some(pid.as_str()));
+        assert_eq!(db.get_profile(&pid, utc_days_now()).unwrap().player_id, pid);
+
+        // Re-opening at user_version = 1 skips the legacy 'capu' -> 'sora' full-table UPDATE scan
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("UPDATE players SET active_cat_id = 'capu' WHERE id = ?1", params![pid])
+                .unwrap();
+        }
+        drop(db);
+        let db2 = Db::open(&path).unwrap();
+        let active: String = db2
+            .lock_read()
+            .query_row("SELECT active_cat_id FROM players WHERE id = ?1", params![pid], |r| r.get(0))
+            .unwrap();
+        assert_eq!(active, "capu");
+        drop(db2);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn credit_battle_rewards_batches_multiple_players_in_one_call() {
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let (p1, _) = db.create_guest().unwrap();
+        let (p2, _) = db.create_guest().unwrap();
+        let batch = vec![
+            BattleRewardInput {
+                player_id: p1.clone(),
+                base_points: 100,
+                source: "battle",
+                mode: None,
+                duration_secs: 30,
+                net_wpm: 90,
+                raw_wpm: 95,
+                accuracy: 98.0,
+                laps: 1.5,
+                cat_id: Some("mochi".to_string()),
+            },
+            BattleRewardInput {
+                player_id: p2.clone(),
+                base_points: 50,
+                source: "battle",
+                mode: None,
+                duration_secs: 30,
+                net_wpm: 0,
+                raw_wpm: 0,
+                accuracy: 0.0,
+                laps: 0.0,
+                cat_id: Some("mochi".to_string()),
+            },
+            BattleRewardInput {
+                player_id: "missing-player".to_string(),
+                base_points: 50,
+                source: "battle",
+                mode: None,
+                duration_secs: 30,
+                net_wpm: 80,
+                raw_wpm: 80,
+                accuracy: 100.0,
+                laps: 1.0,
+                cat_id: None,
+            },
+        ];
+        let outcomes = db.credit_battle_rewards(&batch, today);
+        assert_eq!(outcomes.len(), 3);
+        assert!(outcomes[0].unwrap().points_awarded > 100);
+        assert_eq!(outcomes[1].unwrap().points_awarded, 0);
+        assert!(outcomes[2].is_none());
+        assert_eq!(db.get_profile(&p1, today).unwrap().total_runs, 1);
+        assert_eq!(db.get_profile(&p2, today).unwrap().total_runs, 1);
+    }
+
+    #[test]
+    fn leaderboard_caps_at_50_finds_outside_viewer_and_caches_within_ttl() {
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let mut pids = Vec::new();
+        for i in 0..55u32 {
+            let (pid, _) = db.create_guest().unwrap();
+            db.update_profile(&pid, Some(&format!("Cat{i:02}")), None).unwrap();
+            db.credit_run_reward(&pid, 50, log("solo", 30, 155 - i, 99.0), today)
+                .unwrap();
+            pids.push(pid);
+        }
+
+        let board = db.get_leaderboard("wpm", "all", Some(&pids[54]), today).unwrap();
+        assert_eq!(board.entries.len(), 50);
+        assert_eq!(board.entries[0].rank, 1);
+        assert_eq!(board.entries[0].value, 155);
+        assert_eq!(board.entries[49].rank, 50);
+        assert!(board.entries.iter().all(|e| !e.is_you));
+        let me = board.me.unwrap();
+        assert_eq!(me.rank, 55);
+        assert_eq!(me.value, 101);
+        assert!(me.is_you);
+
+        // Cached board serves top 50 without picking up new #1 within TTL, while keeping is_you per viewer
+        let ttl = std::time::Duration::from_secs(15);
+        let c1 = db.get_leaderboard_cached("wpm", "all", Some(&pids[0]), today, ttl).unwrap();
+        assert!(c1.entries[0].is_you);
+
+        let (fast, _) = db.create_guest().unwrap();
+        db.update_profile(&fast, Some("Rocket"), None).unwrap();
+        db.credit_run_reward(&fast, 50, log("solo", 30, 220, 100.0), today)
+            .unwrap();
+
+        let c2 = db.get_leaderboard_cached("wpm", "all", Some(&pids[1]), today, ttl).unwrap();
+        assert_eq!(c2.entries[0].value, 155);
+        assert!(!c2.entries[0].is_you);
+        assert!(c2.entries[1].is_you);
+
+        let fresh = db
+            .get_leaderboard_cached("wpm", "all", Some(&fast), today, std::time::Duration::ZERO)
+            .unwrap();
+        assert_eq!(fresh.entries[0].nickname, "Rocket");
+        assert_eq!(fresh.entries[0].value, 220);
+    }
+
+    #[test]
+    fn event_claims_cache_invalidates_on_claim_and_nickname_update() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let db = Db::open_in_memory().unwrap();
+        let (p1, _) = db.create_guest().unwrap();
+        db.update_profile(&p1, Some("FirstName"), None).unwrap();
+
+        // Populate cache while unclaimed
+        assert!(db.list_events(None, false).iter().find(|e| e.id == "xmas-2026").unwrap().claimed_by.is_none());
+        assert!(db.event_claims_cache.lock().unwrap().is_some());
+
+        // Claim invalidates cache
+        let mut rng = StdRng::seed_from_u64(42);
+        db.pull_gacha_inner(&p1, 1, None, 1_000, Some(10_000), &mut rng, || {}).unwrap();
+        let ev = db.list_events(Some(&p1), true).into_iter().find(|e| e.id == "xmas-2026").unwrap();
+        assert_eq!(ev.claimed_by.as_ref().unwrap().nickname, "FirstName");
+
+        // Nickname update invalidates cache
+        db.update_profile(&p1, Some("Renamed"), None).unwrap();
+        let ev2 = db.list_events(Some(&p1), true).into_iter().find(|e| e.id == "xmas-2026").unwrap();
+        assert_eq!(ev2.claimed_by.as_ref().unwrap().nickname, "Renamed");
+    }
+
+    #[test]
+    fn default_guest_profile_matches_starter_defaults_without_db_write() {
+        let p = default_guest_profile();
+        assert!(p.player_id.is_empty());
+        assert_eq!(p.points, 150);
+        assert_eq!(p.cats.len(), 1);
+        assert_eq!(p.cats[0].cat_id, "mochi");
+        assert_eq!(p.house_bonus_pct, compute_house_bonus_pct(&p.cats, 0));
     }
 }
