@@ -14,6 +14,44 @@ export function bestRevealRarity(pulls) {
   }
   return best;
 }
+
+export function summarizeRevealPulls(pulls) {
+  const list = pulls || [];
+  if (list.length <= 5) {
+    return list.map((item) => ({ ...item, count: 1 }));
+  }
+  const byCat = new Map();
+  const lost = [];
+  for (const item of list) {
+    if (item.event_race_lost) {
+      lost.push({ ...item, count: 1 });
+      continue;
+    }
+    const prev = byCat.get(item.cat_id);
+    if (prev) {
+      prev.count += 1;
+      prev.is_new = prev.is_new || Boolean(item.is_new);
+      prev.refund_points += item.refund_points || 0;
+    } else {
+      byCat.set(item.cat_id, {
+        cat_id: item.cat_id,
+        name: item.name,
+        rarity: item.rarity,
+        is_new: Boolean(item.is_new),
+        refund_points: item.refund_points || 0,
+        event_race_lost: false,
+        count: 1,
+      });
+    }
+  }
+  const grouped = [...byCat.values()].sort((a, b) => {
+    const rd = (RARITY_ORDER[b.rarity] ?? 0) - (RARITY_ORDER[a.rarity] ?? 0);
+    if (rd !== 0) return rd;
+    if (a.is_new !== b.is_new) return a.is_new ? -1 : 1;
+    return b.count - a.count;
+  });
+  return [...lost, ...grouped];
+}
 const STORAGE_GACHA_MUTED = 'neko_gacha_muted';
 
 // Zero-dependency Web Audio synth for crank clicks and per-rarity reveal chimes
@@ -496,6 +534,7 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
   const pull1Btn = document.getElementById('btn-pull-1');
   const pull5Btn = document.getElementById('btn-pull-5');
+  const pull100Btn = document.getElementById('btn-pull-100');
   const revealEl = document.getElementById('gacha-reveal');
 
   // Cat Dex & Event Dex
@@ -631,10 +670,15 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     // Pull buttons
     const c1 = catalog.gacha.cost_single;
     const c5 = catalog.gacha.cost_five;
+    const c100 = catalog.gacha.cost_hundred;
     pull1Btn.textContent = `roll 1× (${c1} pts)`;
     pull5Btn.textContent = `roll 5× (${c5} pts · rare+ guaranteed)`;
     pull1Btn.disabled = rolling || profile.points < c1;
     pull5Btn.disabled = rolling || profile.points < c5;
+    if (pull100Btn && c100 != null) {
+      pull100Btn.textContent = `roll 100× (${c100.toLocaleString()} pts · 2 rare+ & 1 epic+)`;
+      pull100Btn.disabled = rolling || profile.points < c100;
+    }
 
     const ownedMap = new Map(profile.cats.map((c) => [c.cat_id, c]));
     const eventByCat = new Map((catalog.events || []).map((e) => [e.cat_id, e]));
@@ -749,7 +793,15 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
   function renderReveal(data) {
     revealEl.replaceChildren();
-    for (const item of data.pulls) {
+    const isBulk = data.pulls.length > 5;
+    if (isBulk) {
+      const newCount = data.pulls.filter((i) => i.is_new && !i.event_race_lost).length;
+      const summary = document.createElement('p');
+      summary.className = 'gacha-reveal-summary';
+      summary.textContent = `${data.pulls.length} pulls · ${newCount} new · +${Number(data.total_refund || 0).toLocaleString()} pts refunded`;
+      revealEl.appendChild(summary);
+    }
+    for (const item of summarizeRevealPulls(data.pulls)) {
       const cat = getCat(item.cat_id);
       const card = document.createElement('div');
       card.className = `reveal-card rarity-${item.rarity}`;
@@ -758,6 +810,11 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
       if (item.event_race_lost) {
         badge.className = 'tag tag-bot';
         badge.textContent = `CLAIMED · +${Number(item.refund_points || 2000).toLocaleString()}`;
+      } else if (item.count > 1) {
+        badge.className = item.is_new ? 'tag tag-you' : 'tag tag-bot';
+        badge.textContent = item.is_new
+          ? `NEW! ×${item.count}`
+          : `×${item.count} · +${item.refund_points.toLocaleString()}`;
       } else {
         badge.className = item.is_new ? 'tag tag-you' : 'tag tag-bot';
         badge.textContent = item.is_new ? 'NEW!' : `DUPE +${item.refund_points}`;
@@ -781,12 +838,19 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
         note.textContent = `Claimed by ${data.event_race_loss?.winner_nickname ?? 'another player'}`;
         card.append(badge, cv, nm, rar, note);
       } else {
+        card.append(badge, cv, nm, rar);
+        if (item.is_new && item.refund_points > 0) {
+          const note = document.createElement('span');
+          note.className = 'dex-sub';
+          note.textContent = `dupes +${item.refund_points.toLocaleString()}`;
+          card.appendChild(note);
+        }
         const equipBtn = document.createElement('button');
         equipBtn.type = 'button';
         equipBtn.className = 'btn-dex-equip';
         equipBtn.textContent = 'equip';
         equipBtn.addEventListener('click', () => onEquipCat(cat.id));
-        card.append(badge, cv, nm, rar, equipBtn);
+        card.appendChild(equipBtn);
       }
       revealEl.appendChild(card);
     }
@@ -795,6 +859,7 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
   pull1Btn.addEventListener('click', () => doPull(1));
   pull5Btn.addEventListener('click', () => doPull(5));
+  if (pull100Btn) pull100Btn.addEventListener('click', () => doPull(100));
 
   drawMachine();
 

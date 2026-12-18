@@ -2062,6 +2062,7 @@ body.is-typing .controls-row {
 
 .gacha-actions-row {
   justify-content: center;
+  flex-wrap: wrap;
 }
 
 .gacha-machine.shaking .gacha-machine-canvas {
@@ -2273,6 +2274,15 @@ body.is-typing .controls-row {
   gap: 10px;
   padding-top: 12px;
   border-top: 1.5px dashed var(--border-soft);
+}
+
+.gacha-reveal-summary {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--subtle);
+  text-align: center;
 }
 
 .reveal-card,

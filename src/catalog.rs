@@ -3,6 +3,7 @@ use serde::Serialize;
 
 pub const GACHA_COST_SINGLE: u32 = 150;
 pub const GACHA_COST_FIVE: u32 = 675;
+pub const GACHA_COST_HUNDRED: u32 = 13_500;
 pub const MAX_HOUSE_BONUS_PCT: u32 = 50;
 pub const EVENT_RACE_COMPENSATION_POINTS: u32 = 2_000;
 pub const EVENT_RACE_WINDOW_SECS: i64 = 5;
@@ -630,34 +631,64 @@ pub fn effective_event_rate_bps(event: &EventDef) -> u32 {
     event.rate_bps
 }
 
-pub fn rarity_from_roll_with_event(min_rare: bool, event_bps: u32, r: u32) -> Rarity {
-    if min_rare {
-        if event_bps >= 10_000 || r < event_bps {
-            return Rarity::Event;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MinRarity {
+    Any,
+    Rare,
+    Epic,
+}
+
+pub fn rarity_from_roll_min(min: MinRarity, event_bps: u32, r: u32) -> Rarity {
+    match min {
+        MinRarity::Any => {
+            if r < event_bps {
+                Rarity::Event
+            } else if r < 6499 {
+                Rarity::Common
+            } else if r < 8999 {
+                Rarity::Rare
+            } else if r < 9849 {
+                Rarity::Epic
+            } else if r < 9999 {
+                Rarity::Legendary
+            } else {
+                Rarity::God
+            }
         }
-        let rem = r - event_bps;
-        if rem < 2500 {
-            Rarity::Rare
-        } else if rem < 3350 {
-            Rarity::Epic
-        } else if rem < 3500 {
-            Rarity::Legendary
-        } else {
-            Rarity::God
+        MinRarity::Rare => {
+            if event_bps >= 10_000 || r < event_bps {
+                return Rarity::Event;
+            }
+            let rem = r - event_bps;
+            if rem < 2500 {
+                Rarity::Rare
+            } else if rem < 3350 {
+                Rarity::Epic
+            } else if rem < 3500 {
+                Rarity::Legendary
+            } else {
+                Rarity::God
+            }
         }
-    } else if r < event_bps {
-        Rarity::Event
-    } else if r < 6499 {
-        Rarity::Common
-    } else if r < 8999 {
-        Rarity::Rare
-    } else if r < 9849 {
-        Rarity::Epic
-    } else if r < 9999 {
-        Rarity::Legendary
-    } else {
-        Rarity::God
+        MinRarity::Epic => {
+            if event_bps >= 10_000 || r < event_bps {
+                return Rarity::Event;
+            }
+            let rem = r - event_bps;
+            if rem < 850 {
+                Rarity::Epic
+            } else if rem < 1000 {
+                Rarity::Legendary
+            } else {
+                Rarity::God
+            }
+        }
     }
+}
+
+#[cfg(test)]
+pub fn rarity_from_roll_with_event(min_rare: bool, event_bps: u32, r: u32) -> Rarity {
+    rarity_from_roll_min(if min_rare { MinRarity::Rare } else { MinRarity::Any }, event_bps, r)
 }
 
 #[cfg(test)]
@@ -665,9 +696,14 @@ fn rarity_from_roll(min_rare: bool, r: u32) -> Rarity {
     rarity_from_roll_with_event(min_rare, 0, r)
 }
 
-fn roll_rarity_with_event<R: Rng + ?Sized>(min_rare: bool, event_bps: u32, rng: &mut R) -> Rarity {
-    let total = if min_rare { 3501 + event_bps.min(10_000) } else { 10_000 };
-    rarity_from_roll_with_event(min_rare, event_bps, rng.gen_range(0..total))
+fn roll_rarity_with_event<R: Rng + ?Sized>(min: MinRarity, event_bps: u32, rng: &mut R) -> Rarity {
+    let bps = event_bps.min(10_000);
+    let total = match min {
+        MinRarity::Any => 10_000,
+        MinRarity::Rare => 3501 + bps,
+        MinRarity::Epic => 1001 + bps,
+    };
+    rarity_from_roll_min(min, event_bps, rng.gen_range(0..total))
 }
 
 pub fn roll_gacha_batch_with_event<R: Rng + ?Sized>(
@@ -675,15 +711,34 @@ pub fn roll_gacha_batch_with_event<R: Rng + ?Sized>(
     event: Option<(&'static EventDef, u32)>,
     rng: &mut R,
 ) -> Vec<&'static CatDef> {
-    let mut out = Vec::with_capacity(usize::from(count));
-    let mut has_rare_plus = false;
+    let total_slots = usize::from(count);
+    let (req_rare_plus, req_epic_plus): (usize, usize) = match count {
+        5 => (1, 0),
+        100 => (3, 1), // at least 1 epic+ plus 2 other rare+
+        _ => (0, 0),
+    };
+    let mut out = Vec::with_capacity(total_slots);
+    let mut rare_plus = 0usize;
+    let mut epic_plus = 0usize;
     let mut hit_event = false;
-    for i in 0..count {
-        let guarantee = count == 5 && i == 4 && !has_rare_plus;
+    for i in 0..total_slots {
+        let remaining = total_slots - i;
+        let need_epic = req_epic_plus.saturating_sub(epic_plus);
+        let need_rare = req_rare_plus.saturating_sub(rare_plus);
+        let min = if need_epic >= remaining {
+            MinRarity::Epic
+        } else if need_rare >= remaining {
+            MinRarity::Rare
+        } else {
+            MinRarity::Any
+        };
         let active_bps = if hit_event { 0 } else { event.map_or(0, |(_, bps)| bps) };
-        let rarity = roll_rarity_with_event(guarantee, active_bps, rng);
+        let rarity = roll_rarity_with_event(min, active_bps, rng);
         if rarity != Rarity::Common {
-            has_rare_plus = true;
+            rare_plus += 1;
+            if rarity != Rarity::Rare {
+                epic_plus += 1;
+            }
         }
         if rarity == Rarity::Event {
             hit_event = true;
@@ -705,6 +760,7 @@ pub fn roll_gacha_batch<R: Rng + ?Sized>(count: u8, rng: &mut R) -> Vec<&'static
 pub struct GachaMeta {
     pub cost_single: u32,
     pub cost_five: u32,
+    pub cost_hundred: u32,
     pub rates: GachaRates,
 }
 
@@ -759,6 +815,7 @@ pub fn full_catalog() -> CatalogPayload {
         gacha: GachaMeta {
             cost_single: GACHA_COST_SINGLE,
             cost_five: GACHA_COST_FIVE,
+            cost_hundred: GACHA_COST_HUNDRED,
             rates: gacha_rates_for_bps(None),
         },
     }
@@ -858,5 +915,34 @@ mod tests {
         let batch = roll_gacha_batch_with_event(5, Some((ev, 10_000)), &mut rng);
         assert_eq!(batch.iter().filter(|c| c.rarity == Rarity::Event).count(), 1);
         assert_eq!(batch[0].id, "santa");
+
+        // MinRarity::Epic boundaries (850 Epic / 150 Legendary / 1 God / event_bps Event)
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10, 9), Rarity::Event);
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10, 10), Rarity::Epic);
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10, 859), Rarity::Epic);
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10, 860), Rarity::Legendary);
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10, 1009), Rarity::Legendary);
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10, 1010), Rarity::God);
+        assert_eq!(rarity_from_roll_min(MinRarity::Epic, 10_000, 0), Rarity::Event);
+
+        // Worst-case RNG (always picks 0) proves 100x guarantee: 2 rare+ and 1 epic+
+        struct ZeroRng;
+        impl rand::RngCore for ZeroRng {
+            fn next_u32(&mut self) -> u32 { 0 }
+            fn next_u64(&mut self) -> u64 { 0 }
+            fn fill_bytes(&mut self, dest: &mut [u8]) { dest.fill(0); }
+            fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> { dest.fill(0); Ok(()) }
+        }
+        assert_eq!(full_catalog().gacha.cost_hundred, 13_500);
+        let worst = roll_gacha_batch_with_event(100, None, &mut ZeroRng);
+        assert_eq!(worst.len(), 100);
+        assert_eq!(worst.iter().filter(|c| c.rarity == Rarity::Common).count(), 97);
+        assert_eq!(worst.iter().filter(|c| c.rarity == Rarity::Rare).count(), 2);
+        assert_eq!(worst.iter().filter(|c| c.rarity == Rarity::Epic).count(), 1);
+
+        let worst_ev = roll_gacha_batch_with_event(100, Some((ev, 10_000)), &mut ZeroRng);
+        assert_eq!(worst_ev.iter().filter(|c| c.rarity == Rarity::Event).count(), 1);
+        assert_eq!(worst_ev.iter().filter(|c| c.rarity == Rarity::Rare).count(), 2);
+        assert_eq!(worst_ev.iter().filter(|c| c.rarity != Rarity::Common).count(), 3);
     }
 }

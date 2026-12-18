@@ -83,7 +83,7 @@ test('event rarity applies chromatic glow, santa_hat pixels, and valid CSS rules
 });
 
 test('bestRevealRarity skips lost event pulls and index.html exposes event anchors', async () => {
-  const { bestRevealRarity } = await import('../static/js/gacha.js');
+  const { bestRevealRarity, summarizeRevealPulls } = await import('../static/js/gacha.js');
   assert.equal(bestRevealRarity([{ rarity: 'event', event_race_lost: true }]), 'common');
   assert.equal(
     bestRevealRarity([{ rarity: 'event', event_race_lost: true }, { rarity: 'rare' }]),
@@ -94,8 +94,29 @@ test('bestRevealRarity skips lost event pulls and index.html exposes event ancho
     'event',
   );
 
+  // <= 5 pulls stay ungrouped; > 5 pulls group dupes by cat sorted by rarity, keeping race-loss separate
+  assert.equal(summarizeRevealPulls([{ cat_id: 'mochi', rarity: 'common' }, { cat_id: 'mochi', rarity: 'common' }]).length, 2);
+  const bulk = summarizeRevealPulls([
+    { cat_id: 'mochi', name: 'Mochi', rarity: 'common', is_new: false, refund_points: 35 },
+    { cat_id: 'matcha', name: 'Matcha', rarity: 'rare', is_new: true, refund_points: 0 },
+    { cat_id: 'matcha', name: 'Matcha', rarity: 'rare', is_new: false, refund_points: 65 },
+    { cat_id: 'mochi', name: 'Mochi', rarity: 'common', is_new: false, refund_points: 35 },
+    { cat_id: 'santa', name: 'Santa Cat', rarity: 'event', is_new: false, refund_points: 2000, event_race_lost: true },
+    { cat_id: 'wizard', name: 'Merlin', rarity: 'epic', is_new: false, refund_points: 110 },
+  ]);
+  assert.deepEqual(
+    bulk.map((x) => [x.cat_id, x.count, x.is_new, x.refund_points, Boolean(x.event_race_lost)]),
+    [
+      ['santa', 1, false, 2000, true],
+      ['wizard', 1, false, 110, false],
+      ['matcha', 2, true, 65, false],
+      ['mochi', 2, false, 70, false],
+    ],
+  );
+
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   for (const id of [
+    'id="btn-pull-100"',
     'id="app-event-banner"',
     'id="landing-event-banner"',
     'id="event-dex-panel"',

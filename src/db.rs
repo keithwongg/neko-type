@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::catalog::{
     self, Rarity, EVENT_RACE_COMPENSATION_POINTS, EVENT_RACE_WINDOW_SECS, GACHA_COST_FIVE,
-    GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT,
+    GACHA_COST_HUNDRED, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT,
 };
 
 const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -1314,7 +1314,8 @@ impl Db {
         let cost = match count {
             1 => GACHA_COST_SINGLE,
             5 => GACHA_COST_FIVE,
-            _ => return Err("count must be 1 or 5"),
+            100 => GACHA_COST_HUNDRED,
+            _ => return Err("count must be 1, 5, or 100"),
         };
 
         // 1. Briefly read active event claim status without holding a write transaction.
@@ -3319,6 +3320,15 @@ mod tests {
         );
         let br_cnt: i64 = db_br.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM event_claims", [], |r| r.get(0)).unwrap();
         assert_eq!(br_cnt, 0);
+
+        // 100x pull deducts 13_500 pts, guarantees 2 rare+ & 1 epic+, and rejects invalid count
+        assert_eq!(db_br.pull_gacha(&pb, 10).unwrap_err(), "count must be 1, 5, or 100");
+        db_br.conn.lock().unwrap().execute("UPDATE players SET points = 20000 WHERE id = ?1", params![pb]).unwrap();
+        let r100 = db_br.pull_gacha_inner(&pb, 100, None, 3_100, Some(0), &mut rng, || {}).unwrap();
+        assert_eq!(r100.pulls.len(), 100);
+        assert_eq!(r100.total_points, 20_000 - 13_500 + r100.total_refund);
+        assert!(r100.pulls.iter().filter(|p| !matches!(p.rarity, Rarity::Common | Rarity::Rare)).count() >= 1);
+        assert!(r100.pulls.iter().filter(|p| p.rarity != Rarity::Common).count() >= 3);
 
         // Backup restore guard: conflict skips santa & resets active_cat_id; empty DB re-populates event_claims
         let secret = BackupSecret::from_bytes(b"test-secret".to_vec());
