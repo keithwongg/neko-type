@@ -53,6 +53,7 @@ function makeMockEl(id = '') {
 
 function makeMockCanvas() {
   let fillCalls = 0;
+  const fills = [];
   const ctx = {
     imageSmoothingEnabled: false,
     fillStyle: '',
@@ -62,8 +63,8 @@ function makeMockCanvas() {
     translate() {},
     scale() {},
     rotate() {},
-    clearRect() {},
-    fillRect() { fillCalls += 1; },
+    clearRect() { fills.length = 0; },
+    fillRect(x, y, w, h) { fillCalls += 1; fills.push(`${ctx.fillStyle}@${x},${y},${w},${h}`); },
     drawImage() { fillCalls += 1; },
     createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
     putImageData() { fillCalls += 1; },
@@ -73,6 +74,7 @@ function makeMockCanvas() {
     height: 0,
     getContext: () => ctx,
     ctx,
+    fills,
     getFillCalls: () => fillCalls,
   };
 }
@@ -95,9 +97,22 @@ function installMockDom() {
 }
 
 test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', async () => {
-  const { WEAPONS, ELEMENTS, sanitizeWeapon, drawWeapon, renderWeaponPreview } = await import('../static/js/weapons.js');
+  const { WEAPONS, ELEMENTS, ELEMENT_ORDER, sanitizeWeapon, weaponLabel, drawWeapon, renderWeaponPreview } = await import('../static/js/weapons.js');
   assert.deepEqual(WEAPONS.map((w) => w.id), ['sword', 'staff', 'katana', 'hammer']);
+  assert.deepEqual(ELEMENT_ORDER, ['fire', 'ice', 'earth', 'air']);
   assert.deepEqual(Object.keys(ELEMENTS), ['fire', 'ice', 'earth', 'air']);
+  assert.equal(ELEMENTS.fire.effect, '+1 dmg');
+  assert.equal(ELEMENTS.ice.effect, 'shield');
+  assert.equal(ELEMENTS.earth.effect, '+1 hp');
+  assert.equal(ELEMENTS.air.effect, '+12% wpm');
+
+  const book = WEAPONS.find((w) => w.id === 'staff');
+  assert.equal(book.label, 'Book');
+  assert.equal(book.summary, 'F:+1 dmg · I:shield · E:+1 hp · A:+12% wpm · 4/4:3 dmg');
+  assert.equal(sanitizeWeapon('book'), 'staff');
+  assert.equal(sanitizeWeapon('BOOK'), 'staff');
+  assert.equal(weaponLabel('staff'), 'Book');
+  assert.equal(weaponLabel('book'), 'Book');
   assert.equal(sanitizeWeapon('katana'), 'katana');
   assert.equal(sanitizeWeapon('bogus'), 'sword');
   assert.equal(sanitizeWeapon(undefined), 'sword');
@@ -113,8 +128,15 @@ test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', asy
   const cv = makeMockCanvas();
   drawWeapon(cv.ctx, 'katana', { x: 10, y: 10, flipX: true, angle: 0.4, aura: 'iai', animTime: 1.2 });
   drawWeapon(cv.ctx, 'hammer', { x: 10, y: 10, aura: 'heat2', animTime: 0.5 });
-  drawWeapon(cv.ctx, 'staff', { x: 10, y: 10, element: 'fire', animTime: 0.8 });
-  assert.ok(cv.getFillCalls() > 15);
+  const plainBook = makeMockCanvas();
+  drawWeapon(plainBook.ctx, 'staff', { x: 10, y: 10, element: 'fire', animTime: 0.4 });
+  const surgeBook = makeMockCanvas();
+  drawWeapon(surgeBook.ctx, 'staff', { x: 10, y: 10, element: 'fire', aura: 'surge', animTime: 0.4 });
+  assert.ok(plainBook.fills.some((f) => f.startsWith('#4c2a85@')), 'book sprite draws violet cover');
+  assert.ok(plainBook.fills.some((f) => f.startsWith('#fff6e5@')), 'book sprite draws cream pages');
+  assert.ok(!plainBook.fills.some((f) => f.startsWith('#85522d@')), 'old wooden staff shaft removed');
+  assert.notDeepEqual(surgeBook.fills, plainBook.fills, 'surge aura alters book draw output');
+  assert.ok(cv.getFillCalls() + plainBook.getFillCalls() > 15);
 });
 
 test('PIXEL_FONT covers every glyph used in duel floating combat text', async () => {
@@ -367,10 +389,12 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
   const { WEAPONS } = await import('../static/js/weapons.js');
   const { createDuelArena } = await import('../static/js/duel-arena.js');
 
-  assert.equal(WEAPONS.find((w) => w.id === 'staff').summary, 'hard spell words · 4-orb beam');
+  assert.equal(WEAPONS.find((w) => w.id === 'staff').summary, 'F:+1 dmg · I:shield · E:+1 hp · A:+12% wpm · 4/4:3 dmg');
   assert.equal(WEAPONS.find((w) => w.id === 'katana').summary, '100% parry (Space QTE, ≥30 wpm) → 5 dmg Iai');
 
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('Sword, Book, Katana &amp; Hammer'));
+  assert.equal(html.includes('Sword, Staff, Katana'), false);
   const cardMatch = html.match(/id="duel-mode-card"[\s\S]*?<\/div>\s*<\/div>/);
   assert.ok(cardMatch, 'duel-mode-card should exist');
   assert.equal(cardMatch[0].includes('Sword (100% CRIT)'), false);
