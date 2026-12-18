@@ -1,5 +1,3 @@
-import { ELEMENT_ORDER, ELEMENTS } from './weapons.js';
-
 export function createTypingView(els) {
   const {
     stageEl,
@@ -20,16 +18,10 @@ export function createTypingView(els) {
     resNoteEl,
     resChartEl,
     errorBannerEl,
-    spellOrbStripEl,
   } = els;
 
   let words = [];
   let wordEls = [];
-  let spellTags = [];
-  let bankedOrbSet = new Set();
-  let currentLitOrbs = [];
-  let spellOrbEls = new Map();
-  let spellSummaryEl = null;
   let lineHeight = 0;
   let caretIdleTimer = null;
   let currentActiveIndex = 0;
@@ -98,74 +90,15 @@ export function createTypingView(els) {
     errorBannerEl.hidden = !msg;
   }
 
-  function clearSpellOrbs() {
-    spellTags = [];
-    bankedOrbSet = new Set();
-    currentLitOrbs = [];
-    spellOrbEls = new Map();
-    spellSummaryEl = null;
-    if (spellOrbStripEl) {
-      spellOrbStripEl.replaceChildren();
-      spellOrbStripEl.hidden = true;
-    }
-  }
-
-  function updateSpellOrbs(typed, activeIndex) {
-    if (spellTags.length === 0) {
-      currentLitOrbs = [];
-      return;
-    }
-    const litSet = new Set();
-    for (const tag of spellTags) {
-      const target = words[tag.index];
-      const matched = target !== undefined
-        && tag.index <= activeIndex
-        && (typed[tag.index] ?? '') === target;
-      if (matched) litSet.add(tag.element);
-    }
-    currentLitOrbs = ELEMENT_ORDER.filter((id) => litSet.has(id));
-    if (!spellOrbStripEl) return;
-    let total = 0;
-    for (const id of ELEMENT_ORDER) {
-      const isBanked = bankedOrbSet.has(id);
-      const isLit = isBanked || litSet.has(id);
-      if (isLit) total += 1;
-      const orbEl = spellOrbEls.get(id);
-      if (orbEl) {
-        orbEl.classList.toggle('is-banked', isBanked);
-        orbEl.classList.toggle('is-lit', isLit);
-      }
-    }
-    if (spellSummaryEl) {
-      const hasFire = bankedOrbSet.has('fire') || litSet.has('fire');
-      spellSummaryEl.textContent = total >= 4
-        ? '4/4 SURGE READY!'
-        : `${total}/4 · ${hasFire ? '2 dmg' : '1 dmg'}`;
-    }
-  }
-
-  function renderWords(wordList, spellElements = null, bankedOrbs = null) {
+  function renderWords(wordList) {
     words = wordList;
     wordEls = [];
     wordsInnerEl.style.transform = 'translate3d(0, 0, 0)';
-
-    const tagMap = new Map();
-    const validTags = Array.isArray(spellElements)
-      ? spellElements.filter((t) => t && ELEMENTS[t.element] && Number.isInteger(t.index))
-      : [];
-    for (const t of validTags) tagMap.set(t.index, t.element);
 
     const frag = document.createDocumentFragment();
     for (let i = 0; i < words.length; i++) {
       const wEl = document.createElement('span');
       wEl.className = 'word';
-      const elKey = tagMap.get(i);
-      if (elKey) {
-        const meta = ELEMENTS[elKey];
-        wEl.classList.add('word-el', `word-el-${elKey}`);
-        wEl.dataset.el = meta.code;
-        wEl.setAttribute('data-el', meta.code);
-      }
       const w = words[i];
       for (let j = 0; j < w.length; j++) {
         const ch = document.createElement('span');
@@ -177,33 +110,6 @@ export function createTypingView(els) {
       frag.appendChild(wEl);
     }
     wordsInnerEl.replaceChildren(frag);
-
-    if (validTags.length > 0) {
-      spellTags = validTags;
-      bankedOrbSet = new Set(
-        Array.isArray(bankedOrbs) ? bankedOrbs.filter((id) => typeof id === 'string' && ELEMENTS[id]) : [],
-      );
-      spellOrbEls = new Map();
-      if (spellOrbStripEl) {
-        spellOrbStripEl.replaceChildren();
-        for (const id of ELEMENT_ORDER) {
-          const meta = ELEMENTS[id];
-          const orb = document.createElement('span');
-          orb.className = `spell-orb spell-orb-${id}`;
-          orb.textContent = `${meta.code} ${meta.effect}`;
-          spellOrbEls.set(id, orb);
-          spellOrbStripEl.appendChild(orb);
-        }
-        const sum = document.createElement('span');
-        sum.className = 'spell-orb-summary';
-        spellSummaryEl = sum;
-        spellOrbStripEl.appendChild(sum);
-        spellOrbStripEl.hidden = false;
-      }
-      updateSpellOrbs([], 0);
-    } else {
-      clearSpellOrbs();
-    }
 
     measureLineHeight();
     currentActiveIndex = 0;
@@ -329,7 +235,6 @@ export function createTypingView(els) {
     }
     const activeTyped = snap.typed[snap.activeIndex] ?? '';
     updateCaret(snap.activeIndex, activeTyped.length, snap.status === 'running');
-    updateSpellOrbs(snap.typed, snap.activeIndex);
     updateHud(snap);
   }
 
@@ -423,7 +328,5 @@ export function createTypingView(els) {
     setFocused,
     showTypingView,
     showResults,
-    clearSpellOrbs,
-    getLitSpellElements: () => [...currentLitOrbs],
   };
 }

@@ -180,7 +180,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   let practiceConfig = null; // { weapon, dummyWpm } | null
   const pingCooldownUntil = new Map();
   const pingCooldownTimers = new Map();
-  const weaponButtons = [];
+  const weaponPickers = new Map(); // container -> { buttons, infos }
 
   nameInput.value = profile.name;
   if (pingBannerEl) pingBannerEl.hidden = true;
@@ -209,28 +209,35 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     return Boolean(getLocalRacer(state)?.spectating);
   }
 
+  const WEAPON_INFO_ICON_SVG = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+
   function promptForLocal(state) {
-    const me = getLocalRacer(state);
-    if (state.race_style === 'duel' && me?.weapon === 'staff' && state.spell_words?.length > 0) {
-      return {
-        words: state.spell_words,
-        quoteSource: '',
-        spellElements: state.spell_elements || [],
-        bankedOrbs: Array.isArray(me?.orbs) ? me.orbs : [],
-      };
-    }
     return {
       words: state.words || [],
       quoteSource: state.quote_source || '',
-      spellElements: null,
-      bankedOrbs: null,
     };
+  }
+
+  function closeWeaponInfos(except = null) {
+    for (const { infos } of weaponPickers.values()) {
+      for (const { info, btn } of infos) {
+        if (info === except) continue;
+        info.classList.remove('is-open');
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    }
   }
 
   function buildWeaponCards(container) {
     if (!container) return;
     container.replaceChildren();
+    const prefix = container.id || 'weapons';
+    const buttons = [];
+    const infos = [];
     for (const w of WEAPONS) {
+      const wrap = document.createElement('div');
+      wrap.className = 'weapon-card-wrap';
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'weapon-card';
@@ -251,20 +258,56 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
       btn.append(cv, title, sub);
       btn.addEventListener('click', () => selectWeapon(w.id));
-      container.appendChild(btn);
-      weaponButtons.push(btn);
+
+      const tipId = `${prefix}-tip-${w.id}`;
+      const info = document.createElement('div');
+      info.className = 'weapon-card-info';
+
+      const infoBtn = document.createElement('button');
+      infoBtn.type = 'button';
+      infoBtn.className = 'card-info-btn weapon-info-btn';
+      infoBtn.setAttribute('aria-label', `How to use ${w.label}`);
+      infoBtn.setAttribute('aria-expanded', 'false');
+      infoBtn.setAttribute('aria-controls', tipId);
+      infoBtn.setAttribute('aria-describedby', tipId);
+      infoBtn.innerHTML = WEAPON_INFO_ICON_SVG;
+      infoBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = !info.classList.contains('is-open');
+        closeWeaponInfos(info);
+        info.classList.toggle('is-open', next);
+        infoBtn.setAttribute('aria-expanded', String(next));
+      });
+
+      const tip = document.createElement('p');
+      tip.id = tipId;
+      tip.className = 'weapon-card-tip';
+      tip.setAttribute('role', 'tooltip');
+      const strong = document.createElement('strong');
+      strong.textContent = `${w.label}:`;
+      tip.append(strong, ` ${w.description}`);
+
+      info.append(infoBtn, tip);
+      wrap.append(btn, info);
+      container.appendChild(wrap);
+      buttons.push(btn);
+      infos.push({ info, btn: infoBtn });
     }
+    weaponPickers.set(container, { buttons, infos });
   }
 
   function syncWeaponSelectionUI() {
-    for (const btn of weaponButtons) {
-      const selected = btn.dataset.weaponId === profile.weapon;
-      btn.classList.toggle('selected', selected);
-      btn.setAttribute('aria-pressed', String(selected));
+    for (const { buttons } of weaponPickers.values()) {
+      for (const btn of buttons) {
+        const selected = btn.dataset.weaponId === profile.weapon;
+        btn.classList.toggle('selected', selected);
+        btn.setAttribute('aria-pressed', String(selected));
+      }
     }
   }
 
   function selectWeapon(weaponId) {
+    closeWeaponInfos();
     profile.weapon = sanitizeWeapon(weaponId);
     persistProfile();
     syncWeaponSelectionUI();
@@ -472,6 +515,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   }
 
   function showSubView(view, style = activeRaceStyle) {
+    closeWeaponInfos();
     modeHubEl.hidden = view !== 'mode';
     entryEl.hidden = view !== 'entry';
     waitingEl.hidden = view !== 'waiting';
@@ -765,7 +809,6 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         racing: isRacing,
         round: state.round || 1,
         maxChars: wordsCharCount(state.words),
-        spellMaxChars: state.spell_words?.length ? wordsCharCount(state.spell_words) : 0,
       });
     } else if (state.race_style === 'track') {
       ovalBattleTrack.setBattleState({ racers: activeRacers, youId, racing: isRacing });
@@ -799,7 +842,6 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         if (state.race_style === 'duel') {
           if ((state.round || 1) === 1) duelArena.reset();
           else duelArena.clearBanner();
-          duelArena.setLocalOrbs([]);
         }
       }
       return { key, spectating: true };
@@ -812,9 +854,8 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       if (state.race_style === 'duel') {
         if ((state.round || 1) === 1) duelArena.reset();
         else duelArena.clearBanner();
-        duelArena.setLocalOrbs([]);
       }
-      typingHost.prepareBattleWords(prompt.words, state.duration_secs, prompt.quoteSource, prompt.spellElements, prompt.bankedOrbs);
+      typingHost.prepareBattleWords(prompt.words, state.duration_secs, prompt.quoteSource);
     }
     return { key, spectating: false };
   }
@@ -858,11 +899,10 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
 
     typingHost.startBattleTyping({
-      onProgress({ trackChars, liveWpm, litOrbs }) {
+      onProgress({ trackChars, liveWpm }) {
         lastProgress = { trackChars, liveWpm };
         if (activeRaceStyle === 'duel') {
           duelArena.setLocalProgress({ trackChars, liveWpm });
-          if (Array.isArray(litOrbs)) duelArena.setLocalOrbs(litOrbs);
         } else if (activeRaceStyle === 'track') {
           ovalBattleTrack.setLocalProgress({ trackChars, liveWpm });
         } else {
@@ -1175,6 +1215,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     clearPingCooldowns();
     hidePingBanner();
     clearParryQte();
+    closeWeaponInfos();
     if (spectateBannerEl) spectateBannerEl.hidden = true;
     lastLoadedWordsKey = '';
     lastStartedRaceKey = '';
@@ -1352,6 +1393,14 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   syncStyleSelectionUI();
 
   document.addEventListener('keydown', onParryKeydown);
+  document.addEventListener('click', (e) => {
+    if (!e.target?.closest?.('.weapon-card-info')) closeWeaponInfos();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeWeaponInfos();
+    if (document.activeElement?.classList?.contains?.('weapon-info-btn')) document.activeElement.blur();
+  });
   if (duelStageEl) {
     duelStageEl.addEventListener('pointerdown', () => {
       if (activeParryQte?.isDefender) trySendParryPress();

@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-function makeMockEl(id = '') {
+function makeMockEl(id = '', tagName = 'DIV') {
   const listeners = new Map();
   const classes = new Set();
   const attrs = new Map();
-  return {
+  const el = {
     id,
+    tagName: tagName.toUpperCase(),
+    parentElement: null,
     hidden: false,
     disabled: false,
     value: '',
@@ -20,6 +22,14 @@ function makeMockEl(id = '') {
     style: {},
     children: [],
     childElementCount: 0,
+    blurred: false,
+    get className() { return [...classes].join(' '); },
+    set className(v) {
+      classes.clear();
+      for (const c of String(v || '').split(/\s+/)) {
+        if (c) classes.add(c);
+      }
+    },
     classList: {
       toggle(c, force) {
         if (force === undefined) {
@@ -38,17 +48,40 @@ function makeMockEl(id = '') {
       if (!listeners.has(ev)) listeners.set(ev, []);
       listeners.get(ev).push(fn);
     },
-    click() {
-      for (const fn of listeners.get('click') || []) fn({ stopPropagation() {} });
+    click(extra = {}) {
+      for (const fn of listeners.get('click') || []) fn({ target: this, stopPropagation() {}, ...extra });
     },
     dispatch(ev, payload = {}) {
       for (const fn of listeners.get(ev) || []) fn(payload);
     },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (sel.startsWith('.') ? cur.classList?.contains(sel.slice(1)) : cur.tagName === sel.toUpperCase()) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    blur() {
+      this.blurred = true;
+      if (globalThis.document?.activeElement === this) globalThis.document.activeElement = null;
+    },
     remove() {},
     insertAdjacentHTML() {},
     replaceChildren() { this.children = []; this.childElementCount = 0; },
-    append(...xs) { this.children.push(...xs); this.childElementCount = this.children.length; },
-    appendChild(x) { this.children.push(x); this.childElementCount = this.children.length; return x; },
+    append(...xs) {
+      for (const x of xs) {
+        if (x && typeof x === 'object') x.parentElement = this;
+        this.children.push(x);
+      }
+      this.childElementCount = this.children.length;
+    },
+    appendChild(x) {
+      if (x && typeof x === 'object') x.parentElement = this;
+      this.children.push(x);
+      this.childElementCount = this.children.length;
+      return x;
+    },
     querySelectorAll() { return []; },
     getContext() {
       return {
@@ -62,6 +95,7 @@ function makeMockEl(id = '') {
       };
     },
   };
+  return el;
 }
 
 function setupBattleEnv(initialPath) {
@@ -111,12 +145,15 @@ function setupBattleEnv(initialPath) {
       if (!docListeners.has(ev)) docListeners.set(ev, []);
       docListeners.get(ev).push(fn);
     },
-    createElement: () => makeMockEl(),
+    createElement: (tag = 'div') => makeMockEl('', tag),
   };
   const dispatchDocKey = (event) => {
     for (const fn of docListeners.get('keydown') || []) fn(event);
   };
-  return { getEl, location, getSocket: () => lastSocket, dispatchDocKey };
+  const dispatchDocClick = (target) => {
+    for (const fn of docListeners.get('click') || []) fn({ target });
+  };
+  return { getEl, location, getSocket: () => lastSocket, dispatchDocKey, dispatchDocClick };
 }
 
 test('failed /room/CODE invite returns user to 1v1/Many mode hub with room-code input and resets URL', async () => {
@@ -299,10 +336,10 @@ test('spectator hides typing section, shows spectate banner, and does not submit
   }
 });
 
-test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of short quote words', async () => {
-  const env = setupBattleEnv('/room/MAGE01');
+test('Bow fighter uses standard short words, displays Bow in roster, and weapon info buttons toggle without selecting', async () => {
+  const env = setupBattleEnv('/room/ARCH01');
   const { createBattleController } = await import('../static/js/battle.js');
-  const fs = await import('node:fs');
+  const { WEAPONS } = await import('../static/js/weapons.js');
   const calls = [];
   let activeCallbacks = null;
   const battle = createBattleController({
@@ -317,70 +354,168 @@ test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of 
     onProfileRefresh() {},
     onBackToPlay() {},
   });
-  battle.enter({ durationSecs: 10, roomCode: 'MAGE01' });
-  const sock = env.getSocket();
-  sock.emit('open');
-  sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
-  const baseState = {
-    type: 'room_state',
-    code: 'MAGE01',
-    is_public: false,
-    duration_secs: 10,
-    race_style: 'duel',
-    phase: 'countdown',
-    host_id: 'p1',
-    wait_remaining_ms: 0,
-    countdown_secs: 3,
-    round: 1,
-    quote_source: 'Book',
-    words: ['quote', 'one'],
-    spell_words: ['alchemy', 'ember'],
-    spell_elements: [{ index: 1, element: 'fire' }],
-    racers: [
-      { id: 'p1', name: 'Mage', cat_id: 'mochi', is_bot: false, weapon: 'staff', orbs: ['earth', 'air'], shield: 1, ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
-      { id: 'p2', name: 'Blade', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
-    ],
+  const walk = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    out.push(node);
+    for (const c of node.children || []) walk(c, out);
+    return out;
   };
-  sock.emit('message', { data: JSON.stringify({ ...baseState, phase: 'waiting', round: 0 }) });
-  const rosterHtml = env.getEl('battle-roster').children
-    .flatMap((card) => card.children)
-    .flatMap((meta) => meta.children)
-    .map((el) => el.innerHTML || '')
-    .join(' ');
-  assert.ok(rosterHtml.includes('<em class="tag tag-weapon">Book</em>'), `expected Book tag in roster, got: ${rosterHtml}`);
-  assert.equal(rosterHtml.includes('>staff<'), false, 'waiting room roster must not leak internal staff label');
+  const textOf = (node) => (typeof node === 'string'
+    ? node
+    : (node.textContent || (node.children || []).map(textOf).join('')));
 
-  sock.emit('message', { data: JSON.stringify(baseState) });
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0][0], ['alchemy', 'ember']);
-  assert.equal(calls[0][2], '');
-  assert.deepEqual(calls[0][3], [{ index: 1, element: 'fire' }]);
-  assert.deepEqual(calls[0][4], ['earth', 'air']);
-
-  sock.emit('message', { data: JSON.stringify({ ...baseState, phase: 'racing' }) });
-  assert.ok(activeCallbacks && typeof activeCallbacks.onProgress === 'function');
-  activeCallbacks.onProgress({ trackChars: 12, liveWpm: 60, remainingSecs: 8, litOrbs: ['fire'] });
-
-  // Switch local weapon to sword on next round -> bankedOrbs is null
-  sock.emit('message', {
-    data: JSON.stringify({
-      ...baseState,
-      round: 2,
-      words: ['next', 'round'],
+  try {
+    battle.renderWeaponPicker(env.getEl('train-weapon-grid'));
+    battle.renderWeaponPicker(env.getEl('train-weapon-grid'));
+    battle.enter({ durationSecs: 10, roomCode: 'ARCH01' });
+    const sock = env.getSocket();
+    sock.emit('open');
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
+    const baseState = {
+      type: 'room_state',
+      code: 'ARCH01',
+      is_public: false,
+      duration_secs: 10,
+      race_style: 'duel',
+      phase: 'countdown',
+      host_id: 'p1',
+      wait_remaining_ms: 0,
+      countdown_secs: 3,
+      round: 1,
+      quote_source: 'Book',
+      words: ['quote', 'one'],
       racers: [
-        { id: 'p1', name: 'Mage', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
-        baseState.racers[1],
+        { id: 'p1', name: 'Archer', cat_id: 'mochi', is_bot: false, weapon: 'bow', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        { id: 'p2', name: 'Blade', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
       ],
-    }),
-  });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1][4], null);
-  battle.exit();
+    };
+    const readRosterHtml = () => env.getEl('battle-roster').children
+      .flatMap((card) => card.children)
+      .flatMap((meta) => meta.children)
+      .map((el) => el.innerHTML || '')
+      .join(' ');
+
+    sock.emit('message', { data: JSON.stringify({ ...baseState, phase: 'waiting', round: 0 }) });
+    assert.ok(readRosterHtml().includes('<em class="tag tag-weapon">Bow</em>'));
+
+    // Legacy 'staff' weapon id also displays Bow and never leaks raw 'staff'
+    sock.emit('message', {
+      data: JSON.stringify({
+        ...baseState,
+        phase: 'waiting',
+        round: 0,
+        racers: [{ ...baseState.racers[0], weapon: 'staff' }, baseState.racers[1]],
+      }),
+    });
+    const legacyRosterHtml = readRosterHtml();
+    assert.ok(legacyRosterHtml.includes('<em class="tag tag-weapon">Bow</em>'));
+    assert.equal(legacyRosterHtml.includes('>staff<'), false);
+
+    // Inspect all 3 weapon grids for 4 non-nested info buttons and unique tooltip IDs
+    const seenTipIds = new Set();
+    for (const gridId of ['entry-weapon-grid', 'wait-weapon-grid', 'train-weapon-grid']) {
+      const nodes = walk(env.getEl(gridId));
+      const infoBtns = nodes.filter((n) => n.classList.contains('weapon-info-btn'));
+      assert.equal(infoBtns.length, 4, `expected 4 info buttons in #${gridId}`);
+      for (let i = 0; i < WEAPONS.length; i += 1) {
+        const w = WEAPONS[i];
+        const btn = infoBtns[i];
+        assert.equal(btn.closest('.weapon-card'), null, 'info button must not be nested inside .weapon-card');
+        assert.equal(btn.getAttribute('aria-expanded'), 'false');
+        const tipId = btn.getAttribute('aria-controls');
+        assert.ok(tipId && !seenTipIds.has(tipId), `duplicate or empty tip id ${tipId}`);
+        seenTipIds.add(tipId);
+        assert.equal(btn.getAttribute('aria-describedby'), tipId);
+        const tip = nodes.find((n) => n.id === tipId);
+        assert.ok(tip, `missing tooltip #${tipId}`);
+        assert.equal(tip.getAttribute('role'), 'tooltip');
+        assert.ok(textOf(tip).includes(w.description), `tooltip #${tipId} missing description`);
+      }
+    }
+    assert.equal(seenTipIds.size, 12);
+
+    const waitNodes = walk(env.getEl('wait-weapon-grid'));
+    const infoBtns = waitNodes.filter((n) => n.classList.contains('weapon-info-btn'));
+    const cards = waitNodes.filter((n) => n.classList.contains('weapon-card'));
+    const [swordBtn, bowBtn, katanaBtn] = infoBtns;
+    const bowInfo = bowBtn.closest('.weapon-card-info');
+    const katanaInfo = katanaBtn.closest('.weapon-card-info');
+    const swordCard = cards[0];
+    const bowCard = cards[1];
+    const katanaCard = cards[2];
+    assert.ok(swordBtn && bowInfo && katanaInfo);
+
+    // Start from Sword selected (server waiting state above had Bow/'staff' equipped)
+    swordCard.click();
+    assert.equal(swordCard.classList.contains('selected'), true);
+    assert.equal(bowCard.classList.contains('selected'), false);
+
+    sock.sent.length = 0;
+    let stopped = false;
+    bowBtn.click({ stopPropagation() { stopped = true; } });
+    assert.equal(stopped, true);
+    assert.equal(bowInfo.classList.contains('is-open'), true);
+    assert.equal(bowBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(bowCard.classList.contains('selected'), false);
+    assert.equal(swordCard.classList.contains('selected'), true);
+    assert.equal(sock.sent.filter((m) => m.type === 'set_weapon').length, 0);
+
+    // Opening Katana closes Bow
+    katanaBtn.click();
+    assert.equal(katanaInfo.classList.contains('is-open'), true);
+    assert.equal(katanaBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(bowInfo.classList.contains('is-open'), false);
+    assert.equal(bowBtn.getAttribute('aria-expanded'), 'false');
+
+    // Escape closes and blurs focused info button
+    document.activeElement = katanaBtn;
+    env.dispatchDocKey({ key: 'Escape' });
+    assert.equal(katanaInfo.classList.contains('is-open'), false);
+    assert.equal(katanaBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(katanaBtn.blurred, true);
+
+    // Inside click keeps open; outside click closes
+    bowBtn.click();
+    env.dispatchDocClick(bowBtn);
+    assert.equal(bowInfo.classList.contains('is-open'), true);
+    env.dispatchDocClick(env.getEl('battle-root'));
+    assert.equal(bowInfo.classList.contains('is-open'), false);
+
+    // Selecting a weapon closes open tip
+    bowBtn.click();
+    katanaCard.click();
+    assert.equal(bowInfo.classList.contains('is-open'), false);
+    assert.deepEqual(sock.sent.filter((m) => m.type === 'set_weapon'), [{ type: 'set_weapon', weapon: 'katana' }]);
+
+    // Transitioning to countdown closes open tip and loads standard 3-arg short quote words
+    bowBtn.click();
+    sock.emit('message', { data: JSON.stringify(baseState) });
+    assert.equal(bowInfo.classList.contains('is-open'), false);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], [['quote', 'one'], 10, 'Book']);
+
+    sock.emit('message', { data: JSON.stringify({ ...baseState, phase: 'racing' }) });
+    assert.ok(activeCallbacks && typeof activeCallbacks.onProgress === 'function');
+    activeCallbacks.onProgress({ trackChars: 12, liveWpm: 60, remainingSecs: 8 });
+
+    // Exiting battle closes open tip
+    bowBtn.click();
+    battle.exit();
+    assert.equal(bowInfo.classList.contains('is-open'), false);
+  } finally {
+    battle.exit();
+  }
+
+  const cssSrc = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  assert.ok(cssSrc.includes('.weapon-card-tip'));
+  assert.ok(cssSrc.includes('.weapon-card-wrap'));
+  assert.equal(cssSrc.includes('.spell-orb'), false);
+  assert.equal(cssSrc.includes('.word-el'), false);
 
   const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
-  assert.ok(appSrc.includes('prepareBattleWords(words, dur, quoteSource = \'\', spellElements = null, bankedOrbs = null)'));
-  assert.ok(appSrc.includes('view.renderWords(words, spellElements, bankedOrbs)'));
-  assert.equal(appSrc.split('litOrbs: view.getLitSpellElements()').length - 1, 2);
+  assert.equal(appSrc.includes('spellOrbStripEl'), false);
+  assert.equal(appSrc.includes('clearSpellOrbs'), false);
+  assert.equal(appSrc.includes('getLitSpellElements'), false);
 });
 
 test('host promotion during finished phase reveals rematch button for new host', async () => {
@@ -475,7 +610,6 @@ test('duel_parry_qte ignores repeat and <250ms stray space, sends once, and clea
         attacker_id: 'p2',
         defender_id: 'p1',
         attacker_weapon: 'sword',
-        lit_elements: [],
         delay_ms: 800,
         window_ms: 500,
       }),
@@ -509,7 +643,7 @@ test('duel_parry_qte ignores repeat and <250ms stray space, sends once, and clea
     sock.emit('message', {
       data: JSON.stringify({
         type: 'duel_parry_qte', round: 3, attacker_id: 'p1', defender_id: 'p2',
-        attacker_weapon: 'sword', lit_elements: [], delay_ms: 700, window_ms: 500,
+        attacker_weapon: 'sword', delay_ms: 700, window_ms: 500,
       }),
     });
     fakeNow = 2500;
@@ -521,7 +655,7 @@ test('duel_parry_qte ignores repeat and <250ms stray space, sends once, and clea
     sock.emit('message', {
       data: JSON.stringify({
         type: 'duel_parry_qte', round: 4, attacker_id: 'p2', defender_id: 'p1',
-        attacker_weapon: 'sword', lit_elements: [], delay_ms: 700, window_ms: 500,
+        attacker_weapon: 'sword', delay_ms: 700, window_ms: 500,
       }),
     });
     sock.emit('message', {
@@ -656,7 +790,7 @@ test('duel_round_result after duel_parry_qte immediately renders parry impact in
     sock.emit('message', {
       data: JSON.stringify({
         type: 'duel_parry_qte', round: 1, attacker_id: 'b2', defender_id: 'p1',
-        attacker_weapon: 'sword', lit_elements: [], delay_ms: 800, window_ms: 500,
+        attacker_weapon: 'sword', delay_ms: 800, window_ms: 500,
       }),
     });
     let now = 0;

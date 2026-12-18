@@ -867,75 +867,6 @@ body.is-typing .topbar {
   background: var(--word-error-bg);
 }
 
-.word-el {
-  padding: 0 2px;
-  border-bottom: 2.5px solid var(--el-color, var(--accent));
-  background: var(--el-bg, var(--accent-soft));
-}
-
-.word-el::before {
-  content: attr(data-el);
-  position: absolute;
-  top: 1px;
-  right: 2px;
-  font-size: 0.52rem;
-  font-weight: 800;
-  line-height: 1.1;
-  padding: 0 3px;
-  border-radius: 3px;
-  background: var(--el-color, var(--accent));
-  color: #1b1124;
-  pointer-events: none;
-}
-
-.word-el-fire { --el-color: #ff5d3a; --el-bg: rgba(255, 93, 58, 0.14); }
-.word-el-ice { --el-color: #2cb8ff; --el-bg: rgba(44, 184, 255, 0.14); }
-.word-el-earth { --el-color: #45b854; --el-bg: rgba(69, 184, 84, 0.14); }
-.word-el-air { --el-color: #e0a11b; --el-bg: rgba(240, 180, 41, 0.16); }
-
-html.cb-mode .word-el {
-  border-bottom-style: double;
-  border-bottom-width: 3px;
-}
-
-.spell-orb-strip {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.spell-orb {
-  font-size: 0.72rem;
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1.5px dashed var(--border-soft);
-  background: var(--bg);
-  color: var(--muted);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-
-.spell-orb.is-lit {
-  border-style: solid;
-  border-color: var(--border);
-  color: #1b1124;
-  box-shadow: 1.5px 1.5px 0 var(--shadow);
-}
-
-.spell-orb-fire.is-lit { background: #ff7a5c; }
-.spell-orb-ice.is-lit { background: #5ccbff; }
-.spell-orb-earth.is-lit { background: #6ad476; }
-.spell-orb-air.is-lit { background: #ffd15c; }
-
-.spell-orb-summary {
-  margin-left: auto;
-  font-size: 0.74rem;
-  font-weight: 800;
-  color: var(--accent);
-}
-
 .ch {
   color: var(--muted);
   border-radius: 3px;
@@ -1497,12 +1428,21 @@ body.is-typing .controls-row {
 }
 
 .weapon-picker-grid {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
+.weapon-card-wrap {
+  display: grid;
+  grid-template: 1fr / 1fr;
+}
+
 .weapon-card {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
   font: inherit;
   background: var(--bg);
   color: var(--text);
@@ -1554,6 +1494,73 @@ body.is-typing .controls-row {
 .weapon-picker-grid-compact .weapon-preview-canvas {
   width: 26px;
   height: 26px;
+}
+
+.weapon-card-info {
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: end;
+  margin: 4px 4px 0 0;
+  z-index: 2;
+  position: static;
+}
+
+.weapon-info-btn {
+  width: 20px;
+  height: 20px;
+  box-shadow: 1.5px 1.5px 0 var(--shadow);
+}
+
+.weapon-info-btn .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.weapon-card-info.is-open .card-info-btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.weapon-card-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 25;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 3px 3px 0 var(--shadow);
+  font-size: 0.78rem;
+  line-height: 1.48;
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
+}
+
+.weapon-card-info.is-open .weapon-card-tip,
+.weapon-info-btn:focus-visible + .weapon-card-tip {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 0s;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .weapon-card-info:hover .weapon-card-tip {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+    transition: opacity 120ms ease, transform 120ms ease, visibility 0s;
+  }
 }
 
 .ping-banner {
