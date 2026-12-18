@@ -590,7 +590,7 @@ export function createStealthController(opts) {
       && !e.altKey
       && !e.ctrlKey
       && !e.metaKey
-      && document.activeElement === inputEl
+      && (document.activeElement === inputEl || !shellEl.contains(document.activeElement))
     ) {
       e.preventDefault();
       refs.restartBtn?.focus();

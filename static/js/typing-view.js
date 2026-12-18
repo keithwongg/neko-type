@@ -169,8 +169,13 @@ export function createTypingView(els) {
   function updateCaret(activeIndex, typedLen, activelyTyping = true) {
     currentActiveIndex = activeIndex;
     currentTypedLen = typedLen;
-    const wEl = wordEls[activeIndex];
-    if (!wEl) return;
+    if (wordEls.length === 0) return;
+    let wEl = wordEls[activeIndex];
+    if (!wEl) {
+      if (activeIndex < wordEls.length) return;
+      wEl = wordEls[wordEls.length - 1];
+      typedLen = wEl.children.length;
+    }
 
     const baseRect = wordsInnerEl.getBoundingClientRect();
     let x;

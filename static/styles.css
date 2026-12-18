@@ -84,10 +84,25 @@ html.dark-mode {
 }
 
 html.dark-mode .btn-primary,
-html.dark-mode .nav-play-btn,
+html.dark-mode .nav-play-btn:not(.active),
 html.dark-mode .mode-pill.active,
-html.dark-mode .btn-dex-equip:hover:not(:disabled) {
+html.dark-mode .btn-dex-equip:hover:not(:disabled),
+html.dark-mode .guide-pill.active,
+html.dark-mode .tag-you,
+html.dark-mode .trail-num-badge,
+html.dark-mode .track-lap-pill.is-you,
+html.dark-mode .race-wrap-beach .race-lane-label.is-you,
+html.dark-mode #btn-house-edit.active {
   color: #19130f;
+}
+
+html.dark-mode .landing-topbar,
+html.dark-mode .landing-centerpiece,
+html.dark-mode .landing-scroll-cue,
+html.dark-mode .track-badge,
+html.dark-mode .track-lap-pill:not(.is-you) {
+  background: rgba(37, 29, 23, 0.92);
+  color: var(--text);
 }
 
 html.dark-mode .dark-pill.active {
@@ -156,8 +171,23 @@ html.dark-mode.cb-mode {
 html.dark-mode.cb-mode .btn-primary,
 html.dark-mode.cb-mode .nav-play-btn,
 html.dark-mode.cb-mode .mode-pill.active,
-html.dark-mode.cb-mode .btn-dex-equip:hover:not(:disabled) {
+html.dark-mode.cb-mode .btn-dex-equip:hover:not(:disabled),
+html.dark-mode.cb-mode .guide-pill.active,
+html.dark-mode.cb-mode .tag-you,
+html.dark-mode.cb-mode .trail-num-badge,
+html.dark-mode.cb-mode .track-lap-pill.is-you,
+html.dark-mode.cb-mode .race-wrap-beach .race-lane-label.is-you,
+html.dark-mode.cb-mode #btn-house-edit.active {
   color: #10131a;
+}
+
+html.dark-mode.cb-mode .landing-topbar,
+html.dark-mode.cb-mode .landing-centerpiece,
+html.dark-mode.cb-mode .landing-scroll-cue,
+html.dark-mode.cb-mode .track-badge,
+html.dark-mode.cb-mode .track-lap-pill:not(.is-you) {
+  background: rgba(24, 28, 36, 0.94);
+  color: var(--text);
 }
 
 html.dark-mode.cb-mode .cb-pill.active {

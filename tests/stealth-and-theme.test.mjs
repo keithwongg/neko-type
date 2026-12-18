@@ -668,3 +668,181 @@ test('app.js wires stealth controller, Alt+Shift+S, scene guards, reload restora
     'stealth must be instantiated before applyCbMode boot call',
   );
 });
+
+test('styles.css overrides translucent light surfaces and all filled accent/points badges in dark modes', () => {
+  const css = fs.readFileSync('static/styles.css', 'utf8');
+  assertBalancedBraces(css, 'static/styles.css');
+
+  // Critical 1: translucent light surfaces must switch to dark surface + var(--text)
+  for (const sel of [
+    'html.dark-mode .landing-topbar',
+    'html.dark-mode .landing-centerpiece',
+    'html.dark-mode .landing-scroll-cue',
+    'html.dark-mode .track-badge',
+    'html.dark-mode .track-lap-pill:not(.is-you)',
+    'html.dark-mode.cb-mode .landing-topbar',
+    'html.dark-mode.cb-mode .landing-centerpiece',
+    'html.dark-mode.cb-mode .landing-scroll-cue',
+    'html.dark-mode.cb-mode .track-badge',
+    'html.dark-mode.cb-mode .track-lap-pill:not(.is-you)',
+  ]) {
+    assert.ok(css.includes(sel), `missing dark translucent override: ${sel}`);
+  }
+  assert.match(css, /html\.dark-mode \.landing-topbar[\s\S]*?rgba\(\s*37\s*,\s*29\s*,\s*23/i);
+  assert.match(css, /html\.dark-mode\.cb-mode \.landing-topbar[\s\S]*?rgba\(\s*24\s*,\s*28\s*,\s*36/i);
+
+  // Critical 2: .nav-play-btn must not clobber .active in html.dark-mode, and all filled badges get dark ink
+  assert.ok(css.includes('html.dark-mode .nav-play-btn:not(.active)'), 'dark .nav-play-btn must exclude .active');
+  assert.ok(!/html\.dark-mode \.nav-play-btn[,\s\{]/.test(css), 'dark .nav-play-btn must not match .active without :not(.active)');
+  const dark = extractVars(extractRuleBody(css, 'html.dark-mode'));
+  const darkCb = extractVars(extractRuleBody(css, 'html.dark-mode.cb-mode'));
+  assertAA('dark .nav-play-btn.active ink on --border', '#ffe08a', dark['--border']);
+  assertAA('dark-cb .nav-play-btn.active ink on --border', '#10131a', darkCb['--border']);
+  assertAA('dark #btn-house-edit.active ink on --points', '#19130f', dark['--points']);
+  assertAA('dark-cb #btn-house-edit.active ink on --points', '#10131a', darkCb['--points']);
+
+  for (const badge of [
+    '.guide-pill.active',
+    '.tag-you',
+    '.trail-num-badge',
+    '.track-lap-pill.is-you',
+    '.race-wrap-beach .race-lane-label.is-you',
+    '#btn-house-edit.active',
+  ]) {
+    assert.ok(css.includes(`html.dark-mode ${badge}`), `missing html.dark-mode ink override for ${badge}`);
+    assert.ok(css.includes(`html.dark-mode.cb-mode ${badge}`), `missing html.dark-mode.cb-mode ink override for ${badge}`);
+  }
+});
+
+test('typing-view syncLayout realigns caret and scroll when activeIndex === words.length (post-finish)', async () => {
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    getComputedStyle: globalThis.getComputedStyle,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  try {
+    globalThis.window = { matchMedia: () => ({ matches: true }), addEventListener() {} };
+    globalThis.document = {
+      createElement: (tag) => makeMockEl(tag),
+      createDocumentFragment: () => ({ ...makeMockEl('fragment'), isFragment: true }),
+      body: makeMockEl('body'),
+      getElementById: () => null,
+    };
+    globalThis.getComputedStyle = () => ({ lineHeight: '30px' });
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const { createTypingView } = await import(`../static/js/typing-view.js?t=${Date.now() + 1}`);
+    const wordsInnerEl = makeMockEl('div');
+    const caretEl = makeMockEl('div');
+    const stageEl = makeMockEl('div');
+    const typingSectionEl = makeMockEl('section');
+    typingSectionEl.appendChild(stageEl);
+    wordsInnerEl.getBoundingClientRect = () => ({ top: 0, left: 0, right: 300, width: 300, height: 120 });
+
+    const view = createTypingView({
+      stageEl, wordsInnerEl, caretEl,
+      focusOverlayEl: makeMockEl('div'), timerEl: makeMockEl('span'), timerLabelEl: makeMockEl('span'),
+      liveWpmEl: makeMockEl('span'), resultsEl: makeMockEl('section'), typingSectionEl,
+      resWpmEl: makeMockEl('span'), resAccEl: makeMockEl('span'), resRawEl: makeMockEl('span'),
+      resCharsEl: makeMockEl('span'), resLapsEl: makeMockEl('span'), resPointsEl: makeMockEl('span'),
+      resNoteEl: makeMockEl('p'), resChartEl: makeMockEl('div'), errorBannerEl: makeMockEl('div'),
+    });
+
+    view.renderWords(['hi', 'ok']);
+    const lastWord = wordsInnerEl.children[1];
+    let lastRight = 50;
+    let lastTop = 0;
+    lastWord.getBoundingClientRect = () => ({ top: lastTop, left: 30, right: lastRight, width: lastRight - 30, height: 30 });
+    lastWord.children[1].getBoundingClientRect = () => ({ top: lastTop, left: 40, right: lastRight, width: lastRight - 40, height: 30 });
+
+    // Simulate Quote/Journey completion where typing-engine sets activeIndex = words.length (2)
+    view.syncSnapshot({ status: 'finished', activeIndex: 2, typed: ['hi', 'ok'], remainingSecs: 5, liveWpm: 60 }, [1]);
+    lastRight = 112;
+    lastTop = 28;
+    view.syncLayout();
+    assert.equal(caretEl.style.transform, 'translate3d(112.00px, 31.00px, 0)');
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test('createStealthController redirects Tab to restart button when focus is on body after finish blur', async () => {
+  const saved = { document: globalThis.document };
+  const docListeners = new Map();
+  const rootEl = makeMockEl('html');
+  const bodyEl = makeMockEl('body');
+  const iconLink = makeMockEl('link');
+  iconLink.setAttribute('href', '/favicon.svg');
+  const typingSection = makeMockEl('section');
+  const stageEl = makeMockEl('div');
+  const shellEl = makeMockEl('section');
+  shellEl.hidden = true;
+  const inputEl = makeMockEl('input');
+  typingSection.appendChild(stageEl);
+
+  const mockDoc = {
+    documentElement: rootEl,
+    body: bodyEl,
+    title: 'Neko Type',
+    activeElement: bodyEl,
+    createElement: (tag) => makeMockEl(tag),
+    createElementNS: (_ns, tag) => makeMockEl(tag),
+    querySelector: (sel) => (sel === 'link[rel="icon"]' ? iconLink : null),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+  globalThis.document = mockDoc;
+
+  try {
+    const { createStealthController } = await import(`../static/js/stealth.js?t=${Date.now() + 2}`);
+    const ctrl = createStealthController({
+      shellEl, stageEl, inputEl,
+      onSelectMode: () => {}, onCycleQuoteLength: () => {}, onSelectSkin: () => {},
+      onToggleCb: () => {}, onRestart: () => {}, onExit: () => {}, onLayoutSync: () => {},
+    });
+    ctrl.enter('vscode', {
+      modeId: 'speed-30', unlockedChapters: new Set([1]), quoteLength: 'all', cbMode: false,
+      status: { phase: 'finished', seconds: 0, wpm: 70, acc: 98, totalPoints: 200, lastDelta: 30, story: null },
+    });
+
+    const restartBtn = shellEl.querySelector('.stealth-restart-btn');
+    let prevented = false;
+    mockDoc.activeElement = bodyEl;
+    for (const fn of docListeners.get('keydown') || []) {
+      fn({ key: 'Tab', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, preventDefault() { prevented = true; } });
+    }
+    assert.equal(prevented, true, 'Tab on body (after finish blur) must be intercepted');
+    assert.equal(restartBtn.focused, true, 'Tab on body must focus .stealth-restart-btn');
+
+    // Tabbing while already on restartBtn inside #stealth-shell must NOT trap focus
+    prevented = false;
+    mockDoc.activeElement = restartBtn;
+    for (const fn of docListeners.get('keydown') || []) {
+      fn({ key: 'Tab', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, preventDefault() { prevented = true; } });
+    }
+    assert.equal(prevented, false, 'Tab while inside #stealth-shell on restartBtn must not trap focus');
+    ctrl.exit();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test('app.js guards finishSoloRun post-await race, onRestart during finishing, and offline journey selection', () => {
+  const src = fs.readFileSync('static/js/app.js', 'utf8');
+  assert.ok(/if\s*\(currentRun\?\.run_id\s*!==\s*runId\)\s*return;/.test(src), 'finishSoloRun must guard stale run_id after await');
+  const onRestartIdx = src.indexOf('onRestart() {');
+  assert.ok(onRestartIdx > 0, 'missing onRestart in app.js');
+  assert.ok(src.slice(onRestartIdx, onRestartIdx + 120).includes('if (finishing) return;'), 'onRestart must return early while finishing');
+  const onSelectIdx = src.indexOf('onSelectMode(modeId) {');
+  assert.ok(onSelectIdx > 0, 'missing onSelectMode in app.js');
+  const onSelectBody = src.slice(onSelectIdx, onRestartIdx);
+  assert.ok(
+    onSelectBody.includes('catalogData?.story_chapters') && onSelectBody.includes('markStealthOffline()'),
+    'onSelectMode must check catalogData.story_chapters before switching to journey',
+  );
+});

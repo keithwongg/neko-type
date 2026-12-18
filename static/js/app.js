@@ -1040,6 +1040,7 @@ async function finishSoloRun() {
     });
     if (!res.ok) throw new Error(`status ${res.status}`);
     const canonical = await res.json();
+    if (currentRun?.run_id !== runId) return;
     view.showResults(canonical, samples, '');
     renderStoryResult(canonical.story || null, storyChapter);
     showQuoteMeta(canonical.quote || quoteMeta);
@@ -1050,6 +1051,7 @@ async function finishSoloRun() {
     syncStealthStatus();
     refreshProfile();
   } catch {
+    if (currentRun?.run_id !== runId) return;
     view.showResults(localFallback, samples, 'Offline or session expired — showing local score.');
     renderStoryResult(null, storyChapter);
     showQuoteMeta(quoteMeta);
@@ -1059,7 +1061,7 @@ async function finishSoloRun() {
     lastStealthWpm = localFallback.net_wpm;
     syncStealthStatus();
   } finally {
-    finishing = false;
+    if (!currentRun || currentRun.run_id === runId) finishing = false;
     syncStealthLock();
   }
 }
@@ -1724,6 +1726,10 @@ const stealth = createStealthController({
     } else if (modeId.startsWith('journey-')) {
       const chId = Number(modeId.slice('journey-'.length));
       if (!getUnlockedChapterSet().has(chId)) return;
+      if (!catalogData?.story_chapters?.some((c) => c.id === chId)) {
+        markStealthOffline();
+        return;
+      }
       soloSubMode = 'journey';
       if (soloModeHubEl) soloModeHubEl.hidden = true;
       soloSubmodeBar.hidden = false;
@@ -1749,6 +1755,7 @@ const stealth = createStealthController({
     toggleCbMode();
   },
   onRestart() {
+    if (finishing) return;
     if (
       isJourneyRun()
       && engine?.getSnapshot(performance.now()).status === 'finished'
