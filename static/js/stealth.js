@@ -244,25 +244,31 @@ function getStealthNoteTitle(modeId = 'speed-30') {
 export function getStealthMeta(skin, modeId = 'speed-30', cbMode = false) {
   const s = sanitizeStealthSkin(skin);
   let title = 'New chat';
+  let themeColor = '#212121';
   let svg;
   if (s === 'vscode') {
     title = `${getStealthFilename(modeId)} — workspace`;
+    themeColor = '#252526';
     svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#005fb8"/><path d="M6 4.5L2.8 8 6 11.5M10 4.5L13.2 8 10 11.5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   } else if (s === 'excel') {
     title = 'Q4_Tracker.xlsx';
     const fill = cbMode ? '#0b4ab8' : '#217346';
+    themeColor = fill;
     svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="${fill}"/><rect x="3" y="3" width="4.2" height="4.2" fill="#fff"/><rect x="8.8" y="3" width="4.2" height="4.2" fill="#fff"/><rect x="3" y="8.8" width="4.2" height="4.2" fill="#fff"/><rect x="8.8" y="8.8" width="4.2" height="4.2" fill="#fff"/></svg>`;
   } else if (s === 'chatgpt') {
+    themeColor = '#212121';
     svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#171717"/><rect x="4" y="5" width="8" height="6" rx="3" fill="#fff"/></svg>';
   } else if (s === 'obsidian') {
     title = `${getStealthNoteTitle(modeId)} — notes-vault`;
+    themeColor = '#262626';
     const fill = cbMode ? '#ff9f43' : '#a882ff';
     svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#1e1e1e"/><polygon points="8,2.2 13,8 8,13.8 3,8" fill="${fill}"/></svg>`;
   } else {
+    themeColor = '#262624';
     const stroke = cbMode ? '#ff9f43' : '#d97757';
     svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#262624"/><path d="M8 2.5v11M2.5 8h11M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
   }
-  return { title, favicon: `data:image/svg+xml,${encodeURIComponent(svg)}` };
+  return { title, favicon: `data:image/svg+xml,${encodeURIComponent(svg)}`, themeColor };
 }
 
 function formatMmSs(seconds) {
@@ -837,7 +843,12 @@ export function createStealthController(opts) {
     const meta = getStealthMeta(skin, lastModeId, lastCbMode);
     document.title = meta.title;
     const icon = document.querySelector('link[rel="icon"]');
-    if (icon) icon.setAttribute('href', meta.favicon);
+    if (icon) {
+      icon.setAttribute('type', 'image/svg+xml');
+      icon.setAttribute('href', meta.favicon);
+    }
+    const tc = document.querySelector('meta[name="theme-color"]');
+    if (tc) tc.setAttribute('content', meta.themeColor);
   }
 
   function applyLockState() {

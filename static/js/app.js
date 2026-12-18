@@ -19,10 +19,13 @@ const STORAGE_DARK_MODE = 'neko_dark_mode';
 const STORAGE_STEALTH_ACTIVE = 'neko_stealth_active';
 const STORAGE_STEALTH_SKIN = 'neko_stealth_skin';
 const STORAGE_STEALTH_HINT_DISMISSED = 'neko_stealth_hint_dismissed';
+const STORAGE_APP_ICON = 'neko_app_icon';
 const STORAGE_DISMISSED_EVENTS = 'neko_dismissed_event_banners';
 const dismissedEventsMem = new Set();
 const appEventBannerEl = document.getElementById('app-event-banner');
 const landingEventBannerEl = document.getElementById('landing-event-banner');
+const offlineBannerEl = document.getElementById('offline-banner');
+const offlineRetryBtn = document.getElementById('btn-offline-retry');
 
 const inputEl = document.getElementById('typing-input');
 const stageEl = document.getElementById('typing-stage');
@@ -252,6 +255,7 @@ function applyProfileEverywhere(prof) {
   if (navMode === 'solo' && soloSubMode === 'journey' && !journeyMapPanel.hidden) {
     renderJourneyMap();
   }
+  if (isAppOffline) setOffline(false);
   if (stealth.isActive()) {
     stealth.syncNav(navOpts());
     syncStealthStatus();
@@ -399,6 +403,7 @@ async function bootstrapCatalogAndProfile() {
   } catch {
     landingHero.refresh();
     refreshCardArt(initialCatId);
+    setOffline(true);
   }
 }
 
@@ -1601,6 +1606,7 @@ let lastStealthStory = null;
 let lastStealthAcc = null;
 let lastStealthWpm = null;
 let stealthOffline = false;
+let isAppOffline = false;
 let lastStealthTickMs = 0;
 
 function readSavedStealthSkin() {
@@ -1744,6 +1750,7 @@ function syncStealthStatus() {
 }
 
 function afterSoloRunLoaded() {
+  if (isAppOffline) setOffline(false);
   syncStealthLock();
   if (!stealth.isActive()) return;
   stealth.syncNav(navOpts());
@@ -1752,8 +1759,7 @@ function afterSoloRunLoaded() {
 }
 
 function markStealthOffline() {
-  stealthOffline = true;
-  syncStealthStatus();
+  setOffline(true);
 }
 
 const stealth = createStealthController({
@@ -1892,6 +1898,102 @@ function exitStealth() {
     enterSoloSubmode(saved.soloSubMode, { force: true });
   }
   syncStealthLock();
+  syncThemeColor();
+  syncAppIcon();
+}
+
+const APP_ICON_IDS = ['paw', 'paw-dark', 'code', 'sheet', 'chat', 'spark', 'note'];
+const appIconButtons = Array.from(document.querySelectorAll('[data-app-icon]'));
+
+function sanitizeAppIcon(raw) {
+  return APP_ICON_IDS.includes(raw) ? raw : 'paw';
+}
+
+function readSavedAppIcon() {
+  try {
+    return sanitizeAppIcon(localStorage.getItem(STORAGE_APP_ICON));
+  } catch {
+    return 'paw';
+  }
+}
+
+function syncAppIcon(id = readSavedAppIcon()) {
+  const safe = sanitizeAppIcon(id);
+  const png = safe === 'paw' ? '/icons/icon-192.png' : `/icons/icon-${safe}-192.png`;
+  const manifest = document.querySelector('link[rel="manifest"]');
+  if (manifest) manifest.setAttribute('href', safe === 'paw' ? '/manifest.webmanifest' : `/manifest.webmanifest?icon=${safe}`);
+  const apple = document.querySelector('link[rel="apple-touch-icon"]');
+  if (apple) apple.setAttribute('href', safe === 'paw' ? '/icons/apple-touch-icon.png' : png);
+  if (!stealth.isActive() && !document.documentElement.dataset.stealth) {
+    const fav = document.querySelector('link[rel="icon"]');
+    if (fav) {
+      fav.setAttribute('type', safe === 'paw' ? 'image/svg+xml' : 'image/png');
+      fav.setAttribute('href', safe === 'paw' ? '/favicon.svg' : png);
+    }
+  }
+  for (const btn of appIconButtons) {
+    const active = btn.dataset.appIcon === safe;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function applyAppIcon(id) {
+  const safe = sanitizeAppIcon(id);
+  try {
+    localStorage.setItem(STORAGE_APP_ICON, safe);
+  } catch { /* ignore */ }
+  syncAppIcon(safe);
+}
+
+for (const btn of appIconButtons) {
+  btn.addEventListener('click', () => applyAppIcon(btn.dataset.appIcon));
+}
+syncAppIcon();
+
+function syncThemeColor() {
+  if (stealth.isActive() || document.documentElement.dataset.stealth) return;
+  const tc = document.querySelector('meta[name="theme-color"]');
+  if (!tc) return;
+  const dk = document.documentElement.classList.contains('dark-mode');
+  const cb = document.documentElement.classList.contains('cb-mode');
+  tc.setAttribute('content', dk ? (cb ? '#10131a' : '#19130f') : (cb ? '#eef2f6' : '#f4ece0'));
+}
+
+function setOffline(offline) {
+  isAppOffline = Boolean(offline);
+  stealthOffline = isAppOffline;
+  if (offlineBannerEl) offlineBannerEl.hidden = !isAppOffline;
+  syncStealthStatus();
+}
+
+function handleReconnect() {
+  if (!catalogData) bootstrapCatalogAndProfile();
+  if (navMode === 'solo' && !engine && (soloSubMode === 'free' || soloSubMode === 'quotes' || activeStoryChapter)) {
+    reloadCurrentSolo();
+  }
+}
+
+offlineRetryBtn?.addEventListener('click', async () => {
+  offlineRetryBtn.disabled = true;
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (res.ok) {
+      setOffline(false);
+      handleReconnect();
+    }
+  } catch { /* stay offline */ } finally {
+    offlineRetryBtn.disabled = false;
+  }
+});
+
+window.addEventListener('offline', () => setOffline(true));
+window.addEventListener('online', () => {
+  setOffline(false);
+  handleReconnect();
+});
+if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  setOffline(true);
 }
 
 stealthMenuBtn?.addEventListener('click', () => {
@@ -1937,6 +2039,7 @@ function applyCbMode(enabled) {
     localStorage.setItem(STORAGE_CB_MODE, enabled ? '1' : '0');
   } catch { /* ignore */ }
   if (stealth.isActive()) stealth.syncNav(navOpts());
+  else syncThemeColor();
 }
 
 try {
@@ -1962,6 +2065,7 @@ function applyDarkMode(enabled) {
   try {
     localStorage.setItem(STORAGE_DARK_MODE, enabled ? '1' : '0');
   } catch { /* ignore */ }
+  syncThemeColor();
 }
 
 try {
@@ -2268,6 +2372,12 @@ const reloadCurrentSolo = () => {
 restartBtn.addEventListener('click', reloadCurrentSolo);
 nextTestBtn.addEventListener('click', reloadCurrentSolo);
 retryBtn.addEventListener('click', reloadCurrentSolo);
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  const registerSw = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (document.readyState === 'complete') registerSw();
+  else window.addEventListener('load', registerSw, { once: true });
+}
 
 await bootstrapCatalogAndProfile();
 

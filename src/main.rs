@@ -15,13 +15,15 @@ use std::path::Path;
 use std::process;
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, FromRef, Request};
-use axum::http::header::CACHE_CONTROL;
+use axum::extract::{DefaultBodyLimit, FromRef, Query, Request};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::Router;
+use serde::Deserialize;
+use serde_json::json;
 use tower_http::services::{ServeDir, ServeFile};
 
 use db::{BackupSecret, Db};
@@ -68,13 +70,117 @@ impl FromRef<AppState> for BackupSecret {
     }
 }
 
+#[derive(Deserialize)]
+struct ManifestQuery {
+    icon: Option<String>,
+}
+
+async fn get_manifest(Query(q): Query<ManifestQuery>) -> Response {
+    let (name, bg, theme, icons) = match q.icon.as_deref().unwrap_or("paw") {
+        "paw-dark" => (
+            "Neko Type",
+            "#19130f",
+            "#19130f",
+            json!([
+                { "src": "/icons/icon-paw-dark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-paw-dark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-paw-dark-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+        "code" => (
+            "Workspace",
+            "#252526",
+            "#252526",
+            json!([
+                { "src": "/icons/icon-code-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-code-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-code-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+        "sheet" => (
+            "Tracker",
+            "#217346",
+            "#217346",
+            json!([
+                { "src": "/icons/icon-sheet-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-sheet-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-sheet-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+        "chat" => (
+            "Chat",
+            "#212121",
+            "#212121",
+            json!([
+                { "src": "/icons/icon-chat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+        "spark" => (
+            "Assistant",
+            "#262624",
+            "#262624",
+            json!([
+                { "src": "/icons/icon-spark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-spark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-spark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+        "note" => (
+            "Notes",
+            "#262626",
+            "#262626",
+            json!([
+                { "src": "/icons/icon-note-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-note-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-note-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+        _ => (
+            "Neko Type",
+            "#f4ece0",
+            "#f4ece0",
+            json!([
+                { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+                { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+            ]),
+        ),
+    };
+    let body = json!({
+        "id": "/",
+        "name": name,
+        "short_name": name,
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": bg,
+        "theme_color": theme,
+        "icons": icons,
+    })
+    .to_string();
+    (
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/manifest+json; charset=utf-8")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 async fn revalidate_static_assets(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let is_static = !path.starts_with("/api/") && !path.starts_with("/ws/");
     let mut res = next.run(req).await;
     if is_static && !res.headers().contains_key(CACHE_CONTROL) {
         // ponytail: short TTL instead of a JS/CSS bundler with content hashes; add hashing if 5m post-deploy staleness hurts
-        let is_subresource = path.ends_with(".js") || path.ends_with(".css") || path.ends_with(".svg");
+        let is_subresource = path != "/sw.js"
+            && (path.ends_with(".js")
+                || path.ends_with(".css")
+                || path.ends_with(".svg")
+                || path.ends_with(".png"));
         let val = if is_subresource {
             HeaderValue::from_static("public, max-age=300, stale-while-revalidate=3600")
         } else {
@@ -137,6 +243,7 @@ pub fn build_app_with_secret(
         .route("/api/runs/finish", post(runs::finish_run))
         .route("/api/rooms/{code}/qr.svg", get(qr::room_qr_svg))
         .route("/ws/rooms", get(rooms::ws_rooms))
+        .route("/manifest.webmanifest", get(get_manifest))
         .route_service("/room/{code}", ServeFile::new(index_path))
         .with_state(state)
         .fallback_service(ServeDir::new(static_dir))
@@ -210,7 +317,7 @@ mod tests {
             "static",
         );
 
-        for uri in ["/", "/room/ABC123"] {
+        for uri in ["/", "/room/ABC123", "/sw.js", "/offline.html", "/manifest.webmanifest"] {
             let res = app
                 .clone()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
@@ -222,9 +329,13 @@ mod tests {
                 Some("no-cache"),
                 "uri {uri} must send Cache-Control: no-cache"
             );
+            if uri == "/manifest.webmanifest" {
+                let ct = res.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+                assert!(ct.is_some_and(|v| v.contains("manifest+json")), "unexpected manifest content-type: {ct:?}");
+            }
         }
 
-        for uri in ["/js/house.js", "/styles.css", "/favicon.svg"] {
+        for uri in ["/js/house.js", "/styles.css", "/favicon.svg", "/icons/icon-192.png"] {
             let res = app
                 .clone()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
@@ -236,6 +347,26 @@ mod tests {
                 Some("public, max-age=300, stale-while-revalidate=3600"),
                 "uri {uri} should be short-term cached"
             );
+        }
+
+        // Dynamic manifest whitelists known presets and falls back to default paw for unknown values
+        for (uri, want_name, want_icon) in [
+            ("/manifest.webmanifest", "Neko Type", "/icons/icon-192.png"),
+            ("/manifest.webmanifest?icon=code", "Workspace", "/icons/icon-code-192.png"),
+            ("/manifest.webmanifest?icon=note", "Notes", "/icons/icon-note-192.png"),
+            ("/manifest.webmanifest?icon=../../etc", "Neko Type", "/icons/icon-192.png"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "uri {uri}");
+            let bytes = axum::body::to_bytes(res.into_body(), 16 * 1024).await.unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(v["id"], "/");
+            assert_eq!(v["name"], want_name);
+            assert_eq!(v["icons"][0]["src"], want_icon);
         }
     }
 }

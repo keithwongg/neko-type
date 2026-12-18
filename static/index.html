@@ -4,18 +4,42 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Neko Type</title>
+  <meta name="theme-color" content="#f4ece0" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <script>
     try {
       var r = document.documentElement;
+      var dk = localStorage.getItem('neko_dark_mode') === '1';
       var cb = localStorage.getItem('neko_cb_mode') === '1';
-      if (localStorage.getItem('neko_dark_mode') === '1') r.classList.add('dark-mode');
+      if (dk) r.classList.add('dark-mode');
       if (cb) r.classList.add('cb-mode');
-      if (localStorage.getItem('neko_stealth_active') === '1') {
+      var tc = document.querySelector('meta[name="theme-color"]');
+      if (tc) tc.setAttribute('content', dk ? (cb ? '#10131a' : '#19130f') : (cb ? '#eef2f6' : '#f4ece0'));
+      var rawIcon = localStorage.getItem('neko_app_icon');
+      var ai = ['paw', 'paw-dark', 'code', 'sheet', 'chat', 'spark', 'note'].includes(rawIcon) ? rawIcon : 'paw';
+      var isStealth = localStorage.getItem('neko_stealth_active') === '1';
+      if (ai !== 'paw') {
+        var ml = document.querySelector('link[rel="manifest"]');
+        if (ml) ml.setAttribute('href', '/manifest.webmanifest?icon=' + ai);
+        var at = document.querySelector('link[rel="apple-touch-icon"]');
+        if (at) at.setAttribute('href', '/icons/icon-' + ai + '-192.png');
+        if (!isStealth) {
+          var fav = document.querySelector('link[rel="icon"]');
+          if (fav) {
+            fav.setAttribute('type', 'image/png');
+            fav.setAttribute('href', '/icons/icon-' + ai + '-192.png');
+          }
+        }
+      }
+      if (isStealth) {
         var raw = localStorage.getItem('neko_stealth_skin');
         var s = ['vscode', 'excel', 'chatgpt', 'claude', 'obsidian'].includes(raw) ? raw : 'vscode';
         r.dataset.stealth = s;
         document.title = s === 'vscode' ? 'notes-30.ts — workspace' : s === 'excel' ? 'Q4_Tracker.xlsx' : s === 'obsidian' ? 'Daily Note 30 — notes-vault' : 'New chat';
+        var tcs = { vscode: '#252526', excel: cb ? '#0b4ab8' : '#217346', chatgpt: '#212121', claude: '#262624', obsidian: '#262626' };
+        if (tc) tc.setAttribute('content', tcs[s]);
         var ic = document.querySelector('link[rel="icon"]');
         if (ic) {
           var svgs = {
@@ -35,6 +59,10 @@
 </head>
 <body>
   <main class="shell">
+    <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
+      <span class="offline-banner-text">⚠ You’re offline — reconnect to start typing tests, save Neko Points, roll gacha, or play multiplayer.</span>
+      <button id="btn-offline-retry" type="button" class="offline-banner-retry">↻ retry</button>
+    </div>
     <div id="app-event-banner" class="event-banner" hidden></div>
     <header class="topbar">
       <div class="topbar-row-top">
@@ -866,6 +894,43 @@
           </div>
           <p id="stats-sync-msg" class="room-status" aria-live="polite"></p>
         </div>
+      </div>
+
+      <div class="battle-panel">
+        <div class="waiting-header">
+          <span class="room-badge">APP ICON &amp; INSTALL</span>
+        </div>
+        <div id="app-icon-grid" class="app-icon-grid" role="group" aria-label="Choose browser tab and desktop app icon">
+          <button type="button" class="app-icon-btn active" data-app-icon="paw" aria-pressed="true" title="Neko Type (default)">
+            <img src="/icons/icon-192.png" alt="" width="34" height="34" />
+            <span>Paw</span>
+          </button>
+          <button type="button" class="app-icon-btn" data-app-icon="paw-dark" aria-pressed="false" title="Neko Type (dark)">
+            <img src="/icons/icon-paw-dark-192.png" alt="" width="34" height="34" />
+            <span>Paw Dark</span>
+          </button>
+          <button type="button" class="app-icon-btn" data-app-icon="code" aria-pressed="false" title="Installs as Workspace">
+            <img src="/icons/icon-code-192.png" alt="" width="34" height="34" />
+            <span>Code</span>
+          </button>
+          <button type="button" class="app-icon-btn" data-app-icon="sheet" aria-pressed="false" title="Installs as Tracker">
+            <img src="/icons/icon-sheet-192.png" alt="" width="34" height="34" />
+            <span>Sheet</span>
+          </button>
+          <button type="button" class="app-icon-btn" data-app-icon="chat" aria-pressed="false" title="Installs as Chat">
+            <img src="/icons/icon-chat-192.png" alt="" width="34" height="34" />
+            <span>Chat</span>
+          </button>
+          <button type="button" class="app-icon-btn" data-app-icon="spark" aria-pressed="false" title="Installs as Assistant">
+            <img src="/icons/icon-spark-192.png" alt="" width="34" height="34" />
+            <span>Spark</span>
+          </button>
+          <button type="button" class="app-icon-btn" data-app-icon="note" aria-pressed="false" title="Installs as Notes">
+            <img src="/icons/icon-note-192.png" alt="" width="34" height="34" />
+            <span>Note</span>
+          </button>
+        </div>
+        <p id="app-icon-note" class="room-status" aria-live="polite">Updates your browser tab and the icon/name used when you install this app (work icons install as Workspace, Tracker, Chat, Assistant, or Notes). Refresh before installing if the prompt shows the previous icon; if already installed, remove and reinstall to update the desktop icon.</p>
       </div>
 
       <div class="battle-panel">

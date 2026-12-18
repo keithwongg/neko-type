@@ -201,6 +201,100 @@ html.dark-mode.cb-mode .hm-2, html.dark-mode.cb-mode .hm-swatch.hm-2 { fill: #1d
 html.dark-mode.cb-mode .hm-3, html.dark-mode.cb-mode .hm-swatch.hm-3 { fill: #3898ec; background: #3898ec; }
 html.dark-mode.cb-mode .hm-4, html.dark-mode.cb-mode .hm-swatch.hm-4 { fill: #7dd3fc; background: #7dd3fc; }
 
+/* Clear, theme- and color-blind-safe offline indicator (hidden in Stealth Mode via .shell) */
+.offline-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 800;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 2px solid var(--error);
+  background: var(--error-bg);
+  color: var(--error);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+body.is-landing .offline-banner {
+  position: fixed;
+  top: 64px;
+  left: 16px;
+  right: 16px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.offline-banner-retry {
+  flex-shrink: 0;
+  appearance: none;
+  border: 1.5px solid var(--error);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: 700 0.76rem/1 inherit;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.offline-banner-retry:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+/* Profile: customizable browser tab & PWA install icon picker */
+.app-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.app-icon-btn {
+  position: relative;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px 8px;
+  border-radius: 10px;
+  border: 2px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--text);
+  font: 700 0.72rem/1.1 var(--font-mono);
+  cursor: pointer;
+}
+
+.app-icon-btn:hover {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.app-icon-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.app-icon-btn.active::after {
+  content: '✓';
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.app-icon-btn img {
+  display: block;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-soft);
+}
+
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
 a:focus-visible,
