@@ -314,10 +314,14 @@ export function createTypingView(els) {
     renderWpmChart(samples);
   }
 
-  window.addEventListener('resize', () => {
-    if (typingSectionEl.hidden) return;
+  function syncLayout() {
     measureLineHeight();
     updateCaret(currentActiveIndex, currentTypedLen, false);
+  }
+
+  window.addEventListener('resize', () => {
+    if (stageEl.parentElement === typingSectionEl && typingSectionEl.hidden) return;
+    syncLayout();
   });
 
   return {
@@ -328,5 +332,6 @@ export function createTypingView(els) {
     setFocused,
     showTypingView,
     showResults,
+    syncLayout,
   };
 }

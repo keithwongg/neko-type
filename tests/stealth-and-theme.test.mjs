@@ -106,3 +106,251 @@ test('index.html includes dark mode toggle buttons', () => {
   assert.match(html, /id="btn-toggle-dark"[^>]*aria-pressed="false"/);
   assert.match(html, /id="btn-landing-dark"[^>]*aria-pressed="false"/);
 });
+
+function makeMockEl(tag = 'div') {
+  const listeners = new Map();
+  const attrs = new Map();
+  const classes = new Set();
+  let _innerHTML = '';
+  const el = {
+    tagName: tag.toUpperCase(),
+    parentElement: null,
+    children: [],
+    style: {},
+    dataset: {},
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    value: '',
+    title: '',
+    type: '',
+    id: '',
+    offsetTop: 0,
+    offsetLeft: 0,
+    offsetWidth: 0,
+    focused: false,
+    innerHTMLWrites: 0,
+    _rect: { top: 0, left: 0, right: 0, width: 0, height: 0 },
+    get className() { return [...classes].join(' '); },
+    set className(v) {
+      classes.clear();
+      for (const tok of String(v || '').split(/\s+/)) if (tok) classes.add(tok);
+    },
+    get innerHTML() { return _innerHTML; },
+    set innerHTML(v) { this.innerHTMLWrites += 1; _innerHTML = String(v); },
+    get nextSibling() {
+      if (!this.parentElement) return null;
+      const idx = this.parentElement.children.indexOf(this);
+      return idx >= 0 && idx + 1 < this.parentElement.children.length
+        ? this.parentElement.children[idx + 1]
+        : null;
+    },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+    classList: {
+      add(...ts) { ts.forEach((t) => classes.add(t)); },
+      remove(...ts) { ts.forEach((t) => classes.delete(t)); },
+      toggle(t, force) {
+        const on = force === undefined ? !classes.has(t) : Boolean(force);
+        on ? classes.add(t) : classes.delete(t);
+        return on;
+      },
+      contains(t) { return classes.has(t); },
+    },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k === 'id') this.id = String(v);
+      if (k === 'class') this.className = String(v);
+      if (k === 'title') this.title = String(v);
+      if (k === 'type') this.type = String(v);
+      if (k.startsWith('data-')) {
+        const key = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[key] = String(v);
+      }
+    },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    remove() {
+      if (!this.parentElement) return;
+      const i = this.parentElement.children.indexOf(this);
+      if (i >= 0) this.parentElement.children.splice(i, 1);
+      this.parentElement = null;
+    },
+    appendChild(child) {
+      if (child && child.isFragment) {
+        for (const c of [...child.children]) this.appendChild(c);
+        return child;
+      }
+      if (child.parentElement) child.remove();
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (typeof n === 'string') {
+          this.textContent += n;
+        } else if (n) {
+          this.appendChild(n);
+        }
+      }
+    },
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      if (child.parentElement) child.remove();
+      const idx = this.children.indexOf(ref);
+      assert.ok(idx >= 0, 'insertBefore reference node not found');
+      child.parentElement = this;
+      this.children.splice(idx, 0, child);
+      return child;
+    },
+    replaceChildren(...nodes) {
+      for (const c of [...this.children]) c.parentElement = null;
+      this.children.length = 0;
+      for (const n of nodes) this.appendChild(n);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    },
+    click() {
+      if (this.disabled) return;
+      this.dispatch('click', { target: this, currentTarget: this, preventDefault() {} });
+    },
+    focus() { this.focused = true; },
+    blur() { this.focused = false; },
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    },
+    getBoundingClientRect() { return this._rect; },
+    querySelectorAll(sel) {
+      const out = [];
+      const visit = (node) => {
+        for (const c of node.children) {
+          if (matchesSimpleSelector(c, sel)) out.push(c);
+          visit(c);
+        }
+      };
+      visit(this);
+      return out;
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+  };
+  return el;
+}
+
+function matchesSimpleSelector(el, sel) {
+  if (sel.startsWith('#')) return el.id === sel.slice(1);
+  if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+  const attrMatch = sel.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
+  if (attrMatch) {
+    const [, name, val] = attrMatch;
+    const key = name.startsWith('data-')
+      ? name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())
+      : null;
+    const actual = key && key in el.dataset ? el.dataset[key] : el.getAttribute(name);
+    return val === undefined ? actual !== null && actual !== undefined : actual === val;
+  }
+  return el.tagName === sel.toUpperCase();
+}
+
+test('typing-view syncLayout realigns caret and resize runs when stageEl is reparented', async () => {
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    getComputedStyle: globalThis.getComputedStyle,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  const winListeners = new Map();
+  let computedLineHeight = '40px';
+  try {
+    globalThis.window = {
+      matchMedia: () => ({ matches: false }),
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+    };
+    globalThis.document = {
+      createElement: (tag) => makeMockEl(tag),
+      createDocumentFragment: () => ({ ...makeMockEl('fragment'), isFragment: true }),
+      body: makeMockEl('body'),
+      getElementById: () => null,
+    };
+    globalThis.getComputedStyle = () => ({ lineHeight: computedLineHeight });
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const { createTypingView } = await import(`../static/js/typing-view.js?t=${Date.now()}`);
+    const typingSectionEl = makeMockEl('section');
+    const stageEl = makeMockEl('div');
+    const wordsInnerEl = makeMockEl('div');
+    const caretEl = makeMockEl('div');
+    const stealthSlot = makeMockEl('div');
+    typingSectionEl.appendChild(stageEl);
+
+    let rectWidth = 400;
+    let firstChLeft = 10;
+    let firstWordTop = 0;
+    wordsInnerEl.getBoundingClientRect = () => ({ top: 0, left: 0, right: rectWidth, width: rectWidth, height: 120 });
+
+    const view = createTypingView({
+      stageEl,
+      wordsInnerEl,
+      caretEl,
+      focusOverlayEl: makeMockEl('div'),
+      timerEl: makeMockEl('span'),
+      timerLabelEl: makeMockEl('span'),
+      liveWpmEl: makeMockEl('span'),
+      resultsEl: makeMockEl('section'),
+      typingSectionEl,
+      resWpmEl: makeMockEl('span'),
+      resAccEl: makeMockEl('span'),
+      resRawEl: makeMockEl('span'),
+      resCharsEl: makeMockEl('span'),
+      resLapsEl: makeMockEl('span'),
+      resPointsEl: makeMockEl('span'),
+      resNoteEl: makeMockEl('p'),
+      resChartEl: makeMockEl('div'),
+      errorBannerEl: makeMockEl('div'),
+    });
+
+    assert.equal(typeof view.syncLayout, 'function', 'createTypingView must expose syncLayout()');
+
+    view.renderWords(['hello', 'world']);
+    const w0 = wordsInnerEl.children[0];
+    w0.getBoundingClientRect = () => ({ top: firstWordTop, left: 0, right: 80, width: 80, height: 24 });
+    w0.children[0].getBoundingClientRect = () => ({ top: firstWordTop, left: firstChLeft, right: firstChLeft + 10, width: 10, height: 24 });
+
+    view.syncLayout();
+    assert.equal(caretEl.style.transform, 'translate3d(10.00px, 3.00px, 0)');
+
+    // Hidden in home typingSection: resize must NOT update caret
+    typingSectionEl.hidden = true;
+    firstChLeft = 24;
+    firstWordTop = 12;
+    for (const fn of winListeners.get('resize') || []) fn();
+    assert.equal(caretEl.style.transform, 'translate3d(10.00px, 3.00px, 0)');
+
+    // Reparented into stealthSlot while typingSection stays hidden: resize MUST update caret
+    stealthSlot.appendChild(stageEl);
+    computedLineHeight = '25px';
+    for (const fn of winListeners.get('resize') || []) fn();
+    assert.equal(caretEl.style.transform, 'translate3d(24.00px, 15.00px, 0)');
+
+    // syncLayout updates immediately without resize
+    firstChLeft = 42;
+    view.syncLayout();
+    assert.equal(caretEl.style.transform, 'translate3d(42.00px, 15.00px, 0)');
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
