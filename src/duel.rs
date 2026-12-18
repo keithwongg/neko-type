@@ -8,6 +8,15 @@ pub const DUEL_MAX_HP: u8 = 5;
 pub const SPELL_WORD_COUNT: usize = 12;
 pub const PARRY_MIN_WPM: u32 = 30;
 pub const PARRY_MIN_OPPONENT_PCT: u32 = 50;
+pub const ALL_ORBS_MASK: u8 = 0b1111;
+pub const AIR_WPM_BONUS_PCT: u32 = 12;
+pub const AIR_WPM_BONUS_MIN: u32 = 6;
+pub const CANONICAL_ELEMENTS: [Element; 4] = [
+    Element::Fire,
+    Element::Ice,
+    Element::Earth,
+    Element::Air,
+];
 
 static RAW_SPELLS: &str = include_str!("../data/spells.txt");
 
@@ -24,7 +33,9 @@ pub enum Weapon {
 impl Weapon {
     pub fn from_opt(raw: Option<&str>) -> Self {
         match raw.map(str::trim) {
-            Some(s) if s.eq_ignore_ascii_case("staff") => Self::Staff,
+            Some(s) if s.eq_ignore_ascii_case("staff") || s.eq_ignore_ascii_case("book") => {
+                Self::Staff
+            }
             Some(s) if s.eq_ignore_ascii_case("katana") => Self::Katana,
             Some(s) if s.eq_ignore_ascii_case("hammer") => Self::Hammer,
             _ => Self::Sword,
@@ -58,6 +69,32 @@ pub enum Element {
     Ice,
     Earth,
     Air,
+}
+
+impl Element {
+    pub const fn slot(self) -> usize {
+        match self {
+            Self::Fire => 0,
+            Self::Ice => 1,
+            Self::Earth => 2,
+            Self::Air => 3,
+        }
+    }
+
+    pub const fn bit(self) -> u8 {
+        1 << self.slot()
+    }
+}
+
+pub fn elements_to_mask(elems: &[Element]) -> u8 {
+    elems.iter().fold(0u8, |acc, el| acc | el.bit())
+}
+
+pub fn mask_to_elements(mask: u8) -> Vec<Element> {
+    CANONICAL_ELEMENTS
+        .into_iter()
+        .filter(|el| mask & el.bit() != 0)
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,10 +169,12 @@ impl SpellPool {
     pub fn generate_prompt<R: Rng + ?Sized>(
         &self,
         common_words: &[&str],
+        owned_counts: [u8; 4],
         rng: &mut R,
     ) -> (Vec<String>, Vec<SpellElementTag>) {
-        let mut elements = [Element::Fire, Element::Ice, Element::Earth, Element::Air];
+        let mut elements = CANONICAL_ELEMENTS;
         elements.shuffle(rng);
+        elements.sort_by_key(|el| owned_counts[el.slot()]);
         let indices = [
             rng.gen_range(1..=2),
             rng.gen_range(4..=5),
@@ -241,12 +280,24 @@ pub struct FighterState {
     pub hp: u8,
     pub iai_armed: bool,
     pub hammer_streak: u8,
+    pub orb_mask: u8,
+    pub shield: u8,
     pub wpm: u32,
     pub accuracy: f64,
     pub lit_elements: Vec<Element>,
     pub clean_chars: bool,
     pub finished_prompt: bool,
     pub parry_success: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FighterOutcome {
+    pub hp: u8,
+    pub iai_armed: bool,
+    pub hammer_streak: u8,
+    pub orb_mask: u8,
+    pub shield: u8,
+    pub healed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,20 +308,36 @@ pub struct ExchangeOutcome {
     pub damage: u8,
     pub crit: bool,
     pub parried: bool,
+    pub shield_blocked: bool,
     pub amplified: bool,
     pub lit_elements: Vec<Element>,
-    pub updated_attacker_iai: bool,
-    pub updated_attacker_streak: u8,
-    pub updated_defender_hp: u8,
-    pub updated_defender_iai: bool,
-    pub updated_defender_streak: u8,
+    pub fighters: [FighterOutcome; 2],
+}
+
+fn merged_orbs(f: &FighterState) -> u8 {
+    if f.weapon == Weapon::Staff {
+        (f.orb_mask | elements_to_mask(&f.lit_elements)) & ALL_ORBS_MASK
+    } else {
+        0
+    }
+}
+
+pub fn effective_wpm(f: &FighterState) -> u32 {
+    if f.weapon == Weapon::Staff && f.wpm > 0 && merged_orbs(f) & Element::Air.bit() != 0 {
+        let bonus = (f.wpm.saturating_mul(AIR_WPM_BONUS_PCT) / 100).max(AIR_WPM_BONUS_MIN);
+        f.wpm.saturating_add(bonus)
+    } else {
+        f.wpm
+    }
 }
 
 pub fn pick_duel_winner(a: &FighterState, b: &FighterState) -> Option<(usize, usize)> {
-    if a.wpm == 0 && b.wpm == 0 {
+    let aw = effective_wpm(a);
+    let bw = effective_wpm(b);
+    if aw == 0 && bw == 0 {
         None
-    } else if a.wpm != b.wpm {
-        Some(if a.wpm > b.wpm { (0, 1) } else { (1, 0) })
+    } else if aw != bw {
+        Some(if aw > bw { (0, 1) } else { (1, 0) })
     } else if (a.accuracy - b.accuracy).abs() >= 0.05 {
         Some(if a.accuracy > b.accuracy { (0, 1) } else { (1, 0) })
     } else {
@@ -288,105 +355,122 @@ pub fn can_attempt_parry(atk: &FighterState, def: &FighterState) -> bool {
 }
 
 pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
-    let outcome = pick_duel_winner(a, b);
+    let inputs = [a, b];
+    let merged = [merged_orbs(a), merged_orbs(b)];
+    let newly_lit = [merged[0] & !a.orb_mask, merged[1] & !b.orb_mask];
+    let mut fighters = [0usize, 1].map(|i| {
+        let f = inputs[i];
+        let mut shield = f.shield.min(1);
+        if newly_lit[i] & Element::Ice.bit() != 0 {
+            shield = 1;
+        }
+        FighterOutcome {
+            hp: f.hp,
+            iai_armed: f.iai_armed,
+            hammer_streak: f.hammer_streak,
+            orb_mask: merged[i],
+            shield,
+            healed: false,
+        }
+    });
 
-    let Some((wi, li)) = outcome else {
-        return ExchangeOutcome {
-            attack_kind: AttackKind::Clash,
-            winner_idx: None,
-            loser_idx: None,
-            damage: 0,
-            crit: false,
-            parried: false,
-            amplified: false,
-            lit_elements: Vec::new(),
-            updated_attacker_iai: a.iai_armed,
-            updated_attacker_streak: a.hammer_streak,
-            updated_defender_hp: b.hp,
-            updated_defender_iai: b.iai_armed,
-            updated_defender_streak: b.hammer_streak,
-        };
-    };
-
-    let (atk, def) = if wi == 0 { (a, b) } else { (b, a) };
-
-    if can_attempt_parry(atk, def) && def.parry_success {
-        return ExchangeOutcome {
-            attack_kind: AttackKind::Parry,
-            winner_idx: Some(wi),
-            loser_idx: Some(li),
-            damage: 0,
-            crit: false,
-            parried: true,
-            amplified: false,
-            lit_elements: if atk.weapon == Weapon::Staff {
-                atk.lit_elements.clone()
-            } else {
-                Vec::new()
-            },
-            updated_attacker_iai: false,
-            updated_attacker_streak: if atk.weapon == Weapon::Hammer {
-                0
-            } else {
-                atk.hammer_streak
-            },
-            updated_defender_hp: def.hp,
-            updated_defender_iai: true,
-            updated_defender_streak: def.hammer_streak,
-        };
-    }
-
+    let mut attack_kind = AttackKind::Clash;
+    let mut winner_idx = None;
+    let mut loser_idx = None;
+    let mut damage = 0u8;
     let mut crit = false;
+    let mut parried = false;
+    let mut shield_blocked = false;
     let mut amplified = false;
     let mut lit_elements = Vec::new();
-    let mut next_atk_iai = atk.iai_armed;
-    let mut next_atk_streak = atk.hammer_streak;
 
-    let (attack_kind, damage) = match atk.weapon {
-        Weapon::Sword => {
-            crit = atk.accuracy >= 100.0 && atk.wpm > 0;
-            (AttackKind::Slash, if crit { 2 } else { 1 })
+    if let Some((wi, li)) = pick_duel_winner(a, b) {
+        let (atk, def) = (inputs[wi], inputs[li]);
+        winner_idx = Some(wi);
+        loser_idx = Some(li);
+
+        if atk.weapon == Weapon::Staff {
+            lit_elements = mask_to_elements(merged[wi]);
         }
-        Weapon::Katana => {
-            let is_iai = atk.iai_armed && atk.accuracy >= 100.0 && atk.wpm > 0;
-            next_atk_iai = false;
-            if is_iai {
-                (AttackKind::Iai, DUEL_MAX_HP)
-            } else {
-                (AttackKind::Slash, 1)
+
+        if can_attempt_parry(atk, def) && def.parry_success {
+            attack_kind = AttackKind::Parry;
+            parried = true;
+            fighters[wi].iai_armed = false;
+            if atk.weapon == Weapon::Hammer {
+                fighters[wi].hammer_streak = 0;
             }
-        }
-        Weapon::Hammer => {
-            next_atk_streak = (atk.hammer_streak + 1).min(3);
-            (AttackKind::Smash, next_atk_streak)
-        }
-        Weapon::Staff => {
-            lit_elements = atk.lit_elements.clone();
-            let count = lit_elements.len();
-            amplified = count >= 4;
-            let dmg = match count {
-                0 | 1 => 1,
-                2 | 3 => 2,
-                _ => 3,
+            if atk.weapon == Weapon::Staff && fighters[wi].orb_mask == ALL_ORBS_MASK {
+                fighters[wi].orb_mask = 0;
+            }
+            fighters[li].iai_armed = true;
+        } else {
+            let (kind, raw_damage) = match atk.weapon {
+                Weapon::Sword => {
+                    crit = atk.accuracy >= 100.0 && atk.wpm > 0;
+                    (AttackKind::Slash, if crit { 2 } else { 1 })
+                }
+                Weapon::Katana => {
+                    let is_iai = atk.iai_armed && atk.accuracy >= 100.0 && atk.wpm > 0;
+                    fighters[wi].iai_armed = false;
+                    if is_iai {
+                        (AttackKind::Iai, DUEL_MAX_HP)
+                    } else {
+                        (AttackKind::Slash, 1)
+                    }
+                }
+                Weapon::Hammer => {
+                    let next = (atk.hammer_streak + 1).min(3);
+                    fighters[wi].hammer_streak = next;
+                    (AttackKind::Smash, next)
+                }
+                Weapon::Staff => {
+                    if fighters[wi].orb_mask == ALL_ORBS_MASK {
+                        amplified = true;
+                        fighters[wi].orb_mask = 0;
+                        (AttackKind::Beam, 3)
+                    } else if fighters[wi].orb_mask & Element::Fire.bit() != 0 {
+                        (AttackKind::Beam, 2)
+                    } else {
+                        (AttackKind::Beam, 1)
+                    }
+                }
             };
-            (AttackKind::Beam, dmg)
+            attack_kind = kind;
+            if fighters[li].shield > 0 && raw_damage > 0 {
+                damage = raw_damage - 1;
+                fighters[li].shield = 0;
+                shield_blocked = true;
+            } else {
+                damage = raw_damage;
+            }
+            fighters[li].hp = fighters[li].hp.saturating_sub(damage);
+            fighters[li].iai_armed = false;
+            fighters[li].hammer_streak = 0;
         }
-    };
+    }
+
+    for i in 0..2 {
+        if newly_lit[i] & Element::Earth.bit() != 0
+            && fighters[i].hp > 0
+            && fighters[i].hp < DUEL_MAX_HP
+        {
+            fighters[i].hp += 1;
+            fighters[i].healed = true;
+        }
+    }
 
     ExchangeOutcome {
         attack_kind,
-        winner_idx: Some(wi),
-        loser_idx: Some(li),
+        winner_idx,
+        loser_idx,
         damage,
         crit,
-        parried: false,
+        parried,
+        shield_blocked,
         amplified,
         lit_elements,
-        updated_attacker_iai: next_atk_iai,
-        updated_attacker_streak: next_atk_streak,
-        updated_defender_hp: def.hp.saturating_sub(damage),
-        updated_defender_iai: false,
-        updated_defender_streak: 0,
+        fighters,
     }
 }
 
@@ -402,6 +486,8 @@ mod tests {
             hp: DUEL_MAX_HP,
             iai_armed: false,
             hammer_streak: 0,
+            orb_mask: 0,
+            shield: 0,
             wpm,
             accuracy,
             lit_elements: Vec::new(),
@@ -437,7 +523,7 @@ mod tests {
 
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..50 {
-            let (words, tags) = pool.generate_prompt(&common, &mut rng);
+            let (words, tags) = pool.generate_prompt(&common, [0; 4], &mut rng);
             assert_eq!(words.len(), SPELL_WORD_COUNT);
             assert_eq!(tags.len(), 4);
             assert!((1..=2).contains(&tags[0].index));
@@ -473,9 +559,30 @@ mod tests {
             .chain(common.iter().copied().take(15))
             .collect();
         for _ in 0..30 {
-            let (words, _) = pool.generate_prompt(&colliding, &mut rng);
+            let (words, _) = pool.generate_prompt(&colliding, [0; 4], &mut rng);
             let uniq: HashSet<&str> = words.iter().map(String::as_str).collect();
             assert_eq!(uniq.len(), SPELL_WORD_COUNT);
+        }
+    }
+
+    #[test]
+    fn spell_prompt_orders_missing_elements_first() {
+        let pool = SpellPool::load();
+        let common = crate::words::load_words();
+        for seed in 0..16u64 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let (_, tags) = pool.generate_prompt(&common, [1, 0, 1, 0], &mut rng);
+            let first_two: HashSet<Element> = tags[..2].iter().map(|t| t.element).collect();
+            let last_two: HashSet<Element> = tags[2..].iter().map(|t| t.element).collect();
+            assert_eq!(first_two, HashSet::from([Element::Ice, Element::Air]));
+            assert_eq!(last_two, HashSet::from([Element::Fire, Element::Earth]));
+            for pair in tags.windows(2) {
+                assert!(pair[1].index - pair[0].index >= 2);
+            }
+
+            let (_, mirror_tags) = pool.generate_prompt(&common, [2, 1, 0, 1], &mut rng);
+            assert_eq!(mirror_tags[0].element, Element::Earth);
+            assert_eq!(mirror_tags[3].element, Element::Fire);
         }
     }
 
@@ -512,6 +619,9 @@ mod tests {
     #[test]
     fn spell_orbs_and_combat_matrix() {
         assert_eq!(Weapon::from_opt(Some("katana")), Weapon::Katana);
+        assert_eq!(Weapon::from_opt(Some("staff")), Weapon::Staff);
+        assert_eq!(Weapon::from_opt(Some("Book")), Weapon::Staff);
+        assert_eq!(Weapon::from_opt(Some("BOOK")), Weapon::Staff);
         assert_eq!(Weapon::from_opt(Some("unknown")), Weapon::Sword);
         assert_eq!(Weapon::from_opt(None), Weapon::Sword);
         let mut wrng = StdRng::seed_from_u64(1);
@@ -549,23 +659,36 @@ mod tests {
         assert_eq!(r.attack_kind, AttackKind::Slash);
         assert_eq!(r.damage, 1);
         assert!(!r.crit);
-        assert_eq!(r.updated_defender_hp, 4);
+        assert_eq!(r.fighters[1].hp, 4);
 
         let r = resolve_exchange(&fighter(Weapon::Sword, 80, 100.0), &fighter(Weapon::Sword, 60, 90.0));
         assert_eq!(r.attack_kind, AttackKind::Slash);
         assert_eq!(r.damage, 2);
         assert!(r.crit);
-        assert_eq!(r.updated_defender_hp, 3);
+        assert_eq!(r.fighters[1].hp, 3);
 
-        // Staff 0..=4 orbs
-        let all_elems = [Element::Fire, Element::Ice, Element::Earth, Element::Air];
-        for (n, expected_dmg) in [(0usize, 1u8), (1, 1), (2, 2), (3, 2), (4, 3)] {
+        // Book (Weapon::Staff) damage matrix: 0 -> 1, Fire -> 2, I/E/A without Fire -> 1, 4/4 -> 3 & clears
+        let all_elems = CANONICAL_ELEMENTS;
+        let cases: &[(&[Element], u8, bool)] = &[
+            (&[], 1, false),
+            (&[Element::Fire], 2, false),
+            (&[Element::Ice, Element::Earth, Element::Air], 1, false),
+            (&[Element::Fire, Element::Ice, Element::Air], 2, false),
+            (&all_elems, 3, true),
+        ];
+        for &(elems, expected_dmg, expected_amp) in cases {
             let mut a = fighter(Weapon::Staff, 75, 96.0);
-            a.lit_elements = all_elems[..n].to_vec();
+            a.lit_elements = elems.to_vec();
             let r = resolve_exchange(&a, &fighter(Weapon::Sword, 60, 95.0));
             assert_eq!(r.attack_kind, AttackKind::Beam);
             assert_eq!(r.damage, expected_dmg);
-            assert_eq!(r.amplified, n == 4);
+            assert_eq!(r.amplified, expected_amp);
+            assert_eq!(r.lit_elements.len(), elems.len());
+            if expected_amp {
+                assert_eq!(r.fighters[0].orb_mask, 0);
+            } else {
+                assert_eq!(r.fighters[0].orb_mask, elements_to_mask(elems));
+            }
         }
 
         // Hammer streak 0->1->2->3->3 (no 100% crit), resets on loss
@@ -576,20 +699,20 @@ mod tests {
             assert_eq!(r.attack_kind, AttackKind::Smash);
             assert_eq!(r.damage, expected);
             assert!(!r.crit);
-            assert_eq!(r.updated_attacker_streak, expected);
+            assert_eq!(r.fighters[0].hammer_streak, expected);
         }
         let mut h_lose = fighter(Weapon::Hammer, 50, 90.0);
         h_lose.hammer_streak = 2;
         let r = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &h_lose);
-        assert_eq!(r.updated_defender_streak, 0);
+        assert_eq!(r.fighters[1].hammer_streak, 0);
 
         // Katana uncharged win @ 100% -> 1 dmg
         let r = resolve_exchange(&fighter(Weapon::Katana, 80, 100.0), &fighter(Weapon::Sword, 60, 90.0));
         assert_eq!(r.attack_kind, AttackKind::Slash);
         assert_eq!(r.damage, 1);
-        assert!(!r.updated_attacker_iai);
+        assert!(!r.fighters[0].iai_armed);
 
-        // Katana parry @ 100% blocks Sword crit, Staff 4/4 beam, Hammer streak 2, Katana armed Iai
+        // Katana parry @ 100% blocks Sword crit, Book 4/4 beam (clears orbs), Hammer streak 2, Katana armed Iai
         let mut staff4 = fighter(Weapon::Staff, 90, 99.0);
         staff4.lit_elements = all_elems.to_vec();
         let mut hammer2 = fighter(Weapon::Hammer, 90, 99.0);
@@ -601,10 +724,11 @@ mod tests {
             assert_eq!(r.attack_kind, AttackKind::Parry);
             assert!(r.parried);
             assert_eq!(r.damage, 0);
-            assert_eq!(r.updated_defender_hp, DUEL_MAX_HP);
-            assert!(r.updated_defender_iai);
-            assert_eq!(r.updated_attacker_streak, 0);
-            assert!(!r.updated_attacker_iai);
+            assert_eq!(r.fighters[1].hp, DUEL_MAX_HP);
+            assert!(r.fighters[1].iai_armed);
+            assert_eq!(r.fighters[0].hammer_streak, 0);
+            assert!(!r.fighters[0].iai_armed);
+            assert_eq!(r.fighters[0].orb_mask, 0);
         }
 
         // AFK Katana (wpm=0, acc=100) cannot parry
@@ -618,29 +742,29 @@ mod tests {
         let r = resolve_exchange(&k, &fighter(Weapon::Sword, 60, 90.0));
         assert_eq!(r.attack_kind, AttackKind::Iai);
         assert_eq!(r.damage, 5);
-        assert_eq!(r.updated_defender_hp, 0);
-        assert!(!r.updated_attacker_iai);
+        assert_eq!(r.fighters[1].hp, 0);
+        assert!(!r.fighters[0].iai_armed);
 
         // Armed Katana win @ 99% -> 1 dmg, charge spent
         k.accuracy = 99.0;
         let r = resolve_exchange(&k, &fighter(Weapon::Sword, 60, 90.0));
         assert_eq!(r.attack_kind, AttackKind::Slash);
         assert_eq!(r.damage, 1);
-        assert!(!r.updated_attacker_iai);
+        assert!(!r.fighters[0].iai_armed);
 
         // Armed Katana losing @ 100% -> double parry, stays armed
         let mut k_def = fighter(Weapon::Katana, 50, 100.0);
         k_def.iai_armed = true;
         let r = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &k_def);
         assert!(r.parried);
-        assert!(r.updated_defender_iai);
+        assert!(r.fighters[1].iai_armed);
 
         // Armed Katana losing @ 92% -> takes hit, Iai broken
         k_def.accuracy = 92.0;
         let r = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &k_def);
         assert!(!r.parried);
         assert_eq!(r.damage, 1);
-        assert!(!r.updated_defender_iai);
+        assert!(!r.fighters[1].iai_armed);
 
         // Draws preserve state
         let mut a_draw = fighter(Weapon::Katana, 70, 96.02);
@@ -653,5 +777,123 @@ mod tests {
         assert_eq!(r.damage, 0);
         let r0 = resolve_exchange(&fighter(Weapon::Sword, 0, 100.0), &fighter(Weapon::Katana, 0, 100.0));
         assert_eq!(r0.attack_kind, AttackKind::Clash);
+    }
+
+    #[test]
+    fn book_elements_effects_and_edge_cases() {
+        // Fire held persists across a win (<4) and a loss
+        let mut book = fighter(Weapon::Staff, 80, 95.0);
+        book.orb_mask = Element::Fire.bit();
+        let win = resolve_exchange(&book, &fighter(Weapon::Sword, 60, 95.0));
+        assert_eq!(win.damage, 2);
+        assert_eq!(win.fighters[0].orb_mask, Element::Fire.bit());
+        let loss = resolve_exchange(&fighter(Weapon::Sword, 90, 95.0), &book);
+        assert_eq!(loss.fighters[1].orb_mask, Element::Fire.bit());
+
+        // Ice first channel blocks 1->0 before damage (still Slash, not Clash), 2->1, Iai 5->4
+        let mut ice_book = fighter(Weapon::Staff, 50, 95.0);
+        ice_book.lit_elements = vec![Element::Ice];
+        let b1 = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &ice_book);
+        assert_eq!(b1.attack_kind, AttackKind::Slash);
+        assert!(b1.shield_blocked);
+        assert_eq!(b1.damage, 0);
+        assert_eq!(b1.fighters[1].hp, 5);
+        assert_eq!(b1.fighters[1].shield, 0);
+        assert_eq!(b1.fighters[1].orb_mask, Element::Ice.bit());
+
+        let b2 = resolve_exchange(&fighter(Weapon::Sword, 80, 100.0), &ice_book);
+        assert!(b2.shield_blocked);
+        assert_eq!(b2.damage, 1);
+        assert_eq!(b2.fighters[1].hp, 4);
+
+        let mut iai = fighter(Weapon::Katana, 80, 100.0);
+        iai.iai_armed = true;
+        let b5 = resolve_exchange(&iai, &ice_book);
+        assert!(b5.shield_blocked);
+        assert_eq!(b5.damage, 4);
+        assert_eq!(b5.fighters[1].hp, 1);
+
+        // Ice does not stack past 1, and re-typing already-held Ice does not re-grant shield
+        let mut stacked = fighter(Weapon::Staff, 80, 95.0);
+        stacked.shield = 1;
+        stacked.lit_elements = vec![Element::Ice];
+        assert_eq!(resolve_exchange(&stacked, &fighter(Weapon::Sword, 60, 90.0)).fighters[0].shield, 1);
+        let mut repeat_ice = fighter(Weapon::Staff, 80, 95.0);
+        repeat_ice.orb_mask = Element::Ice.bit();
+        repeat_ice.lit_elements = vec![Element::Ice];
+        assert_eq!(resolve_exchange(&repeat_ice, &fighter(Weapon::Sword, 60, 90.0)).fighters[0].shield, 0);
+
+        // Earth heals +1 after damage when 0 < hp < 5 (loss, win, clash), capped at 5, no revive at 0, no repeat
+        let mut earth_loss = fighter(Weapon::Staff, 50, 95.0);
+        earth_loss.lit_elements = vec![Element::Earth];
+        let el = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &earth_loss);
+        assert_eq!(el.damage, 1);
+        assert_eq!(el.fighters[1].hp, 5);
+        assert!(el.fighters[1].healed);
+
+        let mut earth_full_win = fighter(Weapon::Staff, 80, 95.0);
+        earth_full_win.lit_elements = vec![Element::Earth];
+        let ef = resolve_exchange(&earth_full_win, &fighter(Weapon::Sword, 60, 95.0));
+        assert_eq!(ef.fighters[0].hp, 5);
+        assert!(!ef.fighters[0].healed);
+
+        let mut earth_hurt_win = fighter(Weapon::Staff, 80, 95.0);
+        earth_hurt_win.hp = 3;
+        earth_hurt_win.lit_elements = vec![Element::Earth];
+        let ew = resolve_exchange(&earth_hurt_win, &fighter(Weapon::Sword, 60, 95.0));
+        assert_eq!(ew.fighters[0].hp, 4);
+        assert!(ew.fighters[0].healed);
+
+        let mut earth_lethal = fighter(Weapon::Staff, 50, 95.0);
+        earth_lethal.hp = 1;
+        earth_lethal.lit_elements = vec![Element::Earth];
+        let ed = resolve_exchange(&fighter(Weapon::Sword, 80, 95.0), &earth_lethal);
+        assert_eq!(ed.fighters[1].hp, 0);
+        assert!(!ed.fighters[1].healed);
+
+        let mut earth_repeat = fighter(Weapon::Staff, 80, 95.0);
+        earth_repeat.hp = 3;
+        earth_repeat.orb_mask = Element::Earth.bit();
+        earth_repeat.lit_elements = vec![Element::Earth];
+        let er = resolve_exchange(&earth_repeat, &fighter(Weapon::Sword, 60, 95.0));
+        assert_eq!(er.fighters[0].hp, 3);
+        assert!(!er.fighters[0].healed);
+
+        // Air tailwind: +12% min +6 when wpm > 0, 0 when wpm == 0, raw wpm kept in can_attempt_parry
+        let mut air40 = fighter(Weapon::Staff, 40, 95.0);
+        air40.orb_mask = Element::Air.bit();
+        assert_eq!(effective_wpm(&air40), 46);
+        let mut air90 = fighter(Weapon::Staff, 90, 95.0);
+        air90.lit_elements = vec![Element::Air];
+        assert_eq!(effective_wpm(&air90), 100);
+        assert!(can_attempt_parry(&air90, &fighter(Weapon::Katana, 45, 100.0)));
+        let mut air0 = fighter(Weapon::Staff, 0, 100.0);
+        air0.orb_mask = Element::Air.bit();
+        assert_eq!(effective_wpm(&air0), 0);
+        assert_eq!(pick_duel_winner(&air0, &fighter(Weapon::Sword, 1, 90.0)), Some((1, 0)));
+
+        // 4/4 Surge stays armed on loss and clash; Katana parry keeps <4 orbs
+        let mut surge = fighter(Weapon::Staff, 50, 95.0);
+        surge.orb_mask = Element::Fire.bit() | Element::Ice.bit() | Element::Earth.bit();
+        surge.lit_elements = vec![Element::Air];
+        let sl = resolve_exchange(&fighter(Weapon::Sword, 90, 95.0), &surge);
+        assert_eq!(sl.fighters[1].orb_mask, ALL_ORBS_MASK);
+        let mut clash_book = fighter(Weapon::Staff, 60, 95.0);
+        clash_book.hp = 3;
+        clash_book.orb_mask = Element::Fire.bit() | Element::Air.bit();
+        clash_book.lit_elements = vec![Element::Ice, Element::Earth];
+        let cl = resolve_exchange(&clash_book, &fighter(Weapon::Sword, 67, 95.0));
+        assert_eq!(cl.attack_kind, AttackKind::Clash);
+        assert_eq!(cl.fighters[0].orb_mask, ALL_ORBS_MASK);
+        assert_eq!(cl.fighters[0].shield, 1);
+        assert_eq!(cl.fighters[0].hp, 4);
+        assert!(cl.fighters[0].healed);
+
+        let mut two_orbs = fighter(Weapon::Staff, 80, 95.0);
+        two_orbs.lit_elements = vec![Element::Fire, Element::Ice];
+        let pr = resolve_exchange(&two_orbs, &fighter(Weapon::Katana, 45, 100.0));
+        assert!(pr.parried);
+        assert_eq!(pr.fighters[0].orb_mask, Element::Fire.bit() | Element::Ice.bit());
+        assert_eq!(pr.lit_elements, vec![Element::Fire, Element::Ice]);
     }
 }
