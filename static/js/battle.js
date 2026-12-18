@@ -3,7 +3,7 @@ import { createDuelArena } from './duel-arena.js';
 import { renderCardArt } from './landing-hero.js';
 import { createRaceTrack, normalizeRaceTheme } from './race-track.js';
 import { createTrainingTrack, renderStylePreview } from './training-track.js';
-import { renderWeaponPreview, sanitizeWeapon, WEAPONS } from './weapons.js';
+import { renderWeaponPreview, sanitizeWeapon, weaponLabel, WEAPONS } from './weapons.js';
 
 const STORAGE_NAME = 'neko_type_name';
 const STORAGE_CAT = 'neko_type_cat';
@@ -713,7 +713,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       if (r.id === youId) tags.innerHTML += '<em class="tag tag-you">you</em>';
       if (r.id === state.host_id && !state.is_public) tags.innerHTML += '<em class="tag tag-host">host</em>';
       if (r.is_bot) tags.innerHTML += '<em class="tag tag-bot">bot</em>';
-      if (isDuel && r.weapon) tags.innerHTML += `<em class="tag tag-weapon">${sanitizeWeapon(r.weapon)}</em>`;
+      if (isDuel && r.weapon) tags.innerHTML += `<em class="tag tag-weapon">${weaponLabel(r.weapon)}</em>`;
       if (!state.is_public && !r.is_bot && r.connected && r.id !== state.host_id) {
         tags.innerHTML += r.ready
           ? '<em class="tag tag-ready">ready</em>'

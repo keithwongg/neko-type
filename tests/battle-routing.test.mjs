@@ -341,6 +341,15 @@ test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of 
       { id: 'p2', name: 'Blade', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
     ],
   };
+  sock.emit('message', { data: JSON.stringify({ ...baseState, phase: 'waiting', round: 0 }) });
+  const rosterHtml = env.getEl('battle-roster').children
+    .flatMap((card) => card.children)
+    .flatMap((meta) => meta.children)
+    .map((el) => el.innerHTML || '')
+    .join(' ');
+  assert.ok(rosterHtml.includes('<em class="tag tag-weapon">Book</em>'), `expected Book tag in roster, got: ${rosterHtml}`);
+  assert.equal(rosterHtml.includes('>staff<'), false, 'waiting room roster must not leak internal staff label');
+
   sock.emit('message', { data: JSON.stringify(baseState) });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0][0], ['alchemy', 'ember']);
