@@ -302,11 +302,13 @@ test('spectator hides typing section, shows spectate banner, and does not submit
 test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of short quote words', async () => {
   const env = setupBattleEnv('/room/MAGE01');
   const { createBattleController } = await import('../static/js/battle.js');
+  const fs = await import('node:fs');
   const calls = [];
+  let activeCallbacks = null;
   const battle = createBattleController({
     typingHost: {
       prepareBattleWords(...args) { calls.push(args); },
-      startBattleTyping() {},
+      startBattleTyping(cbs) { activeCallbacks = cbs; },
       lockBattleTyping() {},
       clearBattleTyping() {},
     },
@@ -319,33 +321,57 @@ test('Staff fighter in 1v1 duel loads spell_words and spell_elements instead of 
   const sock = env.getSocket();
   sock.emit('open');
   sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
-  sock.emit('message', {
-    data: JSON.stringify({
-      type: 'room_state',
-      code: 'MAGE01',
-      is_public: false,
-      duration_secs: 10,
-      race_style: 'duel',
-      phase: 'countdown',
-      host_id: 'p1',
-      wait_remaining_ms: 0,
-      countdown_secs: 3,
-      round: 1,
-      quote_source: 'Book',
-      words: ['quote', 'one'],
-      spell_words: ['alchemy', 'ember'],
-      spell_elements: [{ index: 1, element: 'fire' }],
-      racers: [
-        { id: 'p1', name: 'Mage', cat_id: 'mochi', is_bot: false, weapon: 'staff', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
-        { id: 'p2', name: 'Blade', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
-      ],
-    }),
-  });
+  const baseState = {
+    type: 'room_state',
+    code: 'MAGE01',
+    is_public: false,
+    duration_secs: 10,
+    race_style: 'duel',
+    phase: 'countdown',
+    host_id: 'p1',
+    wait_remaining_ms: 0,
+    countdown_secs: 3,
+    round: 1,
+    quote_source: 'Book',
+    words: ['quote', 'one'],
+    spell_words: ['alchemy', 'ember'],
+    spell_elements: [{ index: 1, element: 'fire' }],
+    racers: [
+      { id: 'p1', name: 'Mage', cat_id: 'mochi', is_bot: false, weapon: 'staff', orbs: ['earth', 'air'], shield: 1, ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+      { id: 'p2', name: 'Blade', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+    ],
+  };
+  sock.emit('message', { data: JSON.stringify(baseState) });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0][0], ['alchemy', 'ember']);
   assert.equal(calls[0][2], '');
   assert.deepEqual(calls[0][3], [{ index: 1, element: 'fire' }]);
+  assert.deepEqual(calls[0][4], ['earth', 'air']);
+
+  sock.emit('message', { data: JSON.stringify({ ...baseState, phase: 'racing' }) });
+  assert.ok(activeCallbacks && typeof activeCallbacks.onProgress === 'function');
+  activeCallbacks.onProgress({ trackChars: 12, liveWpm: 60, remainingSecs: 8, litOrbs: ['fire'] });
+
+  // Switch local weapon to sword on next round -> bankedOrbs is null
+  sock.emit('message', {
+    data: JSON.stringify({
+      ...baseState,
+      round: 2,
+      words: ['next', 'round'],
+      racers: [
+        { id: 'p1', name: 'Mage', cat_id: 'mochi', is_bot: false, weapon: 'sword', ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        baseState.racers[1],
+      ],
+    }),
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][4], null);
   battle.exit();
+
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes('prepareBattleWords(words, dur, quoteSource = \'\', spellElements = null, bankedOrbs = null)'));
+  assert.ok(appSrc.includes('view.renderWords(words, spellElements, bankedOrbs)'));
+  assert.equal(appSrc.split('litOrbs: view.getLitSpellElements()').length - 1, 2);
 });
 
 test('host promotion during finished phase reveals rematch button for new host', async () => {

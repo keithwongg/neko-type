@@ -338,7 +338,8 @@ test('createTypingView tags elemental words without extra children and updates o
 
   view.renderWords(
     ['alchemy', 'ember', 'solstice', 'glacier'],
-    [{ index: 1, element: 'fire' }, { index: 3, element: 'ice' }],
+    [{ index: 3, element: 'ice' }, { index: 1, element: 'fire' }],
+    ['air', 'unknown'],
   );
   const fireWord = wordsInnerEl.children[1];
   assert.equal(fireWord.children.length, 'ember'.length, 'no extra child span inside .word');
@@ -346,11 +347,17 @@ test('createTypingView tags elemental words without extra children and updates o
   assert.ok(fireWord.classList.contains('word-el-fire'));
   assert.equal(spellOrbStripEl.hidden, false);
 
-  const countLit = () => spellOrbStripEl.children.filter((c) => c.classList.contains('is-lit')).length;
+  const chipEls = () => spellOrbStripEl.children.filter((c) => c.classList.contains('spell-orb'));
+  const chipLabels = () => chipEls().map((c) => c.textContent);
+  const litLabels = () => chipEls().filter((c) => c.classList.contains('is-lit')).map((c) => c.textContent);
+  const bankedLabels = () => chipEls().filter((c) => c.classList.contains('is-banked')).map((c) => c.textContent);
   const summaryText = () => spellOrbStripEl.children.find((c) => c.classList.contains('spell-orb-summary'))?.textContent || '';
 
-  assert.equal(countLit(), 0);
-  assert.equal(summaryText(), '0/4 orbs · 1 dmg');
+  assert.deepEqual(chipLabels(), ['F +1 dmg', 'I shield', 'E +1 hp', 'A +12% wpm']);
+  assert.deepEqual(bankedLabels(), ['A +12% wpm']);
+  assert.deepEqual(litLabels(), ['A +12% wpm']);
+  assert.deepEqual(view.getLitSpellElements(), []);
+  assert.equal(summaryText(), '1/4 · 1 dmg');
 
   view.syncSnapshot({
     typed: ['alchemy', 'embx', ''],
@@ -361,10 +368,11 @@ test('createTypingView tags elemental words without extra children and updates o
     elapsedSecs: 3,
     liveWpm: 60,
   }, [1, 2]);
-  assert.equal(countLit(), 0);
-  assert.equal(summaryText(), '0/4 orbs · 1 dmg');
+  assert.deepEqual(view.getLitSpellElements(), []);
+  assert.deepEqual(litLabels(), ['A +12% wpm']);
+  assert.equal(summaryText(), '1/4 · 1 dmg');
 
-  // After backspace fix + frontier exact match on word 3
+  // After backspace fix + frontier exact match on word 3 (3/4 with Fire -> 2 dmg)
   view.syncSnapshot({
     typed: ['alchemy', 'ember', 'solstice', 'glacier'],
     activeIndex: 3,
@@ -374,11 +382,45 @@ test('createTypingView tags elemental words without extra children and updates o
     elapsedSecs: 6,
     liveWpm: 72,
   }, [1, 3]);
-  assert.equal(countLit(), 2);
-  assert.equal(summaryText(), '2/4 orbs · 2 dmg');
+  assert.deepEqual(view.getLitSpellElements().sort(), ['fire', 'ice']);
+  assert.deepEqual(litLabels(), ['F +1 dmg', 'I shield', 'A +12% wpm']);
+  assert.equal(summaryText(), '3/4 · 2 dmg');
+
+  // Backspacing newly typed ember drops Fire while keeping banked Air and typed Ice
+  view.syncSnapshot({
+    typed: ['alchemy', 'embe', 'solstice', 'glacier'],
+    activeIndex: 3,
+    status: 'running',
+    durationSecs: 10,
+    remainingSecs: 3,
+    elapsedSecs: 7,
+    liveWpm: 68,
+  }, [1]);
+  assert.deepEqual(view.getLitSpellElements(), ['ice']);
+  assert.deepEqual(litLabels(), ['I shield', 'A +12% wpm']);
+  assert.deepEqual(bankedLabels(), ['A +12% wpm']);
+  assert.equal(summaryText(), '2/4 · 1 dmg');
+
+  // Reaching 4/4 shows SURGE READY!
+  view.renderWords(
+    ['ember', 'glacier'],
+    [{ index: 0, element: 'fire' }, { index: 1, element: 'ice' }],
+    ['earth', 'air'],
+  );
+  view.syncSnapshot({
+    typed: ['ember', 'glacier'],
+    activeIndex: 1,
+    status: 'running',
+    durationSecs: 10,
+    remainingSecs: 5,
+    elapsedSecs: 5,
+    liveWpm: 80,
+  }, [0, 1]);
+  assert.equal(summaryText(), '4/4 SURGE READY!');
 
   view.renderWords(['plain']);
   assert.equal(spellOrbStripEl.hidden, true);
+  assert.deepEqual(view.getLitSpellElements(), []);
 });
 
 test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY banner, and trimmed 1v1 copy', async () => {

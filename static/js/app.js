@@ -947,6 +947,7 @@ function startTickLoop() {
         trackChars: snap.trackChars,
         liveWpm: snap.liveWpm,
         remainingSecs: snap.remainingSecs,
+        litOrbs: view.getLitSpellElements(),
       });
     }
 
@@ -1076,7 +1077,7 @@ async function loadSoloRun(dur = durationSecs) {
 }
 
 const typingHost = {
-  prepareBattleWords(words, dur, quoteSource = '', spellElements = null) {
+  prepareBattleWords(words, dur, quoteSource = '', spellElements = null, bankedOrbs = null) {
     stopTickLoop();
     battleTypingLocked = true;
     battleCallbacks = null;
@@ -1090,7 +1091,7 @@ const typingHost = {
       quoteSourceLine.hidden = true;
     }
     view.showTypingView();
-    view.renderWords(words, spellElements);
+    view.renderWords(words, spellElements, bankedOrbs);
     view.updateHud(engine.getSnapshot(performance.now()));
     view.setFocused(true);
     inputEl.value = '';
@@ -1410,6 +1411,7 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
       trackChars: snap.trackChars,
       liveWpm: snap.liveWpm,
       remainingSecs: snap.remainingSecs,
+      litOrbs: view.getLitSpellElements(),
     });
     if (hadError) battleCallbacks.onError();
     else battleCallbacks.onHit?.();

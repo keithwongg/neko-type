@@ -216,12 +216,14 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         words: state.spell_words,
         quoteSource: '',
         spellElements: state.spell_elements || [],
+        bankedOrbs: Array.isArray(me?.orbs) ? me.orbs : [],
       };
     }
     return {
       words: state.words || [],
       quoteSource: state.quote_source || '',
       spellElements: null,
+      bankedOrbs: null,
     };
   }
 
@@ -797,6 +799,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
         if (state.race_style === 'duel') {
           if ((state.round || 1) === 1) duelArena.reset();
           else duelArena.clearBanner();
+          duelArena.setLocalOrbs([]);
         }
       }
       return { key, spectating: true };
@@ -809,8 +812,9 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       if (state.race_style === 'duel') {
         if ((state.round || 1) === 1) duelArena.reset();
         else duelArena.clearBanner();
+        duelArena.setLocalOrbs([]);
       }
-      typingHost.prepareBattleWords(prompt.words, state.duration_secs, prompt.quoteSource, prompt.spellElements);
+      typingHost.prepareBattleWords(prompt.words, state.duration_secs, prompt.quoteSource, prompt.spellElements, prompt.bankedOrbs);
     }
     return { key, spectating: false };
   }
@@ -854,10 +858,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
 
     typingHost.startBattleTyping({
-      onProgress({ trackChars, liveWpm }) {
+      onProgress({ trackChars, liveWpm, litOrbs }) {
         lastProgress = { trackChars, liveWpm };
         if (activeRaceStyle === 'duel') {
           duelArena.setLocalProgress({ trackChars, liveWpm });
+          if (Array.isArray(litOrbs)) duelArena.setLocalOrbs(litOrbs);
         } else if (activeRaceStyle === 'track') {
           ovalBattleTrack.setLocalProgress({ trackChars, liveWpm });
         } else {
