@@ -1102,5 +1102,149 @@
     "tier": "short",
     "source": "Short Essays on Focus",
     "text": "Finish one small promise completely before inviting three shiny new plans onto your crowded desk."
+  },
+  {
+    "id": 185,
+    "tier": "short",
+    "source": "Engineering Weekly Notes",
+    "text": "A brief written memo saves an entire afternoon of scattered messages and uncertain follow-up calls."
+  },
+  {
+    "id": 186,
+    "tier": "short",
+    "source": "Product Briefings",
+    "text": "Trim the scope early so the team can polish the core workflow instead of rushing every corner at launch."
+  },
+  {
+    "id": 187,
+    "tier": "short",
+    "source": "Design Review Handbook",
+    "text": "Clear labels do more quiet work for a reader than any clever icon tucked beside a crowded toolbar."
+  },
+  {
+    "id": 188,
+    "tier": "short",
+    "source": "Team Operations Manual",
+    "text": "Leave every handoff with one named owner, one concrete next step, and a realistic date to check back."
+  },
+  {
+    "id": 189,
+    "tier": "short",
+    "source": "Engineering Weekly Notes",
+    "text": "Small, focused commits turn code review into a calm conversation rather than a tense evening marathon."
+  },
+  {
+    "id": 190,
+    "tier": "short",
+    "source": "Product Briefings",
+    "text": "Listen closely to what frustrated the customer before sketching the neatest solution on your whiteboard."
+  },
+  {
+    "id": 191,
+    "tier": "short",
+    "source": "Design Review Handbook",
+    "text": "Steady spacing and honest hierarchy help busy readers locate the key metric in less than two seconds."
+  },
+  {
+    "id": 192,
+    "tier": "short",
+    "source": "Team Operations Manual",
+    "text": "Send the meeting agenda a day ahead so quiet thinkers arrive ready to shape the final decision too."
+  },
+  {
+    "id": 193,
+    "tier": "short",
+    "source": "Engineering Weekly Notes",
+    "text": "When a dashboard alert fires twice for harmless noise, fix the threshold before everyone ignores it."
+  },
+  {
+    "id": 194,
+    "tier": "short",
+    "source": "Product Briefings",
+    "text": "A candid roadmap explains what stays on the backlog just as clearly as what ships this quarter."
+  },
+  {
+    "id": 195,
+    "tier": "short",
+    "source": "Design Review Handbook",
+    "text": "Test your draft layout with real names and messy numbers, because tidy placeholders always hide flaws."
+  },
+  {
+    "id": 196,
+    "tier": "short",
+    "source": "Team Operations Manual",
+    "text": "Protect two uninterrupted hours each morning for deep work before opening the inbox or chat queue."
+  },
+  {
+    "id": 197,
+    "tier": "medium",
+    "source": "Engineering Weekly Notes",
+    "text": "Good release notes read like a thoughtful postcard from the builder to the operator. State what changed, note any config update required, and name the exact metric that confirms the deploy settled cleanly."
+  },
+  {
+    "id": 198,
+    "tier": "medium",
+    "source": "Product Briefings",
+    "text": "Quarterly planning runs far smoother when teams audit finished projects first. Reviewing which bets moved real outcomes and which lingered quietly keeps the next sprint grounded in evidence instead of wishful optimism."
+  },
+  {
+    "id": 199,
+    "tier": "medium",
+    "source": "Design Review Handbook",
+    "text": "Strong critique separates the artifact on the screen from the person who drafted it. Point to the exact step where a newcomer hesitates, describe the friction plainly, and invite two practical options to test next."
+  },
+  {
+    "id": 200,
+    "tier": "medium",
+    "source": "Team Operations Manual",
+    "text": "Whenever a recurring checklist keeps slipping past its deadline, look at the friction inside the process before blaming the calendar. Removing one redundant approval step often restores both speed and careful attention."
+  },
+  {
+    "id": 201,
+    "tier": "medium",
+    "source": "Engineering Weekly Notes",
+    "text": "Writing down why a shortcut was taken takes thirty seconds today and saves a future teammate three hours of detective work. Future readers rarely resent simple code, yet they always puzzle over unexplained compromises."
+  },
+  {
+    "id": 202,
+    "tier": "medium",
+    "source": "Product Briefings",
+    "text": "Before scheduling another status meeting, ask whether a concise weekly digest would inform everyone faster. Reserve live calendar time for trade-offs that truly need debate, not for reading rows from a shared tracker."
+  },
+  {
+    "id": 203,
+    "tier": "long",
+    "source": "Engineering Weekly Notes",
+    "text": "Reliable software rarely comes from a single dramatic rewrite. It grows out of dozens of modest habits practiced every week: keeping logs readable, writing tests that reproduce real bugs before patching them, deleting unused flags after rollout, and rehearsing rollback steps on a quiet Tuesday. When an unexpected outage finally arrives, calm preparation beats hurried heroics every single time."
+  },
+  {
+    "id": 204,
+    "tier": "long",
+    "source": "Product Briefings",
+    "text": "Every new feature arrives with two price tags. The first is the sprint spent designing, building, and documenting it for launch day. The second is the quiet carrying cost paid across every future quarter in support tickets, onboarding copy, edge cases, and extra clutter for readers who only wanted the basics. Asking whether a modest improvement earns that long-term rent keeps a product sharp and durable."
+  },
+  {
+    "id": 205,
+    "tier": "long",
+    "source": "Design Review Handbook",
+    "text": "Accessibility is easiest when it sits at the drafting table from the very first sketch rather than arriving as a rushed checklist the night before release. Checking contrast on muted captions, pairing color shifts with clear underlines or symbols, and verifying keyboard focus order from top to bottom does not merely help a subset of visitors. It produces a clearer, steadier interface for everyone reading under harsh office glare."
+  },
+  {
+    "id": 206,
+    "tier": "long",
+    "source": "Team Operations Manual",
+    "text": "A healthy cross-functional handoff feels less like tossing a sealed parcel over a fence and more like walking a colleague through a tidy workshop. Share the original goal, link the final draft and open issues in one folder, flag the single risk most likely to surface next week, and note the budget or timeline margin that remains. Five attentive minutes at the seam prevent days of duplicated effort downstream."
+  },
+  {
+    "id": 207,
+    "tier": "long",
+    "source": "Engineering Weekly Notes",
+    "text": "During a high-priority incident, the most valuable person in the room is often the quiet note-taker keeping a dated timeline. While engineers inspect queues, verify recent patches, and isolate faulty config changes, an accurate running ledger stops the group from repeating the same query twice. Once service recovers, that same calm record becomes the backbone of an honest review that strengthens the whole system."
+  },
+  {
+    "id": 208,
+    "tier": "long",
+    "source": "Product Briefings",
+    "text": "Teams that ship steadily across an entire year share a surprising trait: they treat finishing as a distinct craft rather than an afterthought. When a project reaches ninety percent, enthusiasm naturally drifts toward the next shiny proposal on the roadmap. Taking one extra day to verify edge cases, tidy the summary report, archive stale drafts, and close the loop with stakeholders turns partial progress into lasting trust."
   }
 ]
