@@ -58,6 +58,119 @@ html.cb-mode .caret { width: 4px; }
 html.cb-mode .chart-area { fill: rgba(191, 78, 0, 0.16); }
 html.cb-mode .chart-acc-line { opacity: 0.95; stroke-width: 2; }
 
+/* Normal Dark Mode (warm espresso/cocoa, opt-in via #btn-toggle-dark) */
+html.dark-mode {
+  --bg: #19130f;
+  --dot: #2c221b;
+  --surface: #251d17;
+  --surface-2: #31261e;
+  --border: #6d5847;
+  --border-soft: #433429;
+  --shadow: #0d0907;
+  --text: #f3eadf;
+  --subtle: #c6b6a4;
+  --muted: #a2907e;
+  --accent: #f09352;
+  --accent-hover: #f5a66e;
+  --accent-soft: #3a271a;
+  --error: #ff8b82;
+  --error-bg: #3e1f1d;
+  --error-extra: #19130f;
+  --error-extra-bg: #ff8b82;
+  --word-error-bg: rgba(255, 139, 130, 0.14);
+  --points: #6fd08c;
+  --points-soft: #1c3123;
+  --focus-ring: #6ec6ff;
+}
+
+html.dark-mode .btn-primary,
+html.dark-mode .nav-play-btn,
+html.dark-mode .mode-pill.active,
+html.dark-mode .btn-dex-equip:hover:not(:disabled) {
+  color: #19130f;
+}
+
+html.dark-mode .dark-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+html.dark-mode .hm-0, html.dark-mode .hm-swatch.hm-0 { fill: #2e241c; background: #2e241c; }
+html.dark-mode .hm-1, html.dark-mode .hm-swatch.hm-1 { fill: #5c3318; background: #5c3318; }
+html.dark-mode .hm-2, html.dark-mode .hm-swatch.hm-2 { fill: #8f4a1f; background: #8f4a1f; }
+html.dark-mode .hm-3, html.dark-mode .hm-swatch.hm-3 { fill: #c76829; background: #c76829; }
+html.dark-mode .hm-4, html.dark-mode .hm-swatch.hm-4 { fill: #ff9b42; background: #ff9b42; }
+
+html.dark-mode .reveal-card.rarity-rare { background: #182536; }
+html.dark-mode .reveal-card.rarity-epic { background: #261b36; }
+html.dark-mode .reveal-card.rarity-legendary { background: #332814; }
+html.dark-mode .reveal-card.rarity-god { --god-card-bg: #261d30; }
+html.dark-mode .reveal-card.rarity-event { --event-card-bg: #182730; }
+
+html.dark-mode .rarity-pill.rarity-common { background: #3b3027; color: #f3eadf; }
+html.dark-mode .rarity-pill.rarity-rare { background: #1b314d; color: #bfdbfe; }
+html.dark-mode .rarity-pill.rarity-epic { background: #321f4d; color: #e9d5ff; }
+html.dark-mode .rarity-pill.rarity-legendary { background: #423112; color: #fde68a; }
+html.dark-mode .rarity-pill.rarity-god {
+  background: linear-gradient(90deg, #4a1f2c, #4a3a18, #193d29, #18374a, #361f4d);
+  color: #f8fafc;
+}
+html.dark-mode .rarity-pill.rarity-event {
+  background: linear-gradient(90deg, #273240, #163a47, #33234a, #472033, #173d36);
+  color: #f8fafc;
+}
+
+/* Keep QR quiet zone bright for phone camera scanning */
+html.dark-mode .qr-box {
+  background: #ffffff;
+  color: #1a120b;
+  border-color: #1a120b;
+}
+
+/* Dark + Color-Blind Mode (Okabe-Ito Blue / Vermilion on dark) */
+html.dark-mode.cb-mode {
+  --bg: #10131a;
+  --dot: #202736;
+  --surface: #181c24;
+  --surface-2: #222836;
+  --border: #cbd5e1;
+  --border-soft: #475569;
+  --shadow: #05070a;
+  --text: #f8fafc;
+  --subtle: #cbd5e1;
+  --muted: #9aa6b8;
+  --accent: #ff9f43;
+  --accent-hover: #ffb266;
+  --accent-soft: #382514;
+  --error: #6ec6ff;
+  --error-bg: #162e45;
+  --error-extra: #10131a;
+  --error-extra-bg: #6ec6ff;
+  --word-error-bg: rgba(110, 198, 255, 0.16);
+  --points: #56d8e8;
+  --points-soft: #133138;
+  --focus-ring: #ff9f43;
+}
+
+html.dark-mode.cb-mode .btn-primary,
+html.dark-mode.cb-mode .nav-play-btn,
+html.dark-mode.cb-mode .mode-pill.active,
+html.dark-mode.cb-mode .btn-dex-equip:hover:not(:disabled) {
+  color: #10131a;
+}
+
+html.dark-mode.cb-mode .cb-pill.active {
+  color: #10131a;
+}
+
+/* Reversed dark-to-bright ice-blue heatmap ramp for Dark + CB mode */
+html.dark-mode.cb-mode .hm-0, html.dark-mode.cb-mode .hm-swatch.hm-0 { fill: #1f2937; background: #1f2937; }
+html.dark-mode.cb-mode .hm-1, html.dark-mode.cb-mode .hm-swatch.hm-1 { fill: #1e3a5f; background: #1e3a5f; }
+html.dark-mode.cb-mode .hm-2, html.dark-mode.cb-mode .hm-swatch.hm-2 { fill: #1d5fa7; background: #1d5fa7; }
+html.dark-mode.cb-mode .hm-3, html.dark-mode.cb-mode .hm-swatch.hm-3 { fill: #3898ec; background: #3898ec; }
+html.dark-mode.cb-mode .hm-4, html.dark-mode.cb-mode .hm-swatch.hm-4 { fill: #7dd3fc; background: #7dd3fc; }
+
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
 a:focus-visible,

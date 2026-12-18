@@ -14,6 +14,7 @@ import { createStatsController } from './stats.js';
 
 const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
 const STORAGE_CB_MODE = 'neko_cb_mode';
+const STORAGE_DARK_MODE = 'neko_dark_mode';
 const STORAGE_DISMISSED_EVENTS = 'neko_dismissed_event_banners';
 const dismissedEventsMem = new Set();
 const appEventBannerEl = document.getElementById('app-event-banner');
@@ -55,6 +56,7 @@ const quoteLengthButtons = Array.from(document.querySelectorAll('[data-quote-len
 const topPointsEl = document.getElementById('hud-top-points');
 const topStreakEl = document.getElementById('hud-top-streak');
 const cbToggleBtn = document.getElementById('btn-toggle-cb');
+const darkToggleBtn = document.getElementById('btn-toggle-dark');
 const guideBtn = document.getElementById('btn-open-guide');
 const restartBtn = document.getElementById('restart-btn');
 const nextTestBtn = document.getElementById('next-test-btn');
@@ -78,6 +80,7 @@ const soloBackModesBtn = document.getElementById('btn-solo-back-modes');
 const landingRootEl = document.getElementById('landing-root');
 const landingHeroCanvas = document.getElementById('landing-hero-canvas');
 const landingCbBtn = document.getElementById('btn-landing-cb');
+const landingDarkBtn = document.getElementById('btn-landing-dark');
 const landingBackBtn = document.getElementById('btn-landing-back');
 const landingPlayTopBtn = document.getElementById('btn-landing-play-top');
 const landingScrollBtn = document.getElementById('btn-landing-scroll');
@@ -1557,6 +1560,31 @@ try {
 const toggleCbMode = () => applyCbMode(!document.documentElement.classList.contains('cb-mode'));
 cbToggleBtn.addEventListener('click', toggleCbMode);
 landingCbBtn.addEventListener('click', toggleCbMode);
+
+function applyDarkMode(enabled) {
+  document.documentElement.classList.toggle('dark-mode', enabled);
+  const tip = enabled ? 'Dark Mode: ON (click to disable)' : 'Toggle Dark Mode';
+  for (const btn of [darkToggleBtn, landingDarkBtn]) {
+    if (!btn) continue;
+    btn.classList.toggle('active', enabled);
+    btn.setAttribute('aria-pressed', String(enabled));
+    btn.textContent = enabled ? '☀' : '☾';
+    btn.title = tip;
+  }
+  try {
+    localStorage.setItem(STORAGE_DARK_MODE, enabled ? '1' : '0');
+  } catch { /* ignore */ }
+}
+
+try {
+  applyDarkMode(localStorage.getItem(STORAGE_DARK_MODE) === '1');
+} catch {
+  applyDarkMode(false);
+}
+
+const toggleDarkMode = () => applyDarkMode(!document.documentElement.classList.contains('dark-mode'));
+darkToggleBtn?.addEventListener('click', toggleDarkMode);
+landingDarkBtn?.addEventListener('click', toggleDarkMode);
 
 brandHomeBtn.addEventListener('click', () => {
   if (navMode !== 'house') switchNav('house');
