@@ -1614,11 +1614,11 @@ body.is-typing .controls-row {
   align-self: start;
   justify-self: end;
   margin: 4px 4px 0 0;
-  z-index: 2;
   position: static;
 }
 
 .weapon-info-btn {
+  z-index: 2;
   width: 20px;
   height: 20px;
   box-shadow: 1.5px 1.5px 0 var(--shadow);
@@ -1666,8 +1666,13 @@ body.is-typing .controls-row {
   transition: opacity 120ms ease, transform 120ms ease, visibility 0s;
 }
 
+.weapon-info-btn:focus-visible + .weapon-card-tip {
+  z-index: 26;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .weapon-card-info:hover .weapon-card-tip {
+    z-index: 26;
     opacity: 1;
     visibility: visible;
     pointer-events: auto;

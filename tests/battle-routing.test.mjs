@@ -467,7 +467,22 @@ test('Bow fighter uses standard short words, displays Bow in roster, and weapon 
     assert.equal(bowInfo.classList.contains('is-open'), false);
     assert.equal(bowBtn.getAttribute('aria-expanded'), 'false');
 
+    // Re-clicking the same button toggles it closed (touch-device close path)
+    katanaBtn.click();
+    assert.equal(katanaInfo.classList.contains('is-open'), false);
+    assert.equal(katanaBtn.getAttribute('aria-expanded'), 'false');
+
+    // Opening a tip in another picker closes the currently open tip
+    const trainBtn = walk(env.getEl('train-weapon-grid')).find((n) => n.classList.contains('weapon-info-btn'));
+    const entryBtn = walk(env.getEl('entry-weapon-grid')).find((n) => n.classList.contains('weapon-info-btn'));
+    entryBtn.click();
+    assert.equal(entryBtn.closest('.weapon-card-info').classList.contains('is-open'), true);
+    trainBtn.click();
+    assert.equal(entryBtn.closest('.weapon-card-info').classList.contains('is-open'), false);
+    assert.equal(trainBtn.closest('.weapon-card-info').classList.contains('is-open'), true);
+
     // Escape closes and blurs focused info button
+    katanaBtn.click();
     document.activeElement = katanaBtn;
     env.dispatchDocKey({ key: 'Escape' });
     assert.equal(katanaInfo.classList.contains('is-open'), false);
@@ -511,6 +526,12 @@ test('Bow fighter uses standard short words, displays Bow in roster, and weapon 
   assert.ok(cssSrc.includes('.weapon-card-wrap'));
   assert.equal(cssSrc.includes('.spell-orb'), false);
   assert.equal(cssSrc.includes('.word-el'), false);
+  const infoRule = cssSrc.match(/\.weapon-card-info\s*\{[^}]*\}/)?.[0] || '';
+  const infoBtnRule = cssSrc.match(/\.weapon-info-btn\s*\{[^}]*\}/)?.[0] || '';
+  assert.equal(infoRule.includes('z-index'), false, '.weapon-card-info must not create a grid-item stacking context');
+  assert.match(infoBtnRule, /z-index:\s*2\b/);
+  assert.match(cssSrc, /\.weapon-info-btn:focus-visible \+ \.weapon-card-tip\s*\{[^}]*z-index:\s*26\b/);
+  assert.match(cssSrc, /\.weapon-card-info:hover \.weapon-card-tip\s*\{[^}]*z-index:\s*26\b/);
 
   const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
   assert.equal(appSrc.includes('spellOrbStripEl'), false);
