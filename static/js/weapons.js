@@ -1,24 +1,35 @@
 export const WEAPONS = [
-  { id: 'sword', label: 'Sword', summary: '1 dmg · 2 dmg @ 100%' },
-  { id: 'staff', label: 'Book', summary: 'F:+1 dmg · I:shield · E:+1 hp · A:+12% wpm · 4/4:3 dmg' },
-  { id: 'katana', label: 'Katana', summary: '100% parry (Space QTE, ≥30 wpm) → 5 dmg Iai' },
-  { id: 'hammer', label: 'Hammer', summary: '1→2→3 dmg win streak' },
+  {
+    id: 'sword',
+    label: 'Sword',
+    summary: '1 dmg · 2 dmg @ 100%',
+    description: 'Reliable precision blade. Win a round to deal 1 dmg, or hit 100% accuracy on a winning round for a 2 dmg CRIT. Best for consistent typists who stay clean under pressure.',
+  },
+  {
+    id: 'bow',
+    label: 'Bow',
+    summary: '1 dmg + Mark · 2–3 next',
+    description: 'Setup-and-punish ranged weapon. A normal winning hit deals 1 dmg and Marks your opponent for the very next round only. Win again while they\'re Marked to consume Mark for 2 dmg — or 3 dmg at 100% accuracy. Mark expires if you lose, clash, or get parried.',
+  },
+  {
+    id: 'katana',
+    label: 'Katana',
+    summary: 'Parry QTE → 5 dmg Iai',
+    description: 'High-risk counter blade. Normal wins deal 1 dmg. If you lose a round with 100% accuracy (finishing the prompt, or typing ≥30 WPM and ≥50% of your opponent\'s WPM), press Space during the parry window to block all damage and arm Iai. Your next win at 100% accuracy unleashes a 5 dmg one-shot (99% or less deals 1 dmg and spends Iai).',
+  },
+  {
+    id: 'hammer',
+    label: 'Hammer',
+    summary: '1→2→3 dmg win streak',
+    description: 'Pure momentum brawler. Consecutive round wins ramp your damage from 1 to 2 to 3 dmg (capped at 3) regardless of accuracy — no 100% crit required. Losing a round or getting parried resets your streak back to 0.',
+  },
 ];
 
 const WEAPON_IDS = new Set(WEAPONS.map((w) => w.id));
 
-export const ELEMENT_ORDER = ['fire', 'ice', 'earth', 'air'];
-
-export const ELEMENTS = {
-  fire: { id: 'fire', label: 'Fire', code: 'F', effect: '+1 dmg', color: '#ff5d3a', core: '#fff1b8', bg: 'rgba(255, 93, 58, 0.16)' },
-  ice: { id: 'ice', label: 'Ice', code: 'I', effect: 'shield', color: '#2cb8ff', core: '#e6fbff', bg: 'rgba(44, 184, 255, 0.16)' },
-  earth: { id: 'earth', label: 'Earth', code: 'E', effect: '+1 hp', color: '#45b854', core: '#e3ffda', bg: 'rgba(69, 184, 84, 0.16)' },
-  air: { id: 'air', label: 'Air', code: 'A', effect: '+12% wpm', color: '#f0b429', core: '#fffbe0', bg: 'rgba(240, 180, 41, 0.18)' },
-};
-
 export function sanitizeWeapon(raw) {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  const mapped = s === 'book' ? 'staff' : s;
+  const mapped = s === 'staff' || s === 'book' ? 'bow' : s;
   return WEAPON_IDS.has(mapped) ? mapped : 'sword';
 }
 
@@ -40,7 +51,6 @@ export function drawWeapon(ctx, weaponId, opts = {}) {
     scale = 1,
     angle = 0,
     aura = null,
-    element = null,
     animTime = 0,
   } = opts;
   const id = sanitizeWeapon(weaponId);
@@ -70,51 +80,46 @@ export function drawWeapon(ctx, weaponId, opts = {}) {
       if (i < 9) px(ctx, 1 + i, -5 - i, 1, 1, '#ffffff');
     }
     px(ctx, 11, -14, 2, 2, '#ffffff');
-  } else if (id === 'staff') {
-    // Floating open pixel-art spellbook
-    const bob = Math.round(Math.sin(animTime * 4));
-    // Surge shimmer halo when 4/4 armed
-    if (aura === 'surge') {
+  } else if (id === 'bow') {
+    // Curved wooden recurve bow facing right (x around -3..10, y around -13..2)
+    // Bowstring
+    px(ctx, -2, -11, 1, 12, '#e2e8f0');
+    // Dark outline behind curved limbs
+    px(ctx, -2, -13, 3, 2, '#2d1a10');
+    px(ctx, 1, -12, 3, 2, '#2d1a10');
+    px(ctx, 3, -10, 3, 3, '#2d1a10');
+    px(ctx, 4, -7, 3, 4, '#2d1a10');
+    px(ctx, 3, -3, 3, 3, '#2d1a10');
+    px(ctx, 1, -1, 3, 2, '#2d1a10');
+    px(ctx, -2, 0, 3, 2, '#2d1a10');
+    // Wooden limbs + highlight
+    px(ctx, -1, -12, 2, 1, '#9c6234');
+    px(ctx, 1, -11, 2, 1, '#754624');
+    px(ctx, 3, -10, 2, 3, '#754624');
+    px(ctx, 4, -10, 1, 2, '#9c6234');
+    px(ctx, 4, -3, 1, 2, '#9c6234');
+    px(ctx, 3, -3, 2, 3, '#754624');
+    px(ctx, 1, 0, 2, 1, '#754624');
+    px(ctx, -1, 1, 2, 1, '#9c6234');
+    // Gold grip wrap
+    px(ctx, 5, -7, 2, 4, '#e6b036');
+    px(ctx, 5, -7, 1, 4, '#ffe48f');
+    // Nocked arrow: crimson fletching, wooden shaft, steel tip
+    px(ctx, -4, -6, 2, 1, '#ff5d5d');
+    px(ctx, -4, -4, 2, 1, '#ff5d5d');
+    px(ctx, -3, -5, 11, 1, '#85522d');
+    px(ctx, 8, -6, 2, 3, '#2d3748');
+    px(ctx, 8, -6, 2, 2, '#f1f5f9');
+    px(ctx, 10, -5, 2, 1, '#ffffff');
+    // Aim glint aura when opponent is Marked
+    if (aura === 'aim') {
       const prevAlpha = ctx.globalAlpha;
-      ctx.globalAlpha = 0.65 + 0.35 * Math.sin(animTime * 10);
-      px(ctx, -9, -7 + bob, 2, 1, '#ffe48f');
-      px(ctx, 7, -7 + bob, 2, 1, '#ffffff');
-      px(ctx, -8, 2 + bob, 1, 2, '#ffffff');
-      px(ctx, 7, 2 + bob, 1, 2, '#ffe48f');
-      px(ctx, -1, -13 + bob, 2, 1, '#ffe48f');
+      ctx.globalAlpha = 0.68 + 0.32 * Math.sin(animTime * 12);
+      px(ctx, 9, -8, 1, 7, '#ffe48f');
+      px(ctx, 7, -5, 6, 1, '#ff5d5d');
+      px(ctx, 9, -5, 2, 1, '#ffffff');
       ctx.globalAlpha = prevAlpha;
     }
-    // Outer cover & outline
-    px(ctx, -7, -6 + bob, 14, 9, '#2a164d');
-    px(ctx, -6, -5 + bob, 12, 7, '#4c2a85');
-    // Gold corner trim & spine
-    px(ctx, -6, -5 + bob, 1, 1, '#ffe48f');
-    px(ctx, 5, -5 + bob, 1, 1, '#ffe48f');
-    px(ctx, -6, 1 + bob, 1, 1, '#e6b036');
-    px(ctx, 5, 1 + bob, 1, 1, '#e6b036');
-    px(ctx, -1, -4 + bob, 2, 7, '#e6b036');
-    px(ctx, 0, -4 + bob, 1, 6, '#ffe48f');
-    // Open cream pages (curved slightly higher outward)
-    px(ctx, -5, -7 + bob, 4, 6, '#fff6e5');
-    px(ctx, 1, -7 + bob, 4, 6, '#fff6e5');
-    px(ctx, -5, -1 + bob, 4, 1, '#dfd2ba');
-    px(ctx, 1, -1 + bob, 4, 1, '#dfd2ba');
-    px(ctx, -1, -6 + bob, 2, 5, '#dfd2ba');
-    // Subtle ink lines
-    px(ctx, -4, -5 + bob, 2, 1, '#6b5b7b');
-    px(ctx, -4, -3 + bob, 2, 1, '#6b5b7b');
-    px(ctx, 2, -5 + bob, 2, 1, '#6b5b7b');
-    px(ctx, 2, -3 + bob, 2, 1, '#6b5b7b');
-    // Glowing hovering rune above the spine
-    const el = element && ELEMENTS[element] ? ELEMENTS[element] : null;
-    const runeColor = el ? el.color : '#a86bff';
-    const runeCore = el ? el.core : '#f6ecff';
-    const pulse = Math.sin(animTime * 6) > 0;
-    if (pulse) {
-      px(ctx, -2, -12 + bob, 4, 4, 'rgba(255, 255, 255, 0.28)');
-    }
-    px(ctx, -1, -11 + bob, 2, 2, runeColor);
-    px(ctx, -1, -11 + bob, 1, 1, runeCore);
   } else if (id === 'katana') {
     // Crimson-wrapped tsuka & dark tsuba
     px(ctx, -4, 3, 4, 2, '#8b1e2d');
@@ -180,6 +185,6 @@ export function renderWeaponPreview(canvas, weaponId) {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, 24, 24);
   const id = sanitizeWeapon(weaponId);
-  const anchor = id === 'staff' ? { x: 12, y: 15 } : id === 'katana' ? { x: 7, y: 17 } : { x: 8, y: 18 };
+  const anchor = id === 'bow' ? { x: 10, y: 16 } : id === 'katana' ? { x: 7, y: 17 } : { x: 8, y: 18 };
   drawWeapon(ctx, id, { x: anchor.x, y: anchor.y, scale: 1, animTime: 0.4 });
 }

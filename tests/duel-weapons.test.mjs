@@ -97,22 +97,33 @@ function installMockDom() {
 }
 
 test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', async () => {
-  const { WEAPONS, ELEMENTS, ELEMENT_ORDER, sanitizeWeapon, weaponLabel, drawWeapon, renderWeaponPreview } = await import('../static/js/weapons.js');
-  assert.deepEqual(WEAPONS.map((w) => w.id), ['sword', 'staff', 'katana', 'hammer']);
-  assert.deepEqual(ELEMENT_ORDER, ['fire', 'ice', 'earth', 'air']);
-  assert.deepEqual(Object.keys(ELEMENTS), ['fire', 'ice', 'earth', 'air']);
-  assert.equal(ELEMENTS.fire.effect, '+1 dmg');
-  assert.equal(ELEMENTS.ice.effect, 'shield');
-  assert.equal(ELEMENTS.earth.effect, '+1 hp');
-  assert.equal(ELEMENTS.air.effect, '+12% wpm');
+  const fs = await import('node:fs');
+  const mod = await import('../static/js/weapons.js');
+  const { WEAPONS, sanitizeWeapon, weaponLabel, drawWeapon, renderWeaponPreview } = mod;
+  assert.deepEqual(WEAPONS.map((w) => w.id), ['sword', 'bow', 'katana', 'hammer']);
+  assert.equal('ELEMENTS' in mod, false);
+  assert.equal('ELEMENT_ORDER' in mod, false);
 
-  const book = WEAPONS.find((w) => w.id === 'staff');
-  assert.equal(book.label, 'Book');
-  assert.equal(book.summary, 'F:+1 dmg · I:shield · E:+1 hp · A:+12% wpm · 4/4:3 dmg');
-  assert.equal(sanitizeWeapon('book'), 'staff');
-  assert.equal(sanitizeWeapon('BOOK'), 'staff');
-  assert.equal(weaponLabel('staff'), 'Book');
-  assert.equal(weaponLabel('book'), 'Book');
+  const expectedSummaries = {
+    sword: '1 dmg · 2 dmg @ 100%',
+    bow: '1 dmg + Mark · 2–3 next',
+    katana: 'Parry QTE → 5 dmg Iai',
+    hammer: '1→2→3 dmg win streak',
+  };
+  for (const w of WEAPONS) {
+    assert.equal(w.summary, expectedSummaries[w.id]);
+    assert.equal(typeof w.description, 'string');
+    assert.ok(w.description.length > w.summary.length, `${w.id} description should be verbose`);
+  }
+
+  const bow = WEAPONS.find((w) => w.id === 'bow');
+  assert.equal(bow.label, 'Bow');
+  assert.equal(sanitizeWeapon('bow'), 'bow');
+  assert.equal(sanitizeWeapon('staff'), 'bow');
+  assert.equal(sanitizeWeapon('Book'), 'bow');
+  assert.equal(weaponLabel('bow'), 'Bow');
+  assert.equal(weaponLabel('staff'), 'Bow');
+  assert.equal(weaponLabel('book'), 'Bow');
   assert.equal(sanitizeWeapon('katana'), 'katana');
   assert.equal(sanitizeWeapon('bogus'), 'sword');
   assert.equal(sanitizeWeapon(undefined), 'sword');
@@ -128,15 +139,21 @@ test('WEAPONS, sanitizeWeapon, and renderWeaponPreview cover all 4 weapons', asy
   const cv = makeMockCanvas();
   drawWeapon(cv.ctx, 'katana', { x: 10, y: 10, flipX: true, angle: 0.4, aura: 'iai', animTime: 1.2 });
   drawWeapon(cv.ctx, 'hammer', { x: 10, y: 10, aura: 'heat2', animTime: 0.5 });
-  const plainBook = makeMockCanvas();
-  drawWeapon(plainBook.ctx, 'staff', { x: 10, y: 10, element: 'fire', animTime: 0.4 });
-  const surgeBook = makeMockCanvas();
-  drawWeapon(surgeBook.ctx, 'staff', { x: 10, y: 10, element: 'fire', aura: 'surge', animTime: 0.4 });
-  assert.ok(plainBook.fills.some((f) => f.startsWith('#4c2a85@')), 'book sprite draws violet cover');
-  assert.ok(plainBook.fills.some((f) => f.startsWith('#fff6e5@')), 'book sprite draws cream pages');
-  assert.ok(!plainBook.fills.some((f) => f.startsWith('#85522d@')), 'old wooden staff shaft removed');
-  assert.notDeepEqual(surgeBook.fills, plainBook.fills, 'surge aura alters book draw output');
-  assert.ok(cv.getFillCalls() + plainBook.getFillCalls() > 15);
+  const plainBow = makeMockCanvas();
+  drawWeapon(plainBow.ctx, 'bow', { x: 10, y: 10, animTime: 0.4 });
+  const aimBow = makeMockCanvas();
+  drawWeapon(aimBow.ctx, 'bow', { x: 10, y: 10, aura: 'aim', animTime: 0.4 });
+  assert.ok(plainBow.fills.some((f) => f.startsWith('#754624@')), 'bow sprite draws wooden limbs');
+  assert.ok(plainBow.fills.some((f) => f.startsWith('#f1f5f9@')), 'bow sprite draws steel arrowhead');
+  assert.equal(plainBow.fills.some((f) => f.startsWith('#4c2a85@')), false, 'old book cover removed');
+  assert.notDeepEqual(aimBow.fills, plainBow.fills, 'aim aura alters bow draw output');
+  assert.ok(cv.getFillCalls() + plainBow.getFillCalls() > 15);
+
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('Sword, Bow, Katana &amp; Hammer'));
+  assert.equal(html.includes('Sword, Book'), false);
+  assert.equal(html.includes('Sword, Staff'), false);
+  assert.equal(html.includes('spell-orb-strip'), false);
 });
 
 test('PIXEL_FONT covers every glyph used in duel floating combat text', async () => {
