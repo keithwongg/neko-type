@@ -91,6 +91,7 @@ export function createLeaderboardController() {
     if (!winnerEl) return;
     if (!activeEvent || !activeEvent.claimed_by) {
       winnerEl.hidden = true;
+      winnerEl.className = 'battle-panel event-winner-panel rarity-event';
       winnerEl.replaceChildren();
       return;
     }
@@ -103,6 +104,7 @@ export function createLeaderboardController() {
       timeZone: 'UTC',
     });
 
+    winnerEl.className = `battle-panel event-winner-panel rarity-event theme-${activeEvent.theme}`;
     winnerEl.replaceChildren();
     const cv = document.createElement('canvas');
     cv.className = 'event-winner-cat';

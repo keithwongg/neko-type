@@ -694,8 +694,9 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
       for (const cat of eventCats) {
         const owned = ownedMap.get(cat.id);
         const ev = eventByCat.get(cat.id);
+        const totalBonus = cat.house_bonus_pct + (owned?.friendship_bonus_pct || 0);
         const subText = owned
-          ? `+${cat.house_bonus_pct}% house · 1 of 1`
+          ? `+${totalBonus}% house · 1 of 1`
           : ev?.claimed_by
             ? `Claimed by ${ev.claimed_by.nickname}`
             : ev?.active
@@ -711,8 +712,9 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     dexGridEl.replaceChildren();
     for (const cat of regularCats) {
       const owned = ownedMap.get(cat.id);
+      const totalBonus = cat.house_bonus_pct + (owned?.friendship_bonus_pct || 0);
       const subText = owned
-        ? `+${cat.house_bonus_pct}% house · ×${owned.count}`
+        ? `+${totalBonus}% house · ×${owned.count}`
         : `+${cat.house_bonus_pct}% house`;
       dexGridEl.appendChild(buildDexCard(cat, owned, subText));
     }

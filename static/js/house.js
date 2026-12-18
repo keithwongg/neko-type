@@ -738,7 +738,10 @@ export function createHouseController({ onProfileRefresh }) {
 
       const meta = document.createElement('span');
       meta.className = 'house-cat-meta';
-      meta.innerHTML = `<strong>${cat.name}</strong><small>+${cat.house_bonus_pct}% · ${isIn ? 'inside' : 'place'}</small>`;
+      const friendPct = owned.friendship_bonus_pct || 0;
+      const totalBonus = cat.house_bonus_pct + friendPct;
+      const friendTag = friendPct > 0 ? ` (+${friendPct}% ♥)` : '';
+      meta.innerHTML = `<strong>${cat.name}</strong><small>+${totalBonus}%${friendTag} · ${isIn ? 'inside' : 'place'}</small>`;
 
       btn.append(cv, meta);
       btn.addEventListener('click', async () => {

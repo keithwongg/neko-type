@@ -124,9 +124,11 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
 
       const sub = document.createElement('span');
       sub.className = 'dex-sub';
+      const friendPct = owned.friendship_bonus_pct || 0;
+      const friendTag = friendPct > 0 ? ` · +${friendPct}% ♥` : '';
       sub.textContent = st
-        ? `${st.runs} test${st.runs === 1 ? '' : 's'} · ${st.avg_wpm.toFixed(0)} avg wpm`
-        : '0 tests · dress up →';
+        ? `${st.runs} test${st.runs === 1 ? '' : 's'} · ${st.avg_wpm.toFixed(0)} avg wpm${friendTag}`
+        : (friendPct > 0 ? `${owned.runs} tests${friendTag}` : '0 tests · dress up →');
 
       card.append(top, cv, name, sub);
       card.addEventListener('click', () => {
@@ -267,7 +269,14 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     detailEquipBtn.disabled = isActive;
 
     detailNameEl.textContent = cat.name;
-    detailMetaEl.textContent = `+${cat.house_bonus_pct}% house bonus · ×${owned.count} owned${owned.in_house ? ' · in house' : ''}`;
+    const friendPct = owned.friendship_bonus_pct || 0;
+    const totalBonus = cat.house_bonus_pct + friendPct;
+    const runs = owned.runs ?? st.runs ?? 0;
+    const toNext = 100 - (runs % 100);
+    const friendMeta = friendPct > 0
+      ? ` (+${friendPct}% friendship · ${toNext} to next)`
+      : ` (${toNext} to +1% friendship)`;
+    detailMetaEl.textContent = `+${totalBonus}% house bonus${friendMeta} · ×${owned.count} owned${owned.in_house ? ' · in house' : ''}`;
     poseToggleBtn.textContent = `pose: ${previewPose}`;
 
     kpiRunsEl.textContent = String(st.runs);

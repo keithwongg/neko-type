@@ -77,9 +77,13 @@ test('event rarity applies chromatic glow, santa_hat pixels, and valid CSS rules
     '.cat-glow-event',
     '.event-race-modal',
     'body.is-landing #app-event-banner',
+    '.event-winner-panel.theme-christmas::before',
+    '@keyframes snow-drift',
   ]) {
     assert.ok(css.includes(needle), `expected CSS to contain ${needle}`);
   }
+  const lbJs = fs.readFileSync(new URL('../static/js/leaderboard.js', import.meta.url), 'utf8');
+  assert.ok(lbJs.includes('theme-${activeEvent.theme}'));
 });
 
 test('bestRevealRarity skips lost event pulls and index.html exposes event anchors', async () => {

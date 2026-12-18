@@ -5,6 +5,7 @@ pub const GACHA_COST_SINGLE: u32 = 150;
 pub const GACHA_COST_FIVE: u32 = 675;
 pub const GACHA_COST_HUNDRED: u32 = 13_500;
 pub const MAX_HOUSE_BONUS_PCT: u32 = 50;
+pub const FRIENDSHIP_RUNS_PER_PCT: u32 = 100;
 pub const EVENT_RACE_COMPENSATION_POINTS: u32 = 2_000;
 pub const EVENT_RACE_WINDOW_SECS: i64 = 5;
 

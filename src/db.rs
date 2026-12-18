@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::{
-    self, Rarity, EVENT_RACE_COMPENSATION_POINTS, EVENT_RACE_WINDOW_SECS, GACHA_COST_FIVE,
-    GACHA_COST_HUNDRED, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT,
+    self, Rarity, EVENT_RACE_COMPENSATION_POINTS, EVENT_RACE_WINDOW_SECS, FRIENDSHIP_RUNS_PER_PCT,
+    GACHA_COST_FIVE, GACHA_COST_HUNDRED, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT,
 };
 
 const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -226,6 +226,8 @@ pub struct OwnedCat {
     pub in_house: bool,
     pub hat_id: Option<String>,
     pub necklace_id: Option<String>,
+    pub runs: u32,
+    pub friendship_bonus_pct: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -803,14 +805,19 @@ impl Db {
         let mut cats_stmt = conn
             .prepare("SELECT cat_id, count, in_house, hat_id, necklace_id FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
             .map_err(|_| "db query failed")?;
+        let run_counts = cat_run_counts(&conn, player_id);
         let cats: Vec<OwnedCat> = cats_stmt
             .query_map(params![player_id], |r| {
+                let cat_id: String = r.get(0)?;
+                let runs = run_counts.get(&cat_id).copied().unwrap_or(0);
                 Ok(OwnedCat {
-                    cat_id: r.get(0)?,
+                    cat_id,
                     count: r.get(1)?,
                     in_house: r.get::<_, i64>(2)? != 0,
                     hat_id: r.get(3)?,
                     necklace_id: r.get(4)?,
+                    runs,
+                    friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
                 })
             })
             .map_err(|_| "db query failed")?
@@ -1098,17 +1105,22 @@ impl Db {
         }
 
         let in_house_cats: Vec<OwnedCat> = {
+            let run_counts = cat_run_counts(&tx, player_id);
             let mut stmt = tx
                 .prepare("SELECT cat_id, count, in_house FROM player_cats WHERE player_id = ?1 AND in_house = 1 ORDER BY discovered_at ASC")
                 .map_err(|_| "db query failed")?;
             let list = stmt
                 .query_map(params![player_id], |r| {
+                    let cat_id: String = r.get(0)?;
+                    let runs = run_counts.get(&cat_id).copied().unwrap_or(0);
                     Ok(OwnedCat {
-                        cat_id: r.get(0)?,
+                        cat_id,
                         count: r.get(1)?,
                         in_house: true,
                         hat_id: None,
                         necklace_id: None,
+                        runs,
+                        friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
                     })
                 })
                 .map_err(|_| "db query failed")?
@@ -1599,14 +1611,20 @@ impl Db {
         }
         tx.commit().map_err(|_| "db commit failed")?;
 
+        let run_counts = cat_run_counts(&conn, player_id);
         let dummy: Vec<OwnedCat> = cat_ids
             .iter()
-            .map(|id| OwnedCat {
-                cat_id: id.clone(),
-                count: 1,
-                in_house: true,
-                hat_id: None,
-                necklace_id: None,
+            .map(|id| {
+                let runs = run_counts.get(id).copied().unwrap_or(0);
+                OwnedCat {
+                    cat_id: id.clone(),
+                    count: 1,
+                    in_house: true,
+                    hat_id: None,
+                    necklace_id: None,
+                    runs,
+                    friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
+                }
             })
             .collect();
         Ok(compute_house_bonus_pct(&dummy, house_tier))
@@ -2780,6 +2798,23 @@ fn validate_backup_data(data: &PlayerBackupData) -> Result<(), &'static str> {
     Ok(())
 }
 
+// ponytail: derived from run_history (no schema migration, instant backfill); signed backup export caps run_history at MAX_BACKUP_RUNS (500) — persist a counter on player_cats if 500+ run backup restores matter.
+fn cat_run_counts(conn: &Connection, player_id: &str) -> HashMap<String, u32> {
+    let mut out = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT cat_id, COUNT(*) FROM run_history WHERE player_id = ?1 GROUP BY cat_id",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![player_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+        }) {
+            for row in rows.flatten() {
+                out.insert(row.0, row.1);
+            }
+        }
+    }
+    out
+}
+
 fn compute_house_bonus_pct(cats: &[OwnedCat], house_tier: u8) -> u32 {
     let cap = catalog::find_house_tier(house_tier)
         .map(|t| t.capacity)
@@ -2788,8 +2823,10 @@ fn compute_house_bonus_pct(cats: &[OwnedCat], house_tier: u8) -> u32 {
         .iter()
         .filter(|c| c.in_house)
         .take(cap)
-        .filter_map(|c| catalog::find_cat(&c.cat_id))
-        .map(|def| def.rarity.house_bonus_pct())
+        .filter_map(|c| {
+            catalog::find_cat(&c.cat_id)
+                .map(|def| def.rarity.house_bonus_pct().saturating_add(c.friendship_bonus_pct))
+        })
         .sum();
     sum.min(MAX_HOUSE_BONUS_PCT)
 }
@@ -3355,5 +3392,54 @@ mod tests {
         ).unwrap();
         assert_eq!(restored_owner, *winner_id);
         assert_eq!(db_empty.get_profile(winner_id, 20_800).unwrap().active_cat_id, "santa");
+    }
+
+    #[test]
+    fn friendship_adds_one_pct_per_hundred_runs_in_house_up_to_cap() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+        let insert_runs = |cat_id: &str, n: usize| {
+            let conn = db.conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare(
+                    "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+                     VALUES (?1, 'solo', 'free', 30, 60, 60, 98.0, 1.0, ?2, 50, 1000)",
+                )
+                .unwrap();
+            for _ in 0..n {
+                stmt.execute(params![pid, cat_id]).unwrap();
+            }
+        };
+
+        // 0 and 99 runs -> still base +1% for Mochi
+        assert_eq!(db.get_profile(&pid, 20_800).unwrap().house_bonus_pct, 1);
+        insert_runs("mochi", 99);
+        let p99 = db.get_profile(&pid, 20_800).unwrap();
+        assert_eq!(p99.house_bonus_pct, 1);
+        assert_eq!(p99.cats[0].runs, 99);
+        assert_eq!(p99.cats[0].friendship_bonus_pct, 0);
+
+        // 100 runs -> +1% base + 1% friendship = +2% across profile, set_house_cats, and credit_run_reward
+        insert_runs("mochi", 1);
+        let p100 = db.get_profile(&pid, 20_800).unwrap();
+        assert_eq!(p100.house_bonus_pct, 2);
+        assert_eq!(p100.cats[0].friendship_bonus_pct, 1);
+        assert_eq!(db.set_house_cats(&pid, &["mochi".to_string()]).unwrap(), 2);
+        let outcome = db.credit_run_reward(&pid, 100, log("solo", 30, 60, 98.0), 20_800).unwrap();
+        assert_eq!(outcome.house_bonus_pct, 2);
+        assert_eq!(outcome.house_bonus_points, 2);
+
+        // Unplaced cat does not contribute friendship bonus
+        assert_eq!(db.set_house_cats(&pid, &[]).unwrap(), 0);
+        assert_eq!(db.get_profile(&pid, 20_800).unwrap().house_bonus_pct, 0);
+
+        // 250 total runs (101 so far + 149) -> +2% friendship (+3% total)
+        insert_runs("mochi", 149);
+        assert_eq!(db.set_house_cats(&pid, &["mochi".to_string()]).unwrap(), 3);
+
+        // Global MAX_HOUSE_BONUS_PCT (50%) cap is respected
+        let mut fake = db.get_profile(&pid, 20_800).unwrap().cats;
+        fake[0].friendship_bonus_pct = 99;
+        assert_eq!(compute_house_bonus_pct(&fake, 0), MAX_HOUSE_BONUS_PCT);
     }
 }
