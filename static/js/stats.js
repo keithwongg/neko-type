@@ -1,4 +1,4 @@
-import { BADGES, createBadgePill } from './badges.js';
+import { BADGES, createBadgeMedallion, createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
 import { createIcon } from './icons.js';
 
@@ -143,11 +143,14 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       btn.disabled = !prog.unlocked;
       btn.setAttribute('aria-pressed', String(isEquipped));
 
-      const top = document.createElement('div');
+      const medal = createBadgeMedallion(def.id, 'badge-card-medallion');
+      const body = document.createElement('span');
+      body.className = 'badge-card-body';
+      const top = document.createElement('span');
       top.className = 'badge-card-top';
       const title = document.createElement('span');
       title.className = 'badge-card-title';
-      title.append(createIcon(def.icon), def.name);
+      title.textContent = def.name;
       const state = document.createElement('span');
       state.className = `badge-card-state${isEquipped ? ' is-equipped' : ''}`;
       state.textContent = isEquipped ? 'equipped' : (prog.unlocked ? 'equip' : 'locked');
@@ -161,7 +164,8 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       meta.className = 'badge-card-progress';
       meta.textContent = `${Number(prog.current).toLocaleString()} / ${Number(prog.target).toLocaleString()}`;
 
-      btn.append(top, desc, meta);
+      body.append(top, desc, meta);
+      btn.append(medal, body);
       if (prog.unlocked) {
         btn.addEventListener('click', () => toggleBadge(def.id, isEquipped));
       }

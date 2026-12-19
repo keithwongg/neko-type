@@ -133,12 +133,14 @@ test('badges.js matches src/catalog.rs BADGES and builds safe DOM pills', async 
 
   for (const def of BADGES) {
     const pill = createBadgePill(def.id);
-    const svg = pill.children.find((c) => c?.tagName === 'SVG');
+    assert.ok(pill.classList.contains('badge-medallion'), `${def.id} compact pill must be a circular .badge-medallion`);
+    const svg = walk(pill).find((c) => c?.tagName === 'SVG');
     assert.ok(svg, `${def.id} pill must contain an SVG icon`);
-    assert.equal(svg.getAttribute('viewBox'), '0 0 16 16');
+    assert.equal(svg.getAttribute('viewBox'), '0 0 20 20');
     assert.equal(svg.getAttribute('aria-hidden'), 'true');
     assert.ok(svg.getAttribute('class').includes(`ui-icon-${def.icon}`));
-    assert.ok(svg.children.length >= 2, `${def.icon} icon should have multiple vector shapes`);
+    assert.ok(svg.children.length >= 5, `${def.icon} medallion icon should have layered filled shapes`);
+    assert.ok(svg.children.some((c) => c.getAttribute('fill') && c.getAttribute('fill') !== 'none'), `${def.icon} must use filled styling, not bare outlines`);
   }
 
   const compact = createBadgePill('completionist');
@@ -151,7 +153,8 @@ test('badges.js matches src/catalog.rs BADGES and builds safe DOM pills', async 
 
   const labeled = createBadgePill('completionist', { showLabel: true });
   assert.equal(labeled.hasAttribute('aria-label'), false);
-  assert.ok(labeled.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes('ui-icon-crown')));
+  assert.ok(walk(labeled).some((c) => c.classList?.contains('badge-medallion') && c.classList.contains('badge-completionist')));
+  assert.ok(walk(labeled).some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes('ui-icon-crown')));
   assert.equal(labeled.children.filter((c) => typeof c === 'string').join(''), 'Completionist');
   assert.equal(labeled.innerHTML, '');
 });
@@ -207,9 +210,10 @@ test('stats.js renders 4 badges, equips on click, and unequips when clicked agai
   const cards = env.getEl('profile-badges-grid').children;
   assert.equal(cards.length, 4);
   for (const [idx, [icon, name]] of [['paw', 'Cat Master'], ['house', 'Architect'], ['crown', 'Completionist'], ['gem', 'Big Spender']].entries()) {
+    const medal = walk(cards[idx]).find((n) => n.classList?.contains('badge-card-medallion'));
+    assert.ok(medal && walk(medal).some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes(`ui-icon-${icon}`)), `${name} card missing medallion ui-icon-${icon}`);
     const title = walk(cards[idx]).find((n) => n.classList?.contains('badge-card-title'));
-    assert.ok(title?.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes(`ui-icon-${icon}`)), `${name} card missing ui-icon-${icon}`);
-    assert.equal(title?.children.filter((c) => typeof c === 'string').join(''), name);
+    assert.equal(title?.textContent, name);
   }
   assert.equal(cards[0].disabled, false);
   assert.equal(cards[0].getAttribute('aria-pressed'), 'false');
@@ -453,6 +457,8 @@ test('styles.css fixes dark-mode cat names, adds rarity/badge/map styles, and pa
   assert.ok(css.includes('html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you'));
   assert.ok(css.includes('html.dark-mode .badge-card-state.is-equipped'));
   assert.ok(css.includes('html.dark-mode.cb-mode .badge-card-state.is-equipped'));
+  assert.match(css, /\.badge-medallion\s*\{[^}]*border-radius:\s*50%/);
+  assert.match(css, /\.badge-pill\.has-label\s*\{[^}]*border-radius:\s*999px/);
   assert.ok(css.includes('.cat-card.selected::after'));
   assert.ok(css.includes('.cat-chip.selected::after'));
   assert.ok(css.includes('.cat-card.selected:focus-visible'));
