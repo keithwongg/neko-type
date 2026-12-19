@@ -113,13 +113,33 @@ test('badges.js matches src/catalog.rs BADGES and builds safe DOM pills', async 
   const catalogRs = fs.readFileSync(new URL('../src/catalog.rs', import.meta.url), 'utf8');
   const badgesBlock = catalogRs.match(/pub const BADGES: &\[BadgeDef\] = &\[([\s\S]*?)\];/)?.[1] || '';
   const rustIds = [...badgesBlock.matchAll(/id:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const rustIcons = [...badgesBlock.matchAll(/icon:\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(rustIds, ['cat_master', 'architect', 'completionist', 'big_spender']);
+  assert.deepEqual(rustIcons, ['paw', 'house', 'crown', 'gem']);
 
   const { BADGES, getBadge, createBadgePill } = await import('../static/js/badges.js');
   assert.deepEqual(BADGES.map((b) => b.id), rustIds);
+  assert.deepEqual(BADGES.map((b) => b.icon), rustIcons);
   assert.equal(getBadge('nope'), null);
   assert.equal(createBadgePill(null), null);
   assert.equal(createBadgePill('nope'), null);
+
+  for (const rel of ['../src/catalog.rs', '../static/js/badges.js', '../static/js/stats.js']) {
+    const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    for (const emoji of ['🐾', '🏠', '👑', '💎']) {
+      assert.equal(src.includes(emoji), false, `${rel} must not use ${emoji} emoji`);
+    }
+  }
+
+  for (const def of BADGES) {
+    const pill = createBadgePill(def.id);
+    const svg = pill.children.find((c) => c?.tagName === 'SVG');
+    assert.ok(svg, `${def.id} pill must contain an SVG icon`);
+    assert.equal(svg.getAttribute('viewBox'), '0 0 16 16');
+    assert.equal(svg.getAttribute('aria-hidden'), 'true');
+    assert.ok(svg.getAttribute('class').includes(`ui-icon-${def.icon}`));
+    assert.ok(svg.children.length >= 2, `${def.icon} icon should have multiple vector shapes`);
+  }
 
   const compact = createBadgePill('completionist');
   assert.ok(compact.classList.contains('badge-pill'));
@@ -131,7 +151,8 @@ test('badges.js matches src/catalog.rs BADGES and builds safe DOM pills', async 
 
   const labeled = createBadgePill('completionist', { showLabel: true });
   assert.equal(labeled.hasAttribute('aria-label'), false);
-  assert.ok(labeled.textContent.includes('Completionist'));
+  assert.ok(labeled.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes('ui-icon-crown')));
+  assert.equal(labeled.children.filter((c) => typeof c === 'string').join(''), 'Completionist');
   assert.equal(labeled.innerHTML, '');
 });
 
@@ -185,6 +206,11 @@ test('stats.js renders 4 badges, equips on click, and unequips when clicked agai
   assert.equal(env.getEl('profile-active-badge').hidden, true);
   const cards = env.getEl('profile-badges-grid').children;
   assert.equal(cards.length, 4);
+  for (const [idx, [icon, name]] of [['paw', 'Cat Master'], ['house', 'Architect'], ['crown', 'Completionist'], ['gem', 'Big Spender']].entries()) {
+    const title = walk(cards[idx]).find((n) => n.classList?.contains('badge-card-title'));
+    assert.ok(title?.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes(`ui-icon-${icon}`)), `${name} card missing ui-icon-${icon}`);
+    assert.equal(title?.children.filter((c) => typeof c === 'string').join(''), name);
+  }
   assert.equal(cards[0].disabled, false);
   assert.equal(cards[0].getAttribute('aria-pressed'), 'false');
   assert.equal(cards[1].disabled, true);

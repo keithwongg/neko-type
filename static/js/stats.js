@@ -147,7 +147,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       top.className = 'badge-card-top';
       const title = document.createElement('span');
       title.className = 'badge-card-title';
-      title.textContent = `${def.icon} ${def.name}`;
+      title.append(createIcon(def.icon), def.name);
       const state = document.createElement('span');
       state.className = `badge-card-state${isEquipped ? ' is-equipped' : ''}`;
       state.textContent = isEquipped ? 'equipped' : (prog.unlocked ? 'equip' : 'locked');

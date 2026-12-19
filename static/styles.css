@@ -3474,9 +3474,28 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
 }
 
 .badge-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 0.8rem;
   font-weight: 800;
 }
+
+.badge-card-title .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.badge-card:not(.is-locked).badge-cat_master .badge-card-title .ui-icon { color: #1d4ed8; }
+.badge-card:not(.is-locked).badge-architect .badge-card-title .ui-icon { color: #1f5e34; }
+.badge-card:not(.is-locked).badge-completionist .badge-card-title .ui-icon { color: #6b21a8; }
+.badge-card:not(.is-locked).badge-big_spender .badge-card-title .ui-icon { color: #7c470b; }
+html.dark-mode .badge-card:not(.is-locked).badge-cat_master .badge-card-title .ui-icon { color: #bfdbfe; }
+html.dark-mode .badge-card:not(.is-locked).badge-architect .badge-card-title .ui-icon { color: #bbf7d0; }
+html.dark-mode .badge-card:not(.is-locked).badge-completionist .badge-card-title .ui-icon { color: #e9d5ff; }
+html.dark-mode .badge-card:not(.is-locked).badge-big_spender .badge-card-title .ui-icon { color: #fde68a; }
+html.cb-mode .badge-card:not(.is-locked).badge-architect .badge-card-title .ui-icon { color: #0d5e75; }
+html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect .badge-card-title .ui-icon { color: #a5f3fc; }
 
 .badge-card-state {
   font-size: 0.64rem;
@@ -3513,7 +3532,7 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 1px 5px;
+  padding: 2px 4px;
   border-radius: 5px;
   border: 1.5px solid transparent;
   font-size: 0.68rem;
@@ -3521,6 +3540,11 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
   line-height: 1.25;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.badge-pill .ui-icon {
+  width: 12px;
+  height: 12px;
 }
 
 .badge-pill.has-label {

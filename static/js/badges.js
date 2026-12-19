@@ -1,28 +1,30 @@
+import { createIcon } from './icons.js';
+
 // Mirrors BADGES in src/catalog.rs (parity checked by tests/badges-maps-polish.test.mjs).
 export const BADGES = [
   {
     id: 'cat_master',
     name: 'Cat Master',
     description: 'Collect all non-event cats',
-    icon: '🐾',
+    icon: 'paw',
   },
   {
     id: 'architect',
     name: 'Architect',
     description: 'Own every decor, wall, floor & max house',
-    icon: '🏠',
+    icon: 'house',
   },
   {
     id: 'completionist',
     name: 'Completionist',
     description: 'Cat Master, Architect & all shop accessories',
-    icon: '👑',
+    icon: 'crown',
   },
   {
     id: 'big_spender',
     name: 'Big Spender',
     description: 'Spend 100,000 Neko Points',
-    icon: '💎',
+    icon: 'gem',
   },
 ];
 
@@ -38,12 +40,13 @@ export function createBadgePill(badgeId, { showLabel = false } = {}) {
   const el = document.createElement('span');
   el.className = `badge-pill badge-${badge.id}${showLabel ? ' has-label' : ''}`;
   el.title = `${badge.name} — ${badge.description}`;
+  const icon = createIcon(badge.icon);
   if (showLabel) {
-    el.textContent = `${badge.icon} ${badge.name}`;
+    el.append(icon, badge.name);
   } else {
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', `${badge.name} badge`);
-    el.textContent = badge.icon;
+    el.appendChild(icon);
   }
   return el;
 }

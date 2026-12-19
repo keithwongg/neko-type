@@ -818,25 +818,25 @@ pub const BADGES: &[BadgeDef] = &[
         id: "cat_master",
         name: "Cat Master",
         description: "Collect all non-event cats",
-        icon: "🐾",
+        icon: "paw",
     },
     BadgeDef {
         id: "architect",
         name: "Architect",
         description: "Own every decor, wall, floor & max house",
-        icon: "🏠",
+        icon: "house",
     },
     BadgeDef {
         id: "completionist",
         name: "Completionist",
         description: "Cat Master, Architect & all shop accessories",
-        icon: "👑",
+        icon: "crown",
     },
     BadgeDef {
         id: "big_spender",
         name: "Big Spender",
         description: "Spend 100,000 Neko Points",
-        icon: "💎",
+        icon: "gem",
     },
 ];
 

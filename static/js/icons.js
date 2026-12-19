@@ -16,6 +16,28 @@ const ICON_SHAPES = {
     ['path', { d: 'M4.6 12.6V3.4h4.1a2.8 2.8 0 0 1 0 5.6H4.6', 'stroke-width': '1.9' }],
     ['path', { d: 'M8.1 1.5v13', 'stroke-width': '1.45' }],
   ],
+  paw: [
+    ['ellipse', { cx: '3.2', cy: '7.6', rx: '1.25', ry: '1.65', transform: 'rotate(-18 3.2 7.6)', fill: 'currentColor', stroke: 'none' }],
+    ['ellipse', { cx: '6.1', cy: '4.6', rx: '1.3', ry: '1.75', transform: 'rotate(-6 6.1 4.6)', fill: 'currentColor', stroke: 'none' }],
+    ['ellipse', { cx: '9.9', cy: '4.6', rx: '1.3', ry: '1.75', transform: 'rotate(6 9.9 4.6)', fill: 'currentColor', stroke: 'none' }],
+    ['ellipse', { cx: '12.8', cy: '7.6', rx: '1.25', ry: '1.65', transform: 'rotate(18 12.8 7.6)', fill: 'currentColor', stroke: 'none' }],
+    ['path', { d: 'M8 7.9c-2 0-3.7 1.7-3.7 3.4 0 1.2.9 2.1 2 2.1.7 0 1.2-.3 1.7-.3s1 .3 1.7.3c1.1 0 2-.9 2-2.1 0-1.7-1.7-3.4-3.7-3.4Z', 'stroke-width': '1.55' }],
+  ],
+  house: [
+    ['path', { d: 'M2.2 7.4 8 2.5l5.8 4.9', 'stroke-width': '1.6' }],
+    ['path', { d: 'M3.8 6.3v6.5a1 1 0 0 0 1 1h6.4a1 1 0 0 0 1-1V6.3', 'stroke-width': '1.6' }],
+    ['path', { d: 'M6.5 13.8V9.9a.7.7 0 0 1 .7-.7h1.6a.7.7 0 0 1 .7.7v3.9', 'stroke-width': '1.45' }],
+  ],
+  crown: [
+    ['path', { d: 'M2.8 11 2.2 5.2 5.5 7.6 8 3.2l2.5 4.4 3.3-2.4-.6 5.8H2.8Z', 'stroke-width': '1.55' }],
+    ['path', { d: 'M3 13.4h10', 'stroke-width': '1.55' }],
+    ['circle', { cx: '8', cy: '9.1', r: '0.85', fill: 'currentColor', stroke: 'none' }],
+  ],
+  gem: [
+    ['path', { d: 'M4.7 3h6.6l2.9 3.6L8 13.6 1.8 6.6 4.7 3Z', 'stroke-width': '1.55' }],
+    ['path', { d: 'M1.8 6.6h12.4', 'stroke-width': '1.4' }],
+    ['path', { d: 'M4.7 3 6 6.6 8 13.6l2-7L11.3 3', 'stroke-width': '1.35' }],
+  ],
 };
 
 export function createIcon(name, { inline = false } = {}) {
