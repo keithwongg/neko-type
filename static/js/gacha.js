@@ -1,4 +1,5 @@
 import { compareCatsByRarity, getCat, RARITY_RANK, renderCatPreview, renderCatSilhouette } from './cat-sprites.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
 const MACHINE_W = 48;
@@ -852,8 +853,8 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     }, 90);
 
     try {
-      const [res] = await Promise.all([
-        fetch('/api/gacha/pull', {
+      const [{ res, data }] = await Promise.all([
+        fetchJson('/api/gacha/pull', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -863,7 +864,6 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
         }),
         new Promise((r) => setTimeout(r, 540)),
       ]);
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'pull failed');
 
       const hasAwarded = data.pulls.some((item) => !item.event_race_lost);

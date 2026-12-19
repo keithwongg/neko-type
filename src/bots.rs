@@ -1,6 +1,7 @@
 use rand::Rng;
 
 use crate::catalog::{self, Rarity};
+use crate::runs::LAP_CHARS;
 
 const BOT_NAMES: [&str; 6] = [
     "TamaBot",
@@ -10,7 +11,6 @@ const BOT_NAMES: [&str; 6] = [
     "KuroBot",
     "PuddingBot",
 ];
-const LAP_CHARS: f64 = 150.0;
 pub const BOT_HESITATION_FACTOR: f64 = 0.913;
 
 #[derive(Clone, Debug)]

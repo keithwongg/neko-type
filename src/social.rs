@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog;
 use crate::db::{unix_secs_now, Db, Placement};
-use crate::profile::{api_err, client_ip_from_ext, extract_session_token, too_many_requests};
+use crate::profile::{api_err, client_ip_from_ext, extract_session_token, too_many_requests, OkResponse};
 use crate::AppState;
 
 pub const PAW_MAIL_TTL_SECS: i64 = 3 * 86_400;
@@ -86,11 +86,6 @@ struct PlayersResponse {
 #[derive(Serialize)]
 struct FriendStatusResponse {
     status: &'static str,
-}
-
-#[derive(Serialize)]
-struct OkResponse {
-    ok: bool,
 }
 
 #[derive(Deserialize)]

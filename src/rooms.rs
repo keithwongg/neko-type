@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::bots::{self, BotState};
-use crate::db::{self, Db};
+use crate::db::{self, Db, SYNC_ALPHABET};
 use crate::duel::{
     can_attempt_parry, pick_duel_winner, resolve_exchange, AttackKind, FighterState, Weapon,
     DUEL_MAX_HP, KATANA_MAX_PARRIES,
@@ -22,7 +22,6 @@ use crate::quotes::{self, QuoteDef};
 use crate::runs::{self, FinishRunRequest, Keystrokes, LAP_CHARS};
 use crate::words;
 
-const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LEN: usize = 6;
 const PUBLIC_MAX_RACERS: usize = 4;
 const DUEL_MAX_RACERS: usize = 2;
@@ -488,20 +487,6 @@ fn to_json(msg: &ServerMsg) -> String {
     serde_json::to_string(msg).expect("ServerMsg serialization cannot fail")
 }
 
-fn sanitize_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(16)
-        .collect();
-    if cleaned.is_empty() {
-        "Neko".to_string()
-    } else {
-        cleaned
-    }
-}
-
 fn sanitize_style(raw: Option<&str>) -> String {
     match raw {
         Some("track") => "track".to_string(),
@@ -527,7 +512,7 @@ fn sanitize_multi_style(raw: &str) -> String {
 
 fn gen_code<R: Rng + ?Sized>(rng: &mut R) -> String {
     (0..CODE_LEN)
-        .map(|_| CODE_ALPHABET[rng.gen_range(0..CODE_ALPHABET.len())] as char)
+        .map(|_| SYNC_ALPHABET[rng.gen_range(0..SYNC_ALPHABET.len())] as char)
         .collect()
 }
 
@@ -749,7 +734,7 @@ fn apply_finalization_outcomes(
     mut pending: PendingFinalization,
     outcomes: Vec<Option<db::RewardOutcome>>,
 ) -> String {
-    for ((idx, _), outcome) in pending.rewards.iter().zip(outcomes.into_iter()) {
+    for ((idx, _), outcome) in pending.rewards.iter().zip(outcomes) {
         if let Some(outcome) = outcome {
             pending.standings[*idx].points_preview = outcome.points_awarded;
         }
@@ -764,6 +749,7 @@ fn apply_finalization_outcomes(
     json
 }
 
+#[cfg(test)]
 fn commit_finalization_sync(room: &Room, db: &Db, pending: PendingFinalization) -> String {
     let outcomes = if pending.rewards.is_empty() {
         Vec::new()
@@ -1279,7 +1265,7 @@ fn finalize_duel_match_locked(inner: &mut RoomInner, now: Instant, db: &Db) -> S
         let batch: Vec<db::BattleRewardInput> =
             pending.rewards.iter().map(|(_, r)| r.clone()).collect();
         let outcomes = db.credit_battle_rewards(&batch, pending.today_days);
-        for ((idx, _), outcome) in pending.rewards.iter().zip(outcomes.into_iter()) {
+        for ((idx, _), outcome) in pending.rewards.iter().zip(outcomes) {
             if let Some(outcome) = outcome {
                 pending.standings[*idx].points_preview = outcome.points_awarded;
             }
@@ -1642,6 +1628,7 @@ impl RoomHub {
         self.public_join_limiter.check_and_record(ip, now)
     }
 
+    #[cfg(test)]
     fn resolve_human_cat(
         &self,
         player_id: Option<&str>,
@@ -1769,6 +1756,7 @@ impl RoomHub {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub fn join_public(
         self: &Arc<Self>,
         duration_secs: u16,
@@ -1898,6 +1886,7 @@ impl RoomHub {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub fn create_private(
         self: &Arc<Self>,
         duration_secs: u16,
@@ -1966,6 +1955,7 @@ impl RoomHub {
         ))
     }
 
+    #[cfg(test)]
     pub fn start_practice(
         self: &Arc<Self>,
         player_id: Option<String>,
@@ -2037,6 +2027,7 @@ impl RoomHub {
         ))
     }
 
+    #[cfg(test)]
     pub fn join_private(
         self: &Arc<Self>,
         raw_code: &str,
@@ -2121,6 +2112,7 @@ impl RoomHub {
         Ok((room, racer_id, rx, initial))
     }
 
+    #[cfg(test)]
     pub fn leave_room(&self, room: &Arc<Room>, racer_id: &str) {
         if let Some(pending) = self.leave_room_step(room, racer_id) {
             let msg = commit_finalization_sync(room, &self.db, pending);
@@ -2345,7 +2337,7 @@ impl RoomHub {
             if !matches!(inner.phase, Phase::Waiting { .. }) {
                 None
             } else if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
-                r.name = sanitize_name(name);
+                r.name = db::sanitize_nickname(name);
                 r.cat_id = safe_cat;
                 r.hat_id = hat_id;
                 r.necklace_id = necklace_id;
@@ -2755,7 +2747,7 @@ fn add_human_locked(
     inner.racers.push(Racer {
         id: id.clone(),
         player_id,
-        name: sanitize_name(name),
+        name: db::sanitize_nickname(name),
         cat_id: cat_id.to_string(),
         hat_id,
         necklace_id,

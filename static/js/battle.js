@@ -1,6 +1,7 @@
 import { createBadgePill } from './badges.js';
 import { CAT_ROSTER, compareCatsByRarity, getCat, renderCatPreview } from './cat-sprites.js';
 import { createDuelArena } from './duel-arena.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 import { renderCardArt } from './landing-hero.js';
 import { createRaceTrack, normalizeRaceTheme } from './race-track.js';
@@ -613,13 +614,12 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     if (needsGuestSession) {
       const gen = connectGen;
       if (!sessionInitPromise) {
-        sessionInitPromise = fetch('/api/profile/update', {
+        sessionInitPromise = fetchJson('/api/profile/update', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: '{}',
         })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((prof) => { if (prof) syncFromProfile(prof); })
+          .then(({ res, data }) => { if (res.ok && data?.player_id) syncFromProfile(data); })
           .catch(() => {})
           .finally(() => {
             sessionInitPromise = null;

@@ -540,20 +540,17 @@ test('styles.css fixes dark-mode cat names, adds rarity/badge/map styles, and pa
   }
   assert.ok(css.includes('.race-wrap-jungle'));
   assert.ok(css.includes('.race-wrap-mountain'));
-  assert.ok(css.includes('html.dark-mode .race-wrap-mountain .race-lane-label.is-you'));
-  assert.ok(css.includes('html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you'));
-  assert.ok(css.includes('html.dark-mode .badge-card-state.is-equipped'));
-  assert.ok(css.includes('html.dark-mode.cb-mode .badge-card-state.is-equipped'));
+  assert.match(css, /\.race-wrap-mountain \.race-lane-label\.is-you\s*\{[^}]*color:\s*var\(--accent-ink\)/);
+  assert.match(css, /\.race-wrap-mountain \.race-lane-label\.is-you \.race-lane-wpm\s*\{[^}]*color:\s*var\(--accent-ink\)/);
+  assert.match(css, /\.badge-card-state\.is-equipped\s*\{[^}]*color:\s*var\(--accent-ink\)/);
   assert.match(css, /\.badge-medallion\s*\{[^}]*border-radius:\s*50%/);
   assert.match(css, /\.badge-pill\.has-label\s*\{[^}]*border-radius:\s*999px/);
   for (const m of css.matchAll(/\.badge-medallion[^{]*\{([^}]*)\}/g)) {
     assert.equal(/gradient/i.test(m[1]), false, 'badge medallions should be flat matte enamel without gradients');
   }
-  assert.ok(css.includes('.cat-card.selected::after'));
-  assert.ok(css.includes('.cat-chip.selected::after'));
+  assert.match(css, /\.cat-card\.selected::after\s*\{[^}]*color:\s*var\(--accent-ink\)/);
+  assert.match(css, /\.cat-chip\.selected::after\s*\{[^}]*color:\s*var\(--accent-ink\)/);
   assert.ok(css.includes('.cat-card.selected:focus-visible'));
-  assert.ok(css.includes('html.dark-mode .cat-card.selected::after'));
-  assert.ok(css.includes('html.dark-mode.cb-mode .cat-card.selected::after'));
 
   // Parse hex colors from rules and verify WCAG AA >= 4.5:1
   const parseHex = (s) => {

@@ -231,10 +231,6 @@ export function hydrateProfileOutfits(ownedCats) {
   bongoCache.clear();
 }
 
-export function getOutfitForCat(catId) {
-  return outfitMap.get(catId) ?? { hat_id: null, necklace_id: null };
-}
-
 export function getCat(id) {
   const key = id === 'capu' ? 'sora' : id;
   return CAT_ROSTER.find((c) => c.id === key) ?? CAT_ROSTER[0] ?? STARTER_CAT;

@@ -1,4 +1,5 @@
 import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
 import { createIcon } from './icons.js';
 import { drawWeapon, sanitizeWeapon, weaponLabel } from './weapons.js';
 
@@ -933,9 +934,6 @@ export function createDuelArena(canvas, hud = {}) {
   let qte = null;
 
   let animTime = 0;
-  let rafId = null;
-  let lastFrameMs = 0;
-  let active = false;
   let lastHudKey = '';
 
   const sparks = Array.from({ length: MAX_SPARKS }, () => ({
@@ -1336,43 +1334,11 @@ export function createDuelArena(canvas, hud = {}) {
     });
   }
 
-  function loop(nowMs) {
-    if (!active || document.hidden) {
-      rafId = null;
-      return;
-    }
-    const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 0.016;
-    lastFrameMs = nowMs;
-    renderFrame(dt);
-    rafId = requestAnimationFrame(loop);
-  }
-
-  function start() {
-    active = true;
-    if (rafId === null && !document.hidden) {
-      lastFrameMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  }
-
-  function stop() {
-    active = false;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (active && !document.hidden && rafId === null) {
-      lastFrameMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  });
+  const frameLoop = createFrameLoop(renderFrame);
 
   return {
-    start,
-    stop,
+    start: frameLoop.start,
+    stop: frameLoop.stop,
     setState,
     applyTick,
     setLocalProgress,

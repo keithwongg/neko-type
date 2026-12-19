@@ -1,4 +1,5 @@
 import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W, STARTER_CAT } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
 
 const W = 360;
 const H = 96;
@@ -199,7 +200,7 @@ export function renderFinishFlag(canvas) {
   }
 }
 
-export function drawJourneyBackdrop(ctx, theme, t) {
+function drawJourneyBackdrop(ctx, theme, t) {
   switch (theme) {
     case 'cafe': {
       ctx.fillStyle = '#f6ebd8';
@@ -490,9 +491,6 @@ export function createJourneyScene(canvas, badgeEl, initialCat = STARTER_CAT) {
   let isActive = false;
   let stumbleMs = 0;
   let animTime = 0;
-  let rafId = null;
-  let lastMs = 0;
-  let enabled = false;
 
   function renderFrame(dt) {
     animTime += dt;
@@ -533,27 +531,7 @@ export function createJourneyScene(canvas, badgeEl, initialCat = STARTER_CAT) {
     }
   }
 
-  function loop(nowMs) {
-    if (!enabled || document.hidden) {
-      rafId = null;
-      return;
-    }
-    const dt = lastMs ? Math.min(0.05, (nowMs - lastMs) / 1000) : 0.016;
-    lastMs = nowMs;
-    renderFrame(dt);
-    rafId = requestAnimationFrame(loop);
-  }
-
-  function startLoop() {
-    if (enabled && rafId === null && !document.hidden) {
-      lastMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) startLoop();
-  });
+  const frameLoop = createFrameLoop(renderFrame);
 
   return {
     setCat(catOrId) {
@@ -576,23 +554,7 @@ export function createJourneyScene(canvas, badgeEl, initialCat = STARTER_CAT) {
     triggerError() {
       stumbleMs = 180;
     },
-    reset() {
-      targetProgress = 0;
-      displayProgress = 0;
-      liveWpm = 0;
-      isActive = false;
-      stumbleMs = 0;
-    },
-    start() {
-      enabled = true;
-      startLoop();
-    },
-    stop() {
-      enabled = false;
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-    },
+    start: frameLoop.start,
+    stop: frameLoop.stop,
   };
 }

@@ -1,4 +1,5 @@
 import { drawCat, getCat, getCatGlowColor } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
 import { renderStylePreview } from './training-track.js';
 import { drawWeapon } from './weapons.js';
 
@@ -179,7 +180,7 @@ function drawBurstRibbon(ctx, cx, cy, tx, ty, colors, progress) {
   ctx.globalAlpha = 1;
 }
 
-export function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false, preset = HERO_PRESETS.desktop) {
+function drawLandingHeroFrame(ctx, animTime = 0, reducedMotion = false, preset = HERO_PRESETS.desktop) {
   const { w, h, cyFrac, catScale, hopAmp, halo, cats } = preset;
   const t = reducedMotion ? 1.4 : animTime;
   const cx = Math.round(w / 2);
@@ -289,43 +290,24 @@ export function createLandingHero(canvas) {
 
   const isReduced = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
-  let active = false;
-  let rafId = null;
-  let lastMs = 0;
   let animTime = 0;
 
   function paint() {
     drawLandingHeroFrame(ctx, animTime, isReduced(), preset);
   }
 
-  function loop(nowMs) {
-    if (!active || document.hidden || isReduced()) {
-      rafId = null;
-      return;
-    }
-    const dt = lastMs ? Math.min(0.05, (nowMs - lastMs) / 1000) : 0.016;
-    lastMs = nowMs;
-    animTime += dt;
-    paint();
-    rafId = requestAnimationFrame(loop);
-  }
+  const frameLoop = createFrameLoop(
+    (dt) => {
+      animTime += dt;
+      paint();
+    },
+    () => !isReduced(),
+  );
 
   function start() {
-    active = true;
     syncCanvasSize();
     paint();
-    if (!isReduced() && !document.hidden && rafId === null) {
-      lastMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  }
-
-  function stop() {
-    active = false;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    frameLoop.start();
   }
 
   function refresh() {
@@ -335,7 +317,7 @@ export function createLandingHero(canvas) {
 
   let resizeTimer = null;
   window.addEventListener?.('resize', () => {
-    if (!active) return;
+    if (!frameLoop.isRunning()) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       syncCanvasSize();
@@ -343,14 +325,7 @@ export function createLandingHero(canvas) {
     }, 100);
   });
 
-  document.addEventListener('visibilitychange', () => {
-    if (active && !document.hidden && !isReduced() && rafId === null) {
-      lastMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  });
-
-  return { start, stop, refresh };
+  return { start, stop: frameLoop.stop, refresh };
 }
 
 function stampPreviewScaled(ctx, style, catId, dx, dy, dw, dh) {

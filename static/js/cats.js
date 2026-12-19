@@ -9,6 +9,8 @@ import {
   SPRITE_H,
   SPRITE_W,
 } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
 export function createCatsController({ onProfileRefresh, onEquipCat }) {
@@ -47,9 +49,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   let selectedCatId = null;
   let previewPose = 'run'; // 'run' | 'idle'
   let active = false;
-  let rafId = null;
   let animTime = 0;
-  let lastMs = 0;
 
   function showError(msg) {
     errorEl.textContent = msg;
@@ -67,10 +67,8 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     const seq = ++catStatsReqSeq;
     const pid = profile?.player_id || '';
     try {
-      const res = await fetch('/api/cats/stats');
-      if (!res.ok || seq !== catStatsReqSeq) return;
-      const next = await res.json();
-      if (seq !== catStatsReqSeq || (profile?.player_id || '') !== pid) return;
+      const { res, data: next } = await fetchJson('/api/cats/stats');
+      if (!res.ok || seq !== catStatsReqSeq || (profile?.player_id || '') !== pid) return;
       catStats = next;
       if (active) render();
     } catch { /* ignore */ }
@@ -152,12 +150,11 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     if (!_nested) wardrobeBusy = true;
     showError('');
     try {
-      const res = await fetch('/api/cats/outfit', {
+      const { res, data } = await fetchJson('/api/cats/outfit', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ cat_id: catId, hat_id: hatId, necklace_id: necklaceId }),
       });
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'could not update outfit');
       await onProfileRefresh();
     } catch (err) {
@@ -174,12 +171,11 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     if (!owned) return;
     wardrobeBusy = true;
     try {
-      const res = await fetch('/api/cats/buy-accessory', {
+      const { res, data } = await fetchJson('/api/cats/buy-accessory', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ accessory_id: acc.id }),
       });
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'purchase failed');
       const nextHat = acc.slot === 'hat' ? acc.id : owned.hat_id;
       const nextNeck = acc.slot === 'necklace' ? acc.id : owned.necklace_id;
@@ -324,31 +320,15 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     });
   }
 
-  function previewLoop(nowMs) {
-    if (!active || !selectedCatId || document.hidden) {
-      rafId = null;
-      return;
-    }
-    const dt = lastMs ? Math.min(0.05, (nowMs - lastMs) / 1000) : 0.016;
-    lastMs = nowMs;
-    animTime += dt;
-    drawPreviewFrame();
-    rafId = requestAnimationFrame(previewLoop);
-  }
-
-  function startPreviewLoop() {
-    if (active && selectedCatId && rafId === null && !document.hidden) {
-      lastMs = 0;
-      rafId = requestAnimationFrame(previewLoop);
-    }
-  }
-
-  function stopPreviewLoop() {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }
+  const previewLoop = createFrameLoop(
+    (dt) => {
+      animTime += dt;
+      drawPreviewFrame();
+    },
+    () => active && Boolean(selectedCatId),
+  );
+  const startPreviewLoop = previewLoop.start;
+  const stopPreviewLoop = previewLoop.stop;
 
   function render() {
     if (!catalog || !profile) return;
@@ -378,10 +358,6 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     previewPose = previewPose === 'run' ? 'idle' : 'run';
     poseToggleBtn.textContent = `pose: ${previewPose}`;
     drawPreviewFrame();
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (active && selectedCatId && !document.hidden) startPreviewLoop();
   });
 
   function setData(catData, profData) {

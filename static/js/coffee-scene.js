@@ -1,4 +1,5 @@
 import { drawCat, getCat, STARTER_CAT } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
 
 const W = 360;
 const H = 96;
@@ -111,7 +112,7 @@ function drawCoffeeMug(ctx, x, y, cupColor, handleRight, t, phase) {
   ctx.fillRect(x + 4, y - 4 - s, 1, 2);
 }
 
-export function drawCoffeeScene(ctx, { leftCat, rightCat, leftOutfit = null, rightOutfit = null, talking = false, talkBeat = 0, animTime = 0 }) {
+function drawCoffeeScene(ctx, { leftCat, rightCat, leftOutfit = null, rightOutfit = null, talking = false, talkBeat = 0, animTime = 0 }) {
   // Cozy cafe cream walls + timber paneling
   ctx.fillStyle = '#f5e8d3';
   ctx.fillRect(0, 0, W, 62);
@@ -291,9 +292,6 @@ export function createCoffeeScene(canvas, badgeEl, initialCat = STARTER_CAT) {
   let lastHitMs = 0;
   let talkBeat = 0;
   let animTime = 0;
-  let rafId = null;
-  let lastMs = 0;
-  let enabled = false;
 
   function updateBadge() {
     if (badgeEl) {
@@ -313,27 +311,7 @@ export function createCoffeeScene(canvas, badgeEl, initialCat = STARTER_CAT) {
     });
   }
 
-  function loop(nowMs) {
-    if (!enabled || document.hidden) {
-      rafId = null;
-      return;
-    }
-    const dt = lastMs ? Math.min(0.05, (nowMs - lastMs) / 1000) : 0.016;
-    lastMs = nowMs;
-    renderFrame(dt, nowMs);
-    rafId = requestAnimationFrame(loop);
-  }
-
-  function startLoop() {
-    if (enabled && rafId === null && !document.hidden) {
-      lastMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) startLoop();
-  });
+  const frameLoop = createFrameLoop(renderFrame);
 
   updateBadge();
   renderFrame(0, 0);
@@ -348,7 +326,7 @@ export function createCoffeeScene(canvas, badgeEl, initialCat = STARTER_CAT) {
         rightCat = fallback.id === leftCat.id ? getCat('tuxedo') : fallback;
       }
       updateBadge();
-      if (!enabled) renderFrame(0, performance.now());
+      if (!frameLoop.isRunning()) renderFrame(0, performance.now());
     },
     hit() {
       lastHitMs = performance.now();
@@ -357,19 +335,12 @@ export function createCoffeeScene(canvas, badgeEl, initialCat = STARTER_CAT) {
     reset() {
       lastHitMs = 0;
       talkBeat = 0;
-      if (enabled) renderFrame(0, performance.now());
+      if (frameLoop.isRunning()) renderFrame(0, performance.now());
     },
-    start() {
-      enabled = true;
-      startLoop();
-    },
+    start: frameLoop.start,
     stop() {
-      enabled = false;
       lastHitMs = 0;
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
+      frameLoop.stop();
     },
   };
 }

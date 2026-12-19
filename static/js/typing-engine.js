@@ -3,7 +3,7 @@ export const LAP_CHARS = 150;
 
 const PRINTABLE_ASCII_RE = /^[!-~]$/;
 
-export function countWpmCorrectChars(targetWords, completedWords, currentWord) {
+function countWpmCorrectChars(targetWords, completedWords, currentWord) {
   let wpmCorrect = 0;
   for (let i = 0; i < completedWords.length; i++) {
     if (completedWords[i] === targetWords[i]) {

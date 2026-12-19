@@ -270,9 +270,7 @@ test('B6: gacha.js hides cleanly mid-pull and blocks overlapping pulls during pr
 
     env.getEl('btn-pull-1', 'button').click();
     t.mock.timers.tick(600);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
 
     // Still awaiting onProfileRefresh -> overlapping pull must be blocked
     env.getEl('btn-pull-1', 'button').click();
@@ -281,9 +279,7 @@ test('B6: gacha.js hides cleanly mid-pull and blocks overlapping pulls during pr
     // Navigate away before refresh completes -> no burst/sync modal when hidden
     ctrl.hide();
     resolveRefresh();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
     t.mock.timers.tick(1000);
     assert.equal(env.getEl('gacha-sync-modal').open, false, 'hidden gacha view must not open sync modal');
     assert.equal(env.getEl('gacha-machine').classList.contains('fx-legendary'), false, 'hidden gacha view must not trigger rarity fx');

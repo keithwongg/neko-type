@@ -1,4 +1,5 @@
 import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W, STARTER_CAT } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
 import { LAP_CHARS } from './typing-engine.js';
 
 const W = 360;
@@ -387,9 +388,6 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
   let animTime = 0;
   let dustCooldown = 0;
   let lastLapShown = -1;
-  let rafId = null;
-  let lastFrameMs = 0;
-  let enabled = false;
 
   const particles = Array.from({ length: MAX_PARTICLES }, () => ({
     alive: false,
@@ -626,40 +624,9 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
     else renderSoloFrame(dt);
   }
 
-  function loop(nowMs) {
-    if (!enabled || document.hidden) {
-      rafId = null;
-      return;
-    }
-    const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 0.016;
-    lastFrameMs = nowMs;
-    renderFrame(dt);
-    rafId = requestAnimationFrame(loop);
-  }
-
-  function startLoop() {
-    if (enabled && rafId === null && !document.hidden) {
-      lastFrameMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  }
-
-  function start() {
-    enabled = true;
-    startLoop();
-  }
-
-  function stop() {
-    enabled = false;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) startLoop();
-  });
+  const frameLoop = createFrameLoop(renderFrame);
+  const start = frameLoop.start;
+  const stop = frameLoop.stop;
 
   function setCat(catOrId) {
     soloCat = typeof catOrId === 'string' ? getCat(catOrId) : catOrId;

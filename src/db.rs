@@ -15,7 +15,7 @@ use crate::catalog::{
     GACHA_COST_FIVE, GACHA_COST_HUNDRED, GACHA_COST_SINGLE, MAX_HOUSE_BONUS_PCT,
 };
 
-const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+pub(crate) const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const DEV_BACKUP_SECRET: &[u8] = b"neko-type-dev-backup-secret-change-in-prod";
 const MIN_PROD_BACKUP_SECRET_BYTES: usize = 32;
 pub const MAX_BACKUP_PAYLOAD_BYTES: usize = 512 * 1024;
@@ -220,7 +220,7 @@ fn gen_sync_code() -> String {
     format!("NEKO-{}-{}-{}-{}", chunk(), chunk(), chunk(), chunk())
 }
 
-fn sanitize_nickname(raw: &str) -> String {
+pub(crate) fn sanitize_nickname(raw: &str) -> String {
     let clean: String = raw
         .trim()
         .chars()
@@ -1001,7 +1001,7 @@ impl Db {
 
     pub fn delete_session(&self, raw_token: &str) {
         let hash = sha256_hex(raw_token);
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.lock_write();
         let _ = conn.execute("DELETE FROM sessions WHERE token_hash = ?1", params![hash]);
     }
 
@@ -1030,7 +1030,7 @@ impl Db {
         let now = unix_secs_now();
         let nick = format!("Guest-Neko-{}", rand::thread_rng().gen_range(1000..10000));
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -1309,6 +1309,7 @@ impl Db {
         })
     }
 
+    #[cfg(test)]
     pub fn update_profile(
         &self,
         player_id: &str,
@@ -1325,7 +1326,7 @@ impl Db {
         active_cat_id: Option<&str>,
         active_badge_id: Option<Option<&str>>,
     ) -> Result<(), &'static str> {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -1435,7 +1436,7 @@ impl Db {
         let token_hash = sha256_hex(&new_token);
         let now = unix_secs_now();
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -1481,7 +1482,7 @@ impl Db {
         let yesterday = format_utc_date(today_days - 1);
         let now_secs = unix_secs_now();
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -1510,7 +1511,7 @@ impl Db {
         let yesterday = format_utc_date(today_days - 1);
         let now_secs = unix_secs_now();
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) else {
             return vec![None; batch.len()];
         };
@@ -1669,6 +1670,7 @@ impl Db {
         build_event_statuses(&claims, viewer_id, include_is_you)
     }
 
+    #[cfg(test)]
     pub fn pull_gacha(&self, player_id: &str, count: u8) -> Result<GachaPullResponse, &'static str> {
         self.pull_gacha_with_event(player_id, count, None)
     }
@@ -1683,6 +1685,7 @@ impl Db {
         self.pull_gacha_inner(player_id, count, expected_event_id, unix_secs_now(), None, &mut rng, || {})
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pull_gacha_inner<R: Rng + ?Sized, F: FnOnce()>(
         &self,
         player_id: &str,
@@ -1737,7 +1740,7 @@ impl Db {
         before_claim();
 
         // 3. Re-acquire mutex and atomically deduct points & claim event_claims via UNIQUE constraint.
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -1913,7 +1916,7 @@ impl Db {
     }
 
     pub fn upgrade_house(&self, player_id: &str) -> Result<(u8, u32), &'static str> {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2057,7 +2060,7 @@ impl Db {
             _ => return Err("kind must be item, wall, or floor"),
         };
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2120,7 +2123,7 @@ impl Db {
         floor_theme: &str,
         placements: &[Placement],
     ) -> Result<(), &'static str> {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2217,7 +2220,7 @@ impl Db {
         }
         let now = unix_secs_now();
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2277,7 +2280,7 @@ impl Db {
         hat_id: Option<&str>,
         necklace_id: Option<&str>,
     ) -> Result<(), &'static str> {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2383,7 +2386,7 @@ impl Db {
         reward_accessory: Option<&'static str>,
     ) -> Result<StoryClearOutcome, &'static str> {
         let now = unix_secs_now();
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2637,7 +2640,7 @@ impl Db {
         let token_hash = sha256_hex(&new_token);
         let now = unix_secs_now();
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
@@ -2862,6 +2865,7 @@ impl Db {
         Ok((data.player_id, new_token, mode))
     }
 
+    #[cfg(test)]
     pub fn get_leaderboard(
         &self,
         metric: &str,

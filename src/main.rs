@@ -88,79 +88,30 @@ struct ManifestQuery {
     icon: Option<String>,
 }
 
+const MANIFEST_PRESETS: &[(&str, &str, &str, &str, &str, &str)] = &[
+    ("paw-dark", "Neko Type", "#19130f", "/icons/icon-paw-dark-192.png", "/icons/icon-paw-dark-512.png", "/icons/icon-paw-dark-maskable-512.png"),
+    ("code", "Workspace", "#252526", "/icons/icon-code-192.png", "/icons/icon-code-512.png", "/icons/icon-code-512.png"),
+    ("sheet", "Tracker", "#217346", "/icons/icon-sheet-192.png", "/icons/icon-sheet-512.png", "/icons/icon-sheet-512.png"),
+    ("chat", "Chat", "#212121", "/icons/icon-chat-192.png", "/icons/icon-chat-512.png", "/icons/icon-chat-512.png"),
+    ("spark", "Assistant", "#262624", "/icons/icon-spark-192.png", "/icons/icon-spark-512.png", "/icons/icon-spark-512.png"),
+    ("note", "Notes", "#262626", "/icons/icon-note-192.png", "/icons/icon-note-512.png", "/icons/icon-note-512.png"),
+];
+const MANIFEST_DEFAULT: (&str, &str, &str, &str, &str, &str) = (
+    "paw",
+    "Neko Type",
+    "#f4ece0",
+    "/icons/icon-192.png",
+    "/icons/icon-512.png",
+    "/icons/icon-maskable-512.png",
+);
+
 async fn get_manifest(Query(q): Query<ManifestQuery>) -> Response {
-    let (name, bg, theme, icons) = match q.icon.as_deref().unwrap_or("paw") {
-        "paw-dark" => (
-            "Neko Type",
-            "#19130f",
-            "#19130f",
-            json!([
-                { "src": "/icons/icon-paw-dark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-paw-dark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-paw-dark-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "code" => (
-            "Workspace",
-            "#252526",
-            "#252526",
-            json!([
-                { "src": "/icons/icon-code-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-code-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-code-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "sheet" => (
-            "Tracker",
-            "#217346",
-            "#217346",
-            json!([
-                { "src": "/icons/icon-sheet-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-sheet-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-sheet-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "chat" => (
-            "Chat",
-            "#212121",
-            "#212121",
-            json!([
-                { "src": "/icons/icon-chat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "spark" => (
-            "Assistant",
-            "#262624",
-            "#262624",
-            json!([
-                { "src": "/icons/icon-spark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-spark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-spark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "note" => (
-            "Notes",
-            "#262626",
-            "#262626",
-            json!([
-                { "src": "/icons/icon-note-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-note-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-note-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        _ => (
-            "Neko Type",
-            "#f4ece0",
-            "#f4ece0",
-            json!([
-                { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-    };
+    let key = q.icon.as_deref().unwrap_or("paw");
+    let (_, name, color, i192, i512, mask) = MANIFEST_PRESETS
+        .iter()
+        .copied()
+        .find(|p| p.0 == key)
+        .unwrap_or(MANIFEST_DEFAULT);
     let body = json!({
         "id": "/",
         "name": name,
@@ -168,9 +119,13 @@ async fn get_manifest(Query(q): Query<ManifestQuery>) -> Response {
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": bg,
-        "theme_color": theme,
-        "icons": icons,
+        "background_color": color,
+        "theme_color": color,
+        "icons": [
+            { "src": i192, "sizes": "192x192", "type": "image/png", "purpose": "any" },
+            { "src": i512, "sizes": "512x512", "type": "image/png", "purpose": "any" },
+            { "src": mask, "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+        ],
     })
     .to_string();
     (
@@ -239,6 +194,7 @@ async fn security_and_cache_headers(req: Request, next: Next) -> Response {
     res
 }
 
+#[cfg(test)]
 pub fn build_app(
     runs: Arc<RunStore>,
     rooms: Arc<RoomHub>,

@@ -1,4 +1,6 @@
 import { compareCatsByRarity, drawCat, getCat, poseFrameCount, renderCatPreview, SPRITE_H, SPRITE_W } from './cat-sprites.js';
+import { createFrameLoop } from './frame-loop.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
 const W = 360;
@@ -437,9 +439,6 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
   ctx.imageSmoothingEnabled = false;
 
   let scene = null;
-  let active = false;
-  let rafId = null;
-  let lastFrameMs = 0;
   let animTime = 0;
   let actors = [];
   let hearts = [];
@@ -684,44 +683,7 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
     }
   }
 
-  function isHidden() {
-    return typeof document !== 'undefined' && Boolean(document.hidden);
-  }
-
-  function loop(nowMs) {
-    if (!active || isHidden()) {
-      rafId = null;
-      return;
-    }
-    const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 0.016;
-    lastFrameMs = nowMs;
-    renderFrame(dt);
-    rafId = requestAnimationFrame(loop);
-  }
-
-  function startLoop() {
-    if (active && rafId === null && !isHidden() && typeof requestAnimationFrame === 'function') {
-      lastFrameMs = 0;
-      rafId = requestAnimationFrame(loop);
-    }
-  }
-
-  function stopLoop() {
-    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }
-
-  function start() {
-    active = true;
-    startLoop();
-  }
-
-  function stop() {
-    active = false;
-    stopLoop();
-  }
+  const frameLoop = createFrameLoop(renderFrame);
 
   function addHearts(x, y) {
     hearts.push({ x, y, life: 0.75, maxLife: 0.75 });
@@ -753,12 +715,6 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
     return null;
   }
 
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (active && !document.hidden) startLoop();
-    });
-  }
-
   canvas.addEventListener?.('click', (evt) => {
     if (!scene || !scene.catalog) return;
     const pt = canvasCoords(evt);
@@ -778,11 +734,10 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
 
   return {
     setScene,
-    start,
-    stop,
+    start: frameLoop.start,
+    stop: frameLoop.stop,
     renderFrame,
     getActors: () => actors,
-    addHearts,
     canvasCoords,
     hitTestGrid,
   };
@@ -972,7 +927,7 @@ export function createHouseController({ onProfileRefresh }) {
     houseBusy = true;
     showError('');
     try {
-      const res = await fetch('/api/house/layout', {
+      const { res, data } = await fetchJson('/api/house/layout', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -981,7 +936,6 @@ export function createHouseController({ onProfileRefresh }) {
           placements,
         }),
       });
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'could not save layout');
       await onProfileRefresh();
     } catch (err) {
@@ -1096,12 +1050,11 @@ export function createHouseController({ onProfileRefresh }) {
         if (currentInHouse.has(owned.cat_id)) currentInHouse.delete(owned.cat_id);
         else currentInHouse.add(owned.cat_id);
         try {
-          const res = await fetch('/api/house/cats', {
+          const { res, data } = await fetchJson('/api/house/cats', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ cat_ids: Array.from(currentInHouse) }),
           });
-          const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'failed');
           await onProfileRefresh();
         } catch (err) {
@@ -1194,12 +1147,11 @@ export function createHouseController({ onProfileRefresh }) {
     houseBusy = true;
     showError('');
     try {
-      const res = await fetch('/api/house/buy-decor', {
+      const { res, data } = await fetchJson('/api/house/buy-decor', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ kind, id }),
       });
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'purchase failed');
       await onProfileRefresh();
     } catch (err) {
@@ -1244,8 +1196,7 @@ export function createHouseController({ onProfileRefresh }) {
     upgradeBtn.disabled = true;
     showError('');
     try {
-      const res = await fetch('/api/house/upgrade', { method: 'POST' });
-      const data = await res.json();
+      const { res, data } = await fetchJson('/api/house/upgrade', { method: 'POST' });
       if (!res.ok) throw new Error(data.error || 'upgrade failed');
       await onProfileRefresh();
     } catch (err) {
