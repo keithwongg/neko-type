@@ -3455,7 +3455,9 @@ html.cb-mode .landing-topbar {
 }
 
 .badge-card.is-locked .badge-card-medallion {
-  filter: grayscale(1) contrast(0.92);
+  background: var(--surface-2);
+  --badge-ring: var(--bg);
+  filter: grayscale(1);
   opacity: 0.72;
 }
 
@@ -3540,22 +3542,24 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
 }
 
 .badge-pill.badge-medallion {
-  transition: transform 120ms ease;
+  transition: transform 90ms ease;
 }
 
 .badge-pill.badge-medallion:hover {
-  transform: scale(1.12);
+  transform: translateY(-1px);
 }
 
 .badge-pill.badge-medallion .ui-icon {
   width: 16px;
   height: 16px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .badge-pill.has-label {
   width: auto;
   height: auto;
-  padding: 2px 10px 2px 3px;
+  padding: 2px 9px 2px 3px;
   border-radius: 999px;
   gap: 6px;
   font-size: 0.68rem;
@@ -3564,14 +3568,17 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
 }
 
 .badge-pill.has-label .badge-medallion {
-  width: 20px;
-  height: 20px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+  width: 22px;
+  height: 22px;
+  border-width: 1.5px;
+  box-shadow: inset 0 0 0 1px var(--badge-ring, var(--surface));
 }
 
 .badge-pill.has-label .badge-medallion .ui-icon {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .badge-pill.badge-cat_master { background: #dcebfa; color: #1d4ed8; border-color: #5b9bd5; }
@@ -3588,56 +3595,41 @@ html.cb-mode .badge-pill.badge-architect { background: #dff4f8; color: #0d5e75; 
 html.dark-mode.cb-mode .badge-pill.badge-architect { background: #133138; color: #a5f3fc; border-color: #56d8e8; }
 
 .badge-medallion {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  border: 1.5px solid #241b18;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58), inset 0 -1.5px 0 rgba(0, 0, 0, 0.24), 1.5px 1.5px 0 var(--shadow);
+  border: 1.5px solid var(--border);
+  box-shadow: inset 0 0 0 1.5px var(--badge-ring, var(--surface)), 1.5px 1.5px 0 var(--shadow);
   flex-shrink: 0;
 }
 
-.badge-medallion::before {
-  content: '';
-  position: absolute;
-  inset: 1.5px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  pointer-events: none;
-}
-
-.badge-medallion .ui-icon {
-  position: relative;
-}
-
 .badge-card-medallion {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-width: 2px;
-}
-
-.badge-card-medallion::before {
-  inset: 2.5px;
+  box-shadow: inset 0 0 0 2px var(--badge-ring, var(--surface)), 2px 2px 0 var(--shadow);
 }
 
 .badge-card-medallion .ui-icon {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
-.badge-medallion.badge-cat_master { background: radial-gradient(circle at 32% 28%, #93c5fd 0%, #3b82f6 52%, #1d4ed8 100%); border-color: #1e3a8a; }
-.badge-medallion.badge-architect { background: radial-gradient(circle at 32% 28%, #86efac 0%, #22c55e 52%, #15803d 100%); border-color: #14532d; }
-.badge-medallion.badge-completionist { background: radial-gradient(circle at 32% 28%, #d8b4fe 0%, #9333ea 52%, #581c87 100%); border-color: #d97706; }
-.badge-medallion.badge-big_spender { background: radial-gradient(circle at 32% 28%, #fef08a 0%, #f59e0b 52%, #b45309 100%); border-color: #78350f; }
+.badge-medallion.badge-cat_master { background: #6389b5; --badge-ring: #dcebfa; border-color: var(--border); }
+.badge-medallion.badge-architect { background: #629268; --badge-ring: #dcf5e3; border-color: var(--border); }
+.badge-medallion.badge-completionist { background: #7b5fa0; --badge-ring: #f2d98d; border-color: var(--border); }
+.badge-medallion.badge-big_spender { background: #d49a42; --badge-ring: #fef0c7; border-color: var(--border); }
 
-html.dark-mode .badge-medallion.badge-cat_master { border-color: #93c5fd; }
-html.dark-mode .badge-medallion.badge-architect { border-color: #86efac; }
-html.dark-mode .badge-medallion.badge-completionist { border-color: #fbbf24; }
-html.dark-mode .badge-medallion.badge-big_spender { border-color: #fde047; }
+html.dark-mode .badge-medallion.badge-cat_master { background: #466991; --badge-ring: #93b7df; }
+html.dark-mode .badge-medallion.badge-architect { background: #42704a; --badge-ring: #8ec498; }
+html.dark-mode .badge-medallion.badge-completionist { background: #5e4680; --badge-ring: #dfc06d; }
+html.dark-mode .badge-medallion.badge-big_spender { background: #a87528; --badge-ring: #f0cf82; }
 
-html.cb-mode .badge-medallion.badge-architect { background: radial-gradient(circle at 32% 28%, #a5f3fc 0%, #06b6d4 52%, #0e7490 100%); border-color: #164e63; }
-html.dark-mode.cb-mode .badge-medallion.badge-architect { border-color: #67e8f9; }
+html.cb-mode .badge-medallion.badge-architect { background: #3b8299; --badge-ring: #dff4f8; }
+html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #2c697d; --badge-ring: #88d4e6; }
 
 @media (max-width: 560px) {
   .profile-badges-grid {

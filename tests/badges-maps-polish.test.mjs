@@ -136,11 +136,12 @@ test('badges.js matches src/catalog.rs BADGES and builds safe DOM pills', async 
     assert.ok(pill.classList.contains('badge-medallion'), `${def.id} compact pill must be a circular .badge-medallion`);
     const svg = walk(pill).find((c) => c?.tagName === 'SVG');
     assert.ok(svg, `${def.id} pill must contain an SVG icon`);
-    assert.equal(svg.getAttribute('viewBox'), '0 0 20 20');
+    assert.equal(svg.getAttribute('viewBox'), '0 0 16 16');
+    assert.equal(svg.getAttribute('shape-rendering'), 'crispEdges');
     assert.equal(svg.getAttribute('aria-hidden'), 'true');
     assert.ok(svg.getAttribute('class').includes(`ui-icon-${def.icon}`));
-    assert.ok(svg.children.length >= 5, `${def.icon} medallion icon should have layered filled shapes`);
-    assert.ok(svg.children.some((c) => c.getAttribute('fill') && c.getAttribute('fill') !== 'none'), `${def.icon} must use filled styling, not bare outlines`);
+    assert.ok(svg.children.length >= 12, `${def.icon} pixel-art badge should have crisp pixel rects`);
+    assert.ok(svg.children.every((c) => c.tagName === 'RECT' && c.getAttribute('fill')), `${def.icon} must use crisp pixel rects`);
   }
 
   const compact = createBadgePill('completionist');
@@ -459,6 +460,9 @@ test('styles.css fixes dark-mode cat names, adds rarity/badge/map styles, and pa
   assert.ok(css.includes('html.dark-mode.cb-mode .badge-card-state.is-equipped'));
   assert.match(css, /\.badge-medallion\s*\{[^}]*border-radius:\s*50%/);
   assert.match(css, /\.badge-pill\.has-label\s*\{[^}]*border-radius:\s*999px/);
+  for (const m of css.matchAll(/\.badge-medallion[^{]*\{([^}]*)\}/g)) {
+    assert.equal(/gradient/i.test(m[1]), false, 'badge medallions should be flat matte enamel without gradients');
+  }
   assert.ok(css.includes('.cat-card.selected::after'));
   assert.ok(css.includes('.cat-chip.selected::after'));
   assert.ok(css.includes('.cat-card.selected:focus-visible'));
