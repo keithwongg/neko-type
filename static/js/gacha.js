@@ -1,4 +1,5 @@
 import { compareCatsByRarity, getCat, RARITY_RANK, renderCatPreview, renderCatSilhouette } from './cat-sprites.js';
+import { createIcon } from './icons.js';
 
 const MACHINE_W = 48;
 const MACHINE_H = 58;
@@ -670,12 +671,17 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     const c1 = catalog.gacha.cost_single;
     const c5 = catalog.gacha.cost_five;
     const c100 = catalog.gacha.cost_hundred;
-    pull1Btn.textContent = `roll 1× (${c1} pts)`;
-    pull5Btn.textContent = `roll 5× (${c5} pts · rare+ guaranteed)`;
+    const setPullLabel = (btn, count, cost, suffix = '') => {
+      const amt = cost.toLocaleString();
+      btn.replaceChildren(`roll ${count}× (`, createIcon('points', { inline: true }), `${amt}${suffix})`);
+      btn.setAttribute('aria-label', `roll ${count}× (${amt} points${suffix})`);
+    };
+    setPullLabel(pull1Btn, 1, c1);
+    setPullLabel(pull5Btn, 5, c5, ' · rare+ guaranteed');
     pull1Btn.disabled = rolling || profile.points < c1;
     pull5Btn.disabled = rolling || profile.points < c5;
     if (pull100Btn && c100 != null) {
-      pull100Btn.textContent = `roll 100× (${c100.toLocaleString()} pts · 2 rare+ & 1 epic+)`;
+      setPullLabel(pull100Btn, 100, c100, ' · 2 rare+ & 1 epic+');
       pull100Btn.disabled = rolling || profile.points < c100;
     }
 

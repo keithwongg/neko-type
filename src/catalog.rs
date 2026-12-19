@@ -437,15 +437,27 @@ pub const HOUSE_TIERS: &[HouseTierDef] = &[
 pub const WALL_THEMES: &[ThemeDef] = &[
     ThemeDef { id: "cream", name: "Milk-Tea Plaster", cost: 0, primary: "#f6ebd8", secondary: "#ead9be" },
     ThemeDef { id: "matcha", name: "Matcha Wainscot", cost: 120, primary: "#dfecd8", secondary: "#c4d9ba" },
+    ThemeDef { id: "brick", name: "Warm Brick", cost: 150, primary: "#b86b52", secondary: "#d9c5b2" },
     ThemeDef { id: "sakura", name: "Sakura Stripes", cost: 160, primary: "#f9e3e8", secondary: "#f0cbd4" },
+    ThemeDef { id: "sky", name: "Daydream Sky", cost: 170, primary: "#b7def7", secondary: "#fffaf2" },
+    ThemeDef { id: "lavender", name: "Lavender Dots", cost: 180, primary: "#e6ddf5", secondary: "#c6b3e8" },
+    ThemeDef { id: "bamboo", name: "Bamboo Grove", cost: 200, primary: "#c9dfc0", secondary: "#7ba16f" },
     ThemeDef { id: "midnight", name: "Starry Night", cost: 220, primary: "#222542", secondary: "#1a1d36" },
+    ThemeDef { id: "sunset", name: "Peach Sunset", cost: 240, primary: "#f7b28b", secondary: "#f28482" },
+    ThemeDef { id: "library", name: "Walnut Panel", cost: 260, primary: "#6e4b36", secondary: "#4f3424" },
 ];
 
 pub const FLOOR_THEMES: &[ThemeDef] = &[
     ThemeDef { id: "oak", name: "Warm Oak", cost: 0, primary: "#d7a978", secondary: "#c69460" },
+    ThemeDef { id: "pine", name: "Honey Pine", cost: 120, primary: "#e6c38c", secondary: "#d4ab6e" },
     ThemeDef { id: "tatami", name: "Cozy Tatami", cost: 140, primary: "#c8cf92", secondary: "#b4bd7d" },
+    ThemeDef { id: "walnut", name: "Dark Walnut", cost: 160, primary: "#6b4832", secondary: "#523523" },
     ThemeDef { id: "checkered", name: "Cafe Tile", cost: 180, primary: "#f3e8d6", secondary: "#c79b79" },
+    ThemeDef { id: "herringbone", name: "Herringbone", cost: 200, primary: "#cfa170", secondary: "#b58352" },
+    ThemeDef { id: "terracotta", name: "Terracotta", cost: 210, primary: "#c97453", secondary: "#e2bfa8" },
+    ThemeDef { id: "stone", name: "Garden Stone", cost: 230, primary: "#b7bec4", secondary: "#8e98a1" },
     ThemeDef { id: "plush", name: "Cloud Carpet", cost: 240, primary: "#e4d8ec", secondary: "#d4c3e0" },
+    ThemeDef { id: "marble", name: "Cream Marble", cost: 280, primary: "#f2efe9", secondary: "#d4cfc5" },
 ];
 
 pub const DECOR_ITEMS: &[DecorDef] = &[
@@ -915,6 +927,20 @@ mod tests {
         assert_eq!(rarity_from_roll(true, 3499), Rarity::Legendary);
         assert_eq!(rarity_from_roll(true, 3500), Rarity::God);
         assert_eq!(HOUSE_TIERS.len(), 4);
+        assert_eq!(WALL_THEMES.len(), 10);
+        assert_eq!(FLOOR_THEMES.len(), 10);
+        let wall_ids: HashSet<&str> = WALL_THEMES.iter().map(|t| t.id).collect();
+        let floor_ids: HashSet<&str> = FLOOR_THEMES.iter().map(|t| t.id).collect();
+        assert_eq!(wall_ids.len(), WALL_THEMES.len());
+        assert_eq!(floor_ids.len(), FLOOR_THEMES.len());
+        assert_eq!(WALL_THEMES[0].id, "cream");
+        assert_eq!(FLOOR_THEMES[0].id, "oak");
+        for (list, starter) in [(WALL_THEMES, "cream"), (FLOOR_THEMES, "oak")] {
+            for t in list {
+                assert!(!t.primary.is_empty() && !t.secondary.is_empty());
+                if t.id == starter { assert_eq!(t.cost, 0); } else { assert!(t.cost > 0); }
+            }
+        }
         assert_eq!(DECOR_ITEMS.len(), 12);
         assert_eq!(ACCESSORIES.len(), 15);
         assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 9);

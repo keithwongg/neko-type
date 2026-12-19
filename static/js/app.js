@@ -9,6 +9,8 @@ import { createBattleController, loadSavedCatId } from './battle.js';
 import { createLeaderboardController } from './leaderboard.js';
 import { createGachaController } from './gacha.js';
 import { createCatsController } from './cats.js';
+import { createSocialController } from './social.js';
+import { createIcon } from './icons.js';
 import { createHouseController } from './house.js';
 import { createStatsController } from './stats.js';
 import { createStealthController, isStealthBlockedState, sanitizeStealthSkin, shouldShowStealthHint } from './stealth.js';
@@ -77,6 +79,7 @@ const nextTestBtn = document.getElementById('next-test-btn');
 const retryBtn = document.getElementById('retry-btn');
 const modeButtons = Array.from(document.querySelectorAll('[data-duration]'));
 const navButtons = Array.from(document.querySelectorAll('[data-nav]'));
+const navSocialBadgeEl = document.getElementById('nav-social-badge');
 const brandHomeBtn = document.getElementById('btn-brand-home');
 const navPlayBtn = document.getElementById('btn-nav-play');
 const houseWelcomeEl = document.getElementById('house-welcome');
@@ -204,10 +207,19 @@ function refreshCardArt(catId = profileData ? profileData.active_cat_id : initia
   }
 }
 
+let socialUnreadEpoch = 0;
+
+function updateSocialBadge(count, epoch = ++socialUnreadEpoch) {
+  if (!navSocialBadgeEl || epoch < socialUnreadEpoch) return;
+  const n = profileData?.is_synced ? Math.max(0, Number(count) || 0) : 0;
+  navSocialBadgeEl.textContent = n > 99 ? '99+' : String(n);
+  navSocialBadgeEl.hidden = n <= 0;
+}
+
 function renderTopEconomy() {
   if (!profileData) return;
-  topPointsEl.textContent = `★ ${profileData.points}`;
-  topStreakEl.textContent = `🔥 ${profileData.streak_days}d`;
+  topPointsEl.replaceChildren(createIcon('points'), String(profileData.points));
+  topStreakEl.replaceChildren(createIcon('streak'), `${profileData.streak_days}d`);
   topStreakEl.classList.toggle('claimed', profileData.daily_claimed_today);
   topStreakEl.title = profileData.daily_claimed_today
     ? `Daily claimed! Best streak: ${profileData.best_streak}d`
@@ -224,7 +236,9 @@ function pickCompanionCatId(activeCatId) {
   return activeCatId === 'latte' ? 'tofu' : 'latte';
 }
 
-function applyProfileEverywhere(prof) {
+function applyProfileEverywhere(prof, badgeEpoch = null) {
+  const accountChanged = (profileData?.player_id || '') !== (prof.player_id || '')
+    || Boolean(profileData?.is_synced) !== Boolean(prof.is_synced);
   profileData = prof;
   hydrateProfileOutfits(prof.cats);
   renderTopEconomy();
@@ -250,8 +264,10 @@ function applyProfileEverywhere(prof) {
   battle.syncFromProfile(prof);
   gacha.setData(catalogData, prof);
   cats.setData(catalogData, prof);
+  social.setData(catalogData, prof);
   house.setData(catalogData, prof);
   stats.setProfile(prof);
+  updateSocialBadge(prof.social_unread || 0, accountChanged || badgeEpoch === null ? ++socialUnreadEpoch : badgeEpoch);
   if (navMode === 'solo' && soloSubMode === 'journey' && !journeyMapPanel.hidden) {
     renderJourneyMap();
   }
@@ -356,17 +372,19 @@ async function refreshCatalog() {
     if (profileData) {
       gacha.setData(catalogData, profileData);
       cats.setData(catalogData, profileData);
+      social.setData(catalogData, profileData);
       house.setData(catalogData, profileData);
     }
   } catch { /* ignore */ }
 }
 
 async function refreshProfile() {
+  const epoch = socialUnreadEpoch;
   try {
     const res = await fetch('/api/profile');
     if (!res.ok) return;
     const prof = await res.json();
-    applyProfileEverywhere(prof);
+    applyProfileEverywhere(prof, epoch);
   } catch { /* offline fallback */ }
 }
 
@@ -1300,6 +1318,17 @@ const cats = createCatsController({
   onEquipCat: equipCatServer,
 });
 
+const social = createSocialController({
+  onProfileRefresh: refreshProfile,
+  onUnreadChange: updateSocialBadge,
+  onOpenSync() {
+    switchNav('stats');
+    const btn = document.getElementById('stats-gen-sync');
+    btn?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    btn?.focus?.({ preventScroll: true });
+  },
+});
+
 const house = createHouseController({
   onProfileRefresh: refreshProfile,
 });
@@ -1342,6 +1371,7 @@ function switchNav(target, roomCode = null) {
   if (target !== 'leaderboard') leaderboard.hide();
   if (target !== 'gacha') gacha.hide();
   if (target !== 'cats') cats.hide();
+  if (target !== 'social') social.hide();
   if (target !== 'house') house.hide();
   if (target !== 'stats') stats.hide();
   landingRootEl.hidden = !isLanding;
@@ -1406,6 +1436,10 @@ function switchNav(target, roomCode = null) {
   } else if (target === 'cats') {
     markWelcomeSeen();
     cats.show();
+    refreshProfile();
+  } else if (target === 'social') {
+    markWelcomeSeen();
+    social.show();
     refreshProfile();
   } else if (target === 'house') {
     markWelcomeSeen();

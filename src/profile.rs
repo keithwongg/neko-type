@@ -145,10 +145,10 @@ pub fn ensure_player(
 
 #[derive(Serialize)]
 pub struct ApiError {
-    error: &'static str,
+    pub(crate) error: &'static str,
 }
 
-fn api_err(status: StatusCode, error: &'static str) -> (StatusCode, Json<ApiError>) {
+pub(crate) fn api_err(status: StatusCode, error: &'static str) -> (StatusCode, Json<ApiError>) {
     (status, Json(ApiError { error }))
 }
 

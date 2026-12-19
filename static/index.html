@@ -71,8 +71,8 @@
           <span class="brand-name">neko type</span>
         </button>
         <div class="topbar-meta">
-          <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile">🔥 0d</button>
-          <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance">★ 100</button>
+          <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile"><svg class="ui-icon ui-icon-streak" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 1.6C11.1 4 12.8 6.3 12.8 9.2a4.8 4.8 0 1 1-9.6 0c0-1.7.7-3.2 1.8-4.5.2 1 .7 1.7 1.5 2-.2-2 .7-3.8 2.3-5.1Z" stroke-width="1.6"/><path d="M8 13.4c-1 0-1.8-.8-1.8-1.8 0-1 .8-1.8 1.8-2.8 1 1 1.8 1.8 1.8 2.8 0 1-.8 1.8-1.8 1.8Z" fill="currentColor" stroke="none"/></svg>0d</button>
+          <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance"><svg class="ui-icon ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12.6V3.4h4.1a2.8 2.8 0 0 1 0 5.6H4.6" stroke-width="1.9"/><path d="M8.1 1.5v13" stroke-width="1.45"/></svg>100</button>
           <button id="btn-toggle-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
           <button id="btn-toggle-dark" type="button" class="meta-pill dark-pill" aria-pressed="false" aria-label="Dark mode" title="Toggle Dark Mode">☾</button>
           <div id="stealth-menu-wrap" class="stealth-menu-wrap">
@@ -97,6 +97,7 @@
           <nav class="mode-toggle" aria-label="Game section">
             <button type="button" class="mode-pill active" data-nav="house" aria-pressed="true">house</button>
             <button type="button" class="mode-pill" data-nav="cats" aria-pressed="false">cats</button>
+            <button type="button" class="mode-pill" data-nav="social" aria-pressed="false">social<span id="nav-social-badge" class="nav-badge" hidden></span></button>
             <button type="button" class="mode-pill" data-nav="gacha" aria-pressed="false">gacha</button>
           </nav>
         </div>
@@ -199,7 +200,7 @@
                 <button type="button" class="card-info-btn" aria-label="More about Decorate and Visit Houses" aria-expanded="false" aria-controls="landing-tip-house" aria-describedby="landing-tip-house">
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
                 </button>
-                <p id="landing-tip-house" class="landing-card-tip" role="tooltip">Upgrade house tiers to fit more cats for passive bonus points, decorate walls &amp; floors freely, share as a crisp 4× PNG, and visit friends' houses soon.</p>
+                <p id="landing-tip-house" class="landing-card-tip" role="tooltip">Upgrade house tiers to fit more cats for passive bonus points, decorate walls &amp; floors freely, share as a crisp 4× PNG, and visit friends' houses.</p>
               </div>
             </div>
             <canvas class="landing-card-canvas" data-card-art="house" aria-hidden="true"></canvas>
@@ -708,9 +709,9 @@
           <canvas id="gacha-machine-canvas" class="gacha-machine-canvas" aria-hidden="true"></canvas>
         </div>
         <div class="battle-actions-row gacha-actions-row">
-          <button id="btn-pull-1" type="button" class="btn-primary">roll 1× (150 pts)</button>
-          <button id="btn-pull-5" type="button" class="btn-secondary">roll 5× (675 pts · rare+ guaranteed)</button>
-          <button id="btn-pull-100" type="button" class="btn-secondary">roll 100× (13,500 pts · 2 rare+ &amp; 1 epic+)</button>
+          <button id="btn-pull-1" type="button" class="btn-primary" aria-label="roll 1× (150 points)">roll 1× (<svg class="ui-icon ui-icon-inline ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12.6V3.4h4.1a2.8 2.8 0 0 1 0 5.6H4.6" stroke-width="1.9"/><path d="M8.1 1.5v13" stroke-width="1.45"/></svg>150)</button>
+          <button id="btn-pull-5" type="button" class="btn-secondary" aria-label="roll 5× (675 points · rare+ guaranteed)">roll 5× (<svg class="ui-icon ui-icon-inline ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12.6V3.4h4.1a2.8 2.8 0 0 1 0 5.6H4.6" stroke-width="1.9"/><path d="M8.1 1.5v13" stroke-width="1.45"/></svg>675 · rare+ guaranteed)</button>
+          <button id="btn-pull-100" type="button" class="btn-secondary" aria-label="roll 100× (13,500 points · 2 rare+ &amp; 1 epic+)">roll 100× (<svg class="ui-icon ui-icon-inline ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12.6V3.4h4.1a2.8 2.8 0 0 1 0 5.6H4.6" stroke-width="1.9"/><path d="M8.1 1.5v13" stroke-width="1.45"/></svg>13,500 · 2 rare+ &amp; 1 epic+)</button>
         </div>
         <div id="gacha-reveal" class="gacha-reveal" hidden></div>
       </div>
@@ -797,6 +798,174 @@
       </div>
     </section>
 
+    <!-- Social: Friends, Paw Mail & Home Visits root -->
+    <section id="social-root" class="social-root" hidden>
+      <p id="social-error" class="error-banner" role="alert" hidden></p>
+      <p id="social-status" class="social-status" role="status" aria-live="polite" hidden></p>
+
+      <div id="social-guest-gate" class="battle-panel social-guest-gate" hidden>
+        <span class="room-badge">SOCIAL · SYNC REQUIRED</span>
+        <p class="room-status">Friends, Home Visits, gifting, and Paw Mail are available for synced players only. Generate or link a sync code in Profile to unlock Social.</p>
+        <div>
+          <button id="btn-social-open-sync" type="button" class="btn-primary">open profile sync</button>
+        </div>
+      </div>
+
+      <div id="social-hub-view" class="social-hub-view" hidden>
+        <nav class="mode-toggle social-subtabs" aria-label="Social section">
+          <button type="button" class="mode-pill active" data-social-tab="friends" aria-pressed="true">friends</button>
+          <button type="button" class="mode-pill" data-social-tab="mail" aria-pressed="false" id="btn-social-tab-mail">paw mail</button>
+        </nav>
+
+        <div id="social-panel-friends" class="social-subpanel">
+          <div id="social-incoming-wrap" class="battle-panel" hidden>
+            <div class="waiting-header">
+              <span class="room-badge">FRIEND REQUESTS</span>
+              <span id="social-incoming-count" class="field-label">0 pending</span>
+            </div>
+            <div id="social-incoming-list" class="social-list"></div>
+          </div>
+
+          <div class="battle-panel">
+            <div class="waiting-header">
+              <div>
+                <span class="room-badge">YOUR FRIENDS</span>
+                <p class="room-status">Visit accepted friends to view their house, drop a Paw Mail note, or send gifts.</p>
+              </div>
+              <span id="social-friends-count" class="field-label">0 friends</span>
+            </div>
+            <div id="social-friends-list" class="social-list"></div>
+            <p id="social-friends-empty" class="room-status" hidden>No friends yet — search or add a synced player below.</p>
+          </div>
+
+          <div id="social-outgoing-wrap" class="battle-panel" hidden>
+            <div class="waiting-header">
+              <span class="room-badge">SENT REQUESTS</span>
+              <span id="social-outgoing-count" class="field-label">0 sent</span>
+            </div>
+            <div id="social-outgoing-list" class="social-list"></div>
+          </div>
+
+          <div class="battle-panel">
+            <div class="waiting-header social-discover-head">
+              <div>
+                <span class="room-badge">FIND PLAYERS</span>
+                <p id="social-discover-sub" class="room-status">Latest 10 recently active synced players.</p>
+              </div>
+              <div class="social-search-wrap">
+                <input id="social-discover-input" class="text-input social-search-input" type="search" maxlength="32" placeholder="Search player name…" aria-label="Search player name" />
+                <button id="btn-social-search-clear" type="button" class="btn-ghost btn-sm" hidden>clear</button>
+              </div>
+            </div>
+            <div id="social-discover-list" class="social-list"></div>
+            <p id="social-discover-empty" class="room-status" hidden>No matching synced players found.</p>
+          </div>
+        </div>
+
+        <div id="social-panel-mail" class="social-subpanel" hidden>
+          <div class="battle-panel">
+            <div class="waiting-header">
+              <div>
+                <span class="room-badge">PAW MAIL</span>
+                <p class="room-status">Messages and gift receipts are permanently deleted 3 days after sending.</p>
+              </div>
+              <div class="mode-toggle social-mail-toggle" role="group" aria-label="Mailbox folder">
+                <button type="button" class="mode-pill active" data-mail-box="inbox" aria-pressed="true">inbox</button>
+                <button type="button" class="mode-pill" data-mail-box="sent" aria-pressed="false">sent</button>
+              </div>
+            </div>
+            <div id="social-mail-body" class="social-mail-body">
+              <div id="social-mail-list" class="social-mail-list"></div>
+              <p id="social-mail-empty" class="room-status" hidden>No Paw Mail here yet.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="social-visit-view" class="social-visit-view" hidden>
+        <div class="battle-panel visit-header-panel">
+          <div class="waiting-header visit-header">
+            <button id="btn-visit-back" type="button" class="btn-secondary">← back to friends</button>
+            <div class="visit-host-who">
+              <canvas id="visit-host-cat" class="standing-cat-canvas" aria-hidden="true"></canvas>
+              <div>
+                <span id="visit-title" class="room-badge">Friend's House</span>
+                <p id="visit-meta" class="room-status"></p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="house-stage-wrap track-wrap">
+          <canvas id="visit-house-canvas" class="house-canvas"></canvas>
+        </div>
+
+        <div class="battle-panel visit-note-panel">
+          <div class="waiting-header">
+            <span class="room-badge">LEAVE A NOTE</span>
+            <span id="visit-note-count" class="field-label">0 / 240</span>
+          </div>
+          <div class="visit-note-form">
+            <textarea id="visit-note-input" class="text-input visit-note-input" rows="2" maxlength="240" placeholder="Say hello to your friend…" aria-label="Visit note"></textarea>
+            <div class="visit-note-actions">
+              <span class="room-status">Sent to Paw Mail · auto-delete: 3 days</span>
+              <button id="btn-visit-send-note" type="button" class="btn-primary">send note</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="battle-panel visit-gift-panel">
+          <div class="waiting-header">
+            <div>
+              <span class="room-badge">SEND A GIFT</span>
+              <p class="room-status">Unowned items credit straight to your friend's account with a Paw Mail receipt.</p>
+            </div>
+            <span id="visit-sender-points" class="field-label"></span>
+          </div>
+
+          <p id="visit-gift-locked" class="room-status visit-gift-locked" hidden></p>
+
+          <nav class="mode-toggle visit-gift-tabs" aria-label="Gift category">
+            <button type="button" class="mode-pill active" data-gift-cat="decor" aria-pressed="true">decor</button>
+            <button type="button" class="mode-pill" data-gift-cat="walls" aria-pressed="false">walls</button>
+            <button type="button" class="mode-pill" data-gift-cat="floors" aria-pressed="false">floors</button>
+            <button type="button" class="mode-pill" data-gift-cat="accessories" aria-pressed="false">accessories</button>
+            <button type="button" class="mode-pill" data-gift-cat="points" aria-pressed="false">points</button>
+          </nav>
+
+          <div id="visit-gift-catalog-wrap">
+            <div id="visit-gift-grid" class="shop-grid"></div>
+            <p id="visit-gift-empty" class="room-status" hidden></p>
+            <div id="visit-gift-bar" class="visit-gift-bar" hidden>
+              <div class="visit-gift-bar-top">
+                <strong id="visit-gift-bar-name"></strong>
+                <span id="visit-gift-bar-cost" class="field-label"></span>
+              </div>
+              <div class="visit-gift-bar-row">
+                <input id="visit-gift-note" class="text-input visit-gift-note-input" type="text" maxlength="240" placeholder="Add an optional gift note…" aria-label="Optional gift note" />
+                <button id="btn-visit-gift-cancel" type="button" class="btn-ghost btn-sm">cancel</button>
+                <button id="btn-visit-gift-send" type="button" class="btn-primary">send gift</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="visit-points-box" class="visit-points-box" hidden>
+            <p id="visit-points-remaining" class="room-status"></p>
+            <div class="visit-points-chips">
+              <button type="button" class="btn-secondary btn-sm" data-gift-pts="150">150 pts</button>
+              <button type="button" class="btn-secondary btn-sm" data-gift-pts="300">300 pts</button>
+              <button type="button" class="btn-secondary btn-sm" data-gift-pts="max" id="btn-gift-pts-max">675 pts</button>
+            </div>
+            <div class="visit-gift-bar-row">
+              <input id="visit-points-input" class="text-input visit-points-input" type="number" min="1" max="675" step="1" placeholder="Amount (1–675)" aria-label="Neko Points amount" />
+              <input id="visit-points-note" class="text-input visit-gift-note-input" type="text" maxlength="240" placeholder="Add an optional gift note…" aria-label="Optional points gift note" />
+              <button id="btn-visit-points-send" type="button" class="btn-primary">send points</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Interactive Cat House root -->
     <section id="house-root" class="house-root" hidden>
       <p id="house-welcome" class="house-welcome" hidden></p>
@@ -871,7 +1040,7 @@
           </div>
           <div class="profile-head-meta">
             <div class="profile-summary-row">
-              <p id="profile-summary-sub" class="room-status profile-summary-sub">Mochi equipped · 1 cat · ★ 150 pts</p>
+              <p id="profile-summary-sub" class="room-status profile-summary-sub">Mochi equipped · 1 cat · 150 pts</p>
               <span id="profile-active-badge" class="profile-active-badge" hidden></span>
             </div>
             <div class="profile-name-form">
@@ -892,7 +1061,7 @@
 
         <div class="profile-streak-strip">
           <div class="streak-head-row">
-            <span id="profile-streak-count" class="room-badge">🔥 0d streak · best 0d</span>
+            <span id="profile-streak-count" class="room-badge"><svg class="ui-icon ui-icon-inline ui-icon-streak" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 1.6C11.1 4 12.8 6.3 12.8 9.2a4.8 4.8 0 1 1-9.6 0c0-1.7.7-3.2 1.8-4.5.2 1 .7 1.7 1.5 2-.2-2 .7-3.8 2.3-5.1Z" stroke-width="1.6"/><path d="M8 13.4c-1 0-1.8-.8-1.8-1.8 0-1 .8-1.8 1.8-2.8 1 1 1.8 1.8 1.8 2.8 0 1-.8 1.8-1.8 1.8Z" fill="currentColor" stroke="none"/></svg>0d streak · best 0d</span>
             <span id="streak-heatmap-readout" class="heatmap-readout"></span>
           </div>
           <p id="profile-streak-sub" class="room-status">Complete 1 typing test today for bonus Neko Points!</p>

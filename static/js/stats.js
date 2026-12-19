@@ -1,5 +1,6 @@
 import { BADGES, createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
+import { createIcon } from './icons.js';
 
 function formatRunDate(unixSecs) {
   const d = new Date(unixSecs * 1000);
@@ -177,10 +178,17 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     if (document.activeElement !== nameInput) {
       nameInput.value = profile.nickname || 'Neko';
     }
-    profileSubEl.textContent = `${cat.name} equipped · ${profile.cats.length} cat${profile.cats.length === 1 ? '' : 's'} · ★ ${profile.points} pts`;
+    profileSubEl.replaceChildren(
+      `${cat.name} equipped · ${profile.cats.length} cat${profile.cats.length === 1 ? '' : 's'} · `,
+      createIcon('points', { inline: true }),
+      `${profile.points} pts`,
+    );
     renderBadges();
 
-    streakCountEl.textContent = `🔥 ${profile.streak_days}d streak · best ${profile.best_streak}d`;
+    streakCountEl.replaceChildren(
+      createIcon('streak', { inline: true }),
+      `${profile.streak_days}d streak · best ${profile.best_streak}d`,
+    );
     if (profile.daily_claimed_today) {
       streakSubEl.textContent = `✓ Today's daily check-in claimed · come back tomorrow for +${nextDailyBonus(profile.streak_days)} bonus pts!`;
     } else {

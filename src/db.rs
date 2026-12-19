@@ -287,6 +287,7 @@ pub struct ProfilePayload {
     pub owned_walls: Vec<String>,
     pub owned_floors: Vec<String>,
     pub placements: Vec<Placement>,
+    pub social_unread: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,6 +592,7 @@ pub fn default_guest_profile() -> ProfilePayload {
                 gy: 2,
             },
         ],
+        social_unread: 0,
     }
 }
 
@@ -705,6 +707,58 @@ CREATE TABLE IF NOT EXISTS event_claims (
     player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     claimed_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS friendships (
+    player_a     TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    player_b     TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    requester_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    status       TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (player_a, player_b),
+    CHECK (player_a < player_b),
+    CHECK (requester_id IN (player_a, player_b))
+);
+
+CREATE INDEX IF NOT EXISTS idx_friendships_b
+    ON friendships (player_b, status);
+
+CREATE TABLE IF NOT EXISTS paw_mail (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id    TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    recipient_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    gift_kind    TEXT CHECK (gift_kind IN ('item', 'wall', 'floor', 'accessory', 'points')),
+    gift_id      TEXT,
+    gift_points  INTEGER NOT NULL DEFAULT 0 CHECK (gift_points >= 0),
+    message      TEXT NOT NULL DEFAULT '',
+    read_at              INTEGER,
+    deleted_by_sender    INTEGER NOT NULL DEFAULT 0,
+    deleted_by_recipient INTEGER NOT NULL DEFAULT 0,
+    created_at           INTEGER NOT NULL,
+    expires_at           INTEGER NOT NULL,
+    CHECK (gift_kind IS NOT NULL OR length(message) > 0)
+);
+
+CREATE TABLE IF NOT EXISTS point_gift_ledger (
+    sender_id    TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    recipient_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    utc_day      INTEGER NOT NULL,
+    amount       INTEGER NOT NULL CHECK (amount >= 0),
+    PRIMARY KEY (sender_id, recipient_id, utc_day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_paw_mail_recipient
+    ON paw_mail (recipient_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_paw_mail_sender
+    ON paw_mail (sender_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_paw_mail_expires
+    ON paw_mail (expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_players_synced_active
+    ON players (last_daily_date DESC, created_at DESC)
+    WHERE sync_hash IS NOT NULL;
 "#;
 
 impl Db {
@@ -747,12 +801,16 @@ impl Db {
         }
     }
 
-    fn lock_read(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock_read(&self) -> MutexGuard<'_, Connection> {
         self.read_conn
             .as_ref()
             .unwrap_or(&self.conn)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn lock_write(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub async fn run<T, F>(self: &Arc<Self>, f: F) -> T
@@ -791,6 +849,9 @@ impl Db {
         .map_err(|e| format!("sqlite pragmas: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("sqlite schema: {e}"))?;
+        // Idempotent column adds for pre-existing paw_mail tables (without bumping user_version)
+        let _ = conn.execute("ALTER TABLE paw_mail ADD COLUMN deleted_by_sender INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE paw_mail ADD COLUMN deleted_by_recipient INTEGER NOT NULL DEFAULT 0", []);
         let user_version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap_or(0);
@@ -1101,6 +1162,11 @@ impl Db {
             owned_decor.iter().filter(|&(_, &cnt)| cnt >= 1).map(|(k, _)| k.as_str()),
             total_spent,
         );
+        let social_unread = if row.has_sync {
+            crate::social::count_social_unread_on_conn(&conn, player_id, unix_secs_now())
+        } else {
+            0
+        };
 
         Ok(ProfilePayload {
             player_id: player_id.to_string(),
@@ -1127,6 +1193,7 @@ impl Db {
             owned_walls,
             owned_floors,
             placements,
+            social_unread,
         })
     }
 
@@ -4238,6 +4305,7 @@ mod tests {
         conn.execute_batch(
             "CREATE TABLE players (
                 id TEXT PRIMARY KEY,
+                sync_hash TEXT UNIQUE,
                 nickname TEXT NOT NULL,
                 active_cat_id TEXT NOT NULL DEFAULT 'mochi',
                 points INTEGER NOT NULL DEFAULT 150,

@@ -96,6 +96,7 @@ function installMockEnv(fetchImpl) {
     querySelectorAll: () => [],
     addEventListener() {},
     createElement: (tag = 'div') => makeMockEl('', tag),
+    createElementNS: (_ns, tag = 'svg') => makeMockEl('', tag),
   };
   return { getEl };
 }

@@ -11,7 +11,7 @@ const WALL_Y_MIN = 18;
 const WALL_Y_MAX = 60;
 
 // Procedural crisp pixel furniture drawings anchored at cell center (cx, cy)
-function drawFurniture(ctx, itemId, cx, cy, animTime) {
+export function drawFurniture(ctx, itemId, cx, cy, animTime) {
   const x = Math.round(cx);
   const y = Math.round(cy);
   switch (itemId) {
@@ -174,59 +174,280 @@ function drawFurniture(ctx, itemId, cx, cy, animTime) {
   }
 }
 
-export function createHouseController({ onProfileRefresh }) {
-  const rootEl = document.getElementById('house-root');
-  const errorEl = document.getElementById('house-error');
-  const canvas = document.getElementById('house-canvas');
+export function drawThemePattern(c, kind, theme, x, y, w, h, animTime = 0) {
+  const t = theme || { id: '', primary: '#e6dfd3', secondary: '#c8bfb0' };
+  const small = w < 60;
+  c.save();
+  c.beginPath?.();
+  c.rect?.(x, y, w, h);
+  c.clip?.();
+  c.translate(x, y);
+
+  c.fillStyle = t.primary;
+  c.fillRect(0, 0, w, h);
+  c.fillStyle = t.secondary;
+
+  if (kind === 'wall') {
+    if (t.id === 'sakura') {
+      const step = small ? 8 : 14;
+      for (let px = 0; px < w; px += step) c.fillRect(px, 0, step >> 1, h);
+    } else if (t.id === 'matcha') {
+      const rail = Math.round(h * (52 / WALL_Y_END));
+      c.fillRect(0, rail, w, h - rail);
+      c.fillStyle = '#9bb58e';
+      c.fillRect(0, rail - 1, w, small ? 1 : 2);
+    } else if (t.id === 'midnight') {
+      c.fillStyle = '#ffe97d';
+      const count = small ? 6 : 18;
+      for (let i = 0; i < count; i++) {
+        const sx = small ? (i * 11 + 3) % w : (i * 43 + 11) % w;
+        const sy = small ? 2 + ((i * 7) % Math.max(1, h - 4)) : 6 + ((i * 19) % Math.max(1, h - 20));
+        if (small || Math.sin(animTime * 2.4 + i) > -0.2) c.fillRect(sx, sy, 1, 1);
+      }
+    } else if (t.id === 'brick') {
+      const rh = 6;
+      const bw = 12;
+      for (let py = 0, r = 0; py < h; py += rh, r++) {
+        const shift = r & 1 ? bw >> 1 : 0;
+        for (let px = -shift, col = 0; px < w; px += bw, col++) {
+          if ((r * 3 + col) % 5 === 0) {
+            c.fillStyle = '#9f563f';
+            c.fillRect(px + 1, py + 1, bw - 1, rh - 1);
+          }
+          c.fillStyle = t.secondary;
+          c.fillRect(px, py, 1, rh);
+        }
+        c.fillStyle = t.secondary;
+        c.fillRect(0, py, w, 1);
+      }
+    } else if (t.id === 'sky') {
+      const spacing = small ? 18 : 56;
+      for (let px = small ? 2 : 12, i = 0; px < w; px += spacing, i++) {
+        const py = Math.round(h * (i & 1 ? 0.58 : 0.28));
+        c.fillRect(px, py, 10, 3);
+        c.fillRect(px + 2, py - 2, 5, 2);
+        c.fillRect(px + 5, py - 1, 4, 2);
+      }
+    } else if (t.id === 'lavender') {
+      const sx = small ? 8 : 12;
+      const sy = small ? 6 : 10;
+      for (let py = 2, r = 0; py < h; py += sy, r++) {
+        for (let px = (r & 1 ? sx >> 1 : 0) + 1; px < w; px += sx) c.fillRect(px, py, 2, 2);
+      }
+    } else if (t.id === 'bamboo') {
+      const step = small ? 7 : 18;
+      for (let px = 3, i = 0; px < w; px += step, i++) {
+        c.fillStyle = t.secondary;
+        c.fillRect(px, 0, 2, h);
+        c.fillStyle = '#a4c496';
+        c.fillRect(px, 0, 1, h);
+        c.fillStyle = '#55784b';
+        for (let py = 5 + (i & 1) * 4; py < h; py += 11) c.fillRect(px - 1, py, 4, 1);
+      }
+    } else if (t.id === 'sunset') {
+      const bands = ['#5e548e', '#9f6ba0', '#e07a8a', t.secondary, t.primary, '#fcd5a5'];
+      for (let i = 0; i < bands.length; i++) {
+        const y0 = Math.floor((i * h) / bands.length);
+        const y1 = Math.floor(((i + 1) * h) / bands.length);
+        c.fillStyle = bands[i];
+        c.fillRect(0, y0, w, Math.max(1, y1 - y0));
+      }
+      c.fillStyle = '#fff3b0';
+      const stars = small ? 3 : 10;
+      const skyH = Math.max(2, Math.floor(h * 0.34));
+      for (let i = 0; i < stars; i++) {
+        const sx = small ? (i * 7 + 3) % w : (i * 37 + 12) % w;
+        const sy = 1 + ((i * (small ? 3 : 7)) % skyH);
+        c.fillRect(sx, sy, 1, 1);
+      }
+    } else if (t.id === 'library') {
+      const pw = small ? 12 : 28;
+      const pad = small ? 2 : 4;
+      const rail = Math.round(h * 0.62);
+      const topH = Math.max(2, rail - pad * 2);
+      const botH = Math.max(2, h - rail - pad * 2);
+      c.fillRect(0, rail, w, small ? 1 : 2);
+      for (let px = 0; px < w; px += pw) {
+        c.fillStyle = t.secondary;
+        c.fillRect(px, 0, 1, h);
+        const iw = pw - pad * 2;
+        if (iw > 2) {
+          c.fillStyle = '#5c3d2b';
+          c.fillRect(px + pad, pad, iw, topH);
+          c.fillStyle = '#825b42';
+          c.fillRect(px + pad, pad, iw, 1);
+          c.fillRect(px + pad, pad, 1, topH);
+          c.fillStyle = t.secondary;
+          c.fillRect(px + pad, rail + pad, iw, botH);
+        }
+      }
+    } else {
+      const step = small ? 10 : 60;
+      const start = small ? 5 : 20;
+      const inset = small ? 2 : 8;
+      for (let px = start; px < w; px += step) c.fillRect(px, inset, small ? 1 : 2, Math.max(1, h - inset - 4));
+    }
+  } else if (t.id === 'checkered') {
+    const sz = small ? 6 : 16;
+    for (let py = 0; py < h; py += sz) {
+      for (let px = 0; px < w; px += sz) {
+        if (((Math.floor(py / sz) + Math.floor(px / sz)) & 1) === 0) c.fillRect(px, py, sz, sz);
+      }
+    }
+  } else if (t.id === 'tatami') {
+    const ry = small ? 9 : 26;
+    const rx = small ? 12 : 60;
+    const bw = small ? 1 : 2;
+    for (let py = 0; py < h; py += ry) c.fillRect(0, py, w, bw);
+    for (let px = 0; px < w; px += rx) c.fillRect(px, 0, bw, h);
+  } else if (t.id === 'plush') {
+    const ry = small ? 5 : 8;
+    const rx = small ? 6 : 10;
+    for (let py = small ? 2 : 4; py < h; py += ry) {
+      for (let px = small ? 2 : 4; px < w; px += rx) c.fillRect(px, py, 2, 1);
+    }
+  } else if (t.id === 'pine' || t.id === 'walnut') {
+    const rh = small ? 5 : 10;
+    const pw = small ? 12 : 34;
+    for (let py = 0, r = 0; py < h; py += rh, r++) {
+      c.fillRect(0, py, w, 1);
+      for (let px = r & 1 ? pw >> 1 : 0; px < w; px += pw) c.fillRect(px, py, 1, rh);
+    }
+  } else if (t.id === 'herringbone') {
+    const u = small ? 2 : 4;
+    for (let py = 0; py < h + u; py += u * 2) {
+      for (let px = 0; px < w; px += u * 4) {
+        c.fillRect(px, py, u, u);
+        c.fillRect(px + u, py - u, u, u);
+        c.fillRect(px + u * 2, py, u, u);
+        c.fillRect(px + u * 3, py + u, u, u);
+      }
+    }
+  } else if (t.id === 'terracotta') {
+    const sz = small ? 6 : 14;
+    for (let py = 0, r = 0; py < h; py += sz, r++) {
+      for (let px = 0, col = 0; px < w; px += sz, col++) {
+        if (((r + col) & 1) === 1) {
+          c.fillStyle = '#bd6948';
+          c.fillRect(px, py, sz, sz);
+        }
+      }
+      c.fillStyle = t.secondary;
+      c.fillRect(0, py, w, 1);
+    }
+    c.fillStyle = t.secondary;
+    for (let px = 0; px < w; px += sz) c.fillRect(px, 0, 1, h);
+  } else if (t.id === 'stone') {
+    const rh = small ? 6 : 12;
+    const bw = small ? 10 : 22;
+    for (let py = 0, r = 0; py < h; py += rh, r++) {
+      const shift = r & 1 ? bw >> 1 : 0;
+      for (let px = -shift, col = 0; px < w; px += bw, col++) {
+        if ((r + col) % 3 === 0) {
+          c.fillStyle = '#a7afb6';
+          c.fillRect(px + 1, py + 1, bw - 1, rh - 1);
+        }
+        c.fillStyle = t.secondary;
+        c.fillRect(px, py, 1, rh);
+        if ((r * 3 + col) % 4 === 0) {
+          c.fillStyle = '#7ea36b';
+          c.fillRect(px + 1, py, 2, 1);
+        }
+      }
+      c.fillStyle = t.secondary;
+      c.fillRect(0, py, w, 1);
+    }
+  } else if (t.id === 'marble') {
+    const sz = small ? 10 : 20;
+    for (let py = 0; py < h; py += sz) c.fillRect(0, py, w, 1);
+    for (let px = 0; px < w; px += sz) c.fillRect(px, 0, 1, h);
+    c.fillStyle = '#e0dbd1';
+    for (let py = 0, r = 0; py < h; py += sz, r++) {
+      for (let px = 0, col = 0; px < w; px += sz, col++) {
+        const vx = px + 2 + ((r + col) & 1) * 3;
+        c.fillRect(vx, py + 3, 3, 1);
+        c.fillRect(vx + 2, py + 4, 3, 1);
+        c.fillRect(vx + 4, py + 5, 2, 1);
+        if (sz >= 20) {
+          c.fillRect(px + 10, py + 12, 4, 1);
+          c.fillRect(px + 13, py + 13, 3, 1);
+        }
+      }
+    }
+  } else {
+    const step = small ? 5 : 12;
+    const start = small ? 4 : 10;
+    for (let py = start; py < h; py += step) c.fillRect(0, py, w, 1);
+  }
+
+  c.restore();
+}
+
+export function createDecorPreview(itemId, className = 'decor-preview-canvas') {
+  const cv = document.createElement('canvas');
+  cv.width = 36;
+  cv.height = 30;
+  cv.className = className;
+  cv.setAttribute('aria-hidden', 'true');
+  const sctx = cv.getContext('2d');
+  if (sctx) {
+    sctx.imageSmoothingEnabled = false;
+    drawFurniture(sctx, itemId, 18, 18, 0);
+  }
+  return cv;
+}
+
+export function createThemeSwatch(kind, theme, className = 'theme-swatch', w = 24, h = 18) {
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  cv.className = className;
+  cv.setAttribute('aria-hidden', 'true');
+  const sctx = cv.getContext('2d');
+  if (sctx) {
+    sctx.imageSmoothingEnabled = false;
+    drawThemePattern(sctx, kind, theme, 0, 0, w, h, 0);
+  }
+  return cv;
+}
+
+export function buildVisitActors(friendCats, visitorCat) {
+  const list = (friendCats || []).map((c) => ({
+    key: `host:${c.cat_id}`,
+    catId: c.cat_id,
+    outfit: { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null },
+    isVisitor: false,
+  }));
+  if (visitorCat && visitorCat.cat_id) {
+    list.push({
+      key: `visitor:${visitorCat.cat_id}`,
+      catId: visitorCat.cat_id,
+      outfit: { hat_id: visitorCat.hat_id || null, necklace_id: visitorCat.necklace_id || null },
+      isVisitor: true,
+    });
+  }
+  return list;
+}
+
+export function createHouseStage(canvas, { drawOverlay = null, onClick = null } = {}) {
   const ctx = canvas.getContext('2d');
   canvas.width = W;
   canvas.height = H;
   ctx.imageSmoothingEnabled = false;
 
-  const tierNameEl = document.getElementById('house-tier-name');
-  const tierMetaEl = document.getElementById('house-tier-meta');
-  const shareToggleBtn = document.getElementById('btn-house-share');
-  const shareBarEl = document.getElementById('house-share-bar');
-  const copyPngBtn = document.getElementById('btn-house-copy-png');
-  const downloadPngBtn = document.getElementById('btn-house-download-png');
-  const shareMsgEl = document.getElementById('house-share-msg');
-  const upgradeBtn = document.getElementById('btn-house-upgrade');
-  const editToggleBtn = document.getElementById('btn-house-edit');
-  const editHintEl = document.getElementById('house-edit-hint');
-
-  const subTabBtns = Array.from(document.querySelectorAll('[data-house-tab]'));
-  const catsPanelEl = document.getElementById('house-panel-cats');
-  const decorPanelEl = document.getElementById('house-panel-decor');
-  const shopPanelEl = document.getElementById('house-panel-shop');
-
-  const houseCatsGridEl = document.getElementById('house-cats-grid');
-  const decorTrayEl = document.getElementById('house-decor-tray');
-  const wallThemeRowEl = document.getElementById('house-wall-themes');
-  const floorThemeRowEl = document.getElementById('house-floor-themes');
-  const shopGridEl = document.getElementById('house-shop-grid');
-
-  let catalog = null;
-  let profile = null;
+  let scene = null;
   let active = false;
-  let editMode = false;
-  let subTab = 'cats';
-  let selectedItemId = null;
-  let hoverCell = null; // { zone, gx, gy }
-
   let rafId = null;
   let lastFrameMs = 0;
   let animTime = 0;
-  let actors = []; // live wandering resident cats
-  let hearts = []; // click purr heart pops
-
-  function showError(msg) {
-    errorEl.textContent = msg;
-    errorEl.hidden = !msg;
-  }
+  let actors = [];
+  let hearts = [];
 
   function currentTierDef() {
-    if (!catalog || !profile) return { tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 };
-    return catalog.house_tiers.find((t) => t.tier === profile.house_tier) ?? catalog.house_tiers[0];
+    if (!scene || !scene.catalog) {
+      return { tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 };
+    }
+    return scene.catalog.house_tiers.find((t) => t.tier === scene.house_tier) ?? scene.catalog.house_tiers[0];
   }
 
   function cellRect(zone, gx, gy, tierDef) {
@@ -250,14 +471,25 @@ export function createHouseController({ onProfileRefresh }) {
   }
 
   function syncActors() {
-    if (!profile) return;
-    const desiredIds = profile.cats.filter((c) => c.in_house).map((c) => c.cat_id);
-    const prevMap = new Map(actors.map((a) => [a.catId, a]));
-    actors = desiredIds.map((catId, i) => {
-      const existing = prevMap.get(catId);
-      if (existing) return existing;
+    if (!scene) {
+      actors = [];
+      hearts = [];
+      return;
+    }
+    const prevMap = new Map(actors.map((a) => [a.key, a]));
+    actors = (scene.cats || []).map((spec, i) => {
+      const existing = prevMap.get(spec.key);
+      if (existing) {
+        existing.catId = spec.catId;
+        existing.outfit = spec.outfit ?? null;
+        existing.isVisitor = Boolean(spec.isVisitor);
+        return existing;
+      }
       return {
-        catId,
+        key: spec.key,
+        catId: spec.catId,
+        outfit: spec.outfit ?? null,
+        isVisitor: Boolean(spec.isVisitor),
         x: 50 + ((i * 57) % 260),
         y: 96 + ((i * 23) % 48),
         targetX: 60 + ((i * 83) % 240),
@@ -270,31 +502,11 @@ export function createHouseController({ onProfileRefresh }) {
   }
 
   function drawRoomBackdrop(c, tierDef) {
-    const wallTheme = catalog.wall_themes.find((t) => t.id === profile.wall_theme) ?? catalog.wall_themes[0];
-    const floorTheme = catalog.floor_themes.find((t) => t.id === profile.floor_theme) ?? catalog.floor_themes[0];
+    const wallTheme = scene.catalog.wall_themes.find((t) => t.id === scene.wall_theme) ?? scene.catalog.wall_themes[0];
+    const floorTheme = scene.catalog.floor_themes.find((t) => t.id === scene.floor_theme) ?? scene.catalog.floor_themes[0];
 
-    // Wall fill + pattern
-    c.fillStyle = wallTheme.primary;
-    c.fillRect(0, 0, W, WALL_Y_END);
-    c.fillStyle = wallTheme.secondary;
-    if (wallTheme.id === 'sakura') {
-      for (let x = 0; x < W; x += 14) c.fillRect(x, 0, 7, WALL_Y_END);
-    } else if (wallTheme.id === 'matcha') {
-      c.fillRect(0, 52, W, WALL_Y_END - 52);
-      c.fillStyle = '#9bb58e';
-      c.fillRect(0, 51, W, 2);
-    } else if (wallTheme.id === 'midnight') {
-      c.fillStyle = '#ffe97d';
-      for (let i = 0; i < 18; i++) {
-        const sx = (i * 43 + 11) % W;
-        const sy = 6 + ((i * 19) % 58);
-        if (Math.sin(animTime * 2.4 + i) > -0.2) c.fillRect(sx, sy, 1, 1);
-      }
-    } else {
-      for (let x = 20; x < W; x += 60) c.fillRect(x, 8, 2, WALL_Y_END - 12);
-    }
+    drawThemePattern(c, 'wall', wallTheme, 0, 0, W, WALL_Y_END, animTime);
 
-    // Architectural tier flourishes
     if (tierDef.tier >= 1) {
       c.fillStyle = '#8b5e3c';
       c.fillRect(0, 0, W, 5);
@@ -302,12 +514,10 @@ export function createHouseController({ onProfileRefresh }) {
       c.fillRect(W - 5, 0, 5, WALL_Y_END);
     }
     if (tierDef.tier >= 2) {
-      // Cozy upper loft beam rail
       c.fillStyle = '#6e472b';
       c.fillRect(0, 12, W, 3);
     }
     if (tierDef.tier >= 3) {
-      // Grand mansion subtle gold ceiling trim + tiny chandelier center
       c.fillStyle = '#e5a95c';
       c.fillRect(0, 5, W, 2);
       c.fillStyle = '#4a3728';
@@ -319,7 +529,6 @@ export function createHouseController({ onProfileRefresh }) {
       c.fillRect(187, 9, 2, 2);
     }
 
-    // Baseboard trim
     c.fillStyle = '#5c4033';
     c.fillRect(0, WALL_Y_END - 2, W, 2);
     c.fillStyle = '#e6d3b8';
@@ -327,34 +536,12 @@ export function createHouseController({ onProfileRefresh }) {
     c.fillStyle = '#4a3728';
     c.fillRect(0, WALL_Y_END + 4, W, 1);
 
-    // Floor fill + pattern
     const fy = WALL_Y_END + 5;
-    c.fillStyle = floorTheme.primary;
-    c.fillRect(0, fy, W, H - fy);
-    c.fillStyle = floorTheme.secondary;
-    if (floorTheme.id === 'checkered') {
-      const sz = 16;
-      for (let y = fy; y < H; y += sz) {
-        for (let x = 0; x < W; x += sz) {
-          if (((Math.floor((y - fy) / sz) + Math.floor(x / sz)) & 1) === 0) {
-            c.fillRect(x, y, sz, sz);
-          }
-        }
-      }
-    } else if (floorTheme.id === 'tatami') {
-      for (let y = fy; y < H; y += 26) c.fillRect(0, y, W, 2);
-      for (let x = 0; x < W; x += 60) c.fillRect(x, fy, 2, H - fy);
-    } else if (floorTheme.id === 'plush') {
-      for (let y = fy + 4; y < H; y += 8) {
-        for (let x = 4; x < W; x += 10) c.fillRect(x, y, 2, 1);
-      }
-    } else {
-      for (let y = fy + 10; y < H; y += 12) c.fillRect(0, y, W, 1);
-    }
+    drawThemePattern(c, 'floor', floorTheme, 0, fy, W, H - fy, animTime);
   }
 
   function updateActors(dt, tierDef) {
-    const cozySpots = profile.placements
+    const cozySpots = (scene.placements || [])
       .filter((p) => ['cushion', 'rug', 'cat_tree'].includes(p.item_id))
       .map((p) => {
         const r = cellRect('floor', p.gx, p.gy, tierDef);
@@ -392,59 +579,34 @@ export function createHouseController({ onProfileRefresh }) {
     }
   }
 
-  function renderFrame(dt, { targetCtx = ctx, showEditGrid = editMode, advance = true } = {}) {
-    if (!catalog || !profile) return;
+  function renderFrame(dt, { targetCtx = ctx, showOverlay = true, advance = true } = {}) {
+    if (!scene || !scene.catalog) return;
     if (advance) animTime += dt;
     const tierDef = currentTierDef();
+    const placements = scene.placements || [];
 
     drawRoomBackdrop(targetCtx, tierDef);
 
-    // Draw wall placements
-    for (const p of profile.placements) {
+    for (const p of placements) {
       if (p.zone !== 'wall') continue;
       const r = cellRect('wall', p.gx, p.gy, tierDef);
       drawFurniture(targetCtx, p.item_id, r.x + r.w / 2, r.y + r.h / 2, animTime);
     }
 
-    // Draw flat floor rugs under everything
-    for (const p of profile.placements) {
+    for (const p of placements) {
       if (p.zone === 'floor' && p.item_id === 'rug') {
         const r = cellRect('floor', p.gx, p.gy, tierDef);
         drawFurniture(targetCtx, p.item_id, r.x + r.w / 2, r.y + r.h / 2, animTime);
       }
     }
 
-    // Edit grid overlay (drawn beneath sprites so objects remain clear)
-    if (showEditGrid) {
-      const selDef = selectedItemId ? catalog.decor_items.find((d) => d.id === selectedItemId) : null;
-      const drawGrid = (zone, cols, rows) => {
-        for (let gy = 0; gy < rows; gy++) {
-          for (let gx = 0; gx < cols; gx++) {
-            const r = cellRect(zone, gx, gy, tierDef);
-            const isHover = hoverCell && hoverCell.zone === zone && hoverCell.gx === gx && hoverCell.gy === gy;
-            const matchZone = !selDef || selDef.zone === zone;
-            targetCtx.strokeStyle = isHover
-              ? '#d97736'
-              : matchZone
-                ? 'rgba(74, 55, 40, 0.35)'
-                : 'rgba(74, 55, 40, 0.12)';
-            targetCtx.lineWidth = 1;
-            targetCtx.strokeRect(Math.round(r.x) + 1.5, Math.round(r.y) + 1.5, Math.round(r.w) - 3, Math.round(r.h) - 3);
-            if (isHover) {
-              targetCtx.fillStyle = 'rgba(217, 119, 54, 0.18)';
-              targetCtx.fillRect(Math.round(r.x) + 2, Math.round(r.y) + 2, Math.round(r.w) - 4, Math.round(r.h) - 4);
-            }
-          }
-        }
-      };
-      drawGrid('wall', tierDef.wall_slots, 1);
-      drawGrid('floor', tierDef.floor_cols, tierDef.floor_rows);
+    if (showOverlay && drawOverlay) {
+      drawOverlay(targetCtx, tierDef, cellRect);
     }
 
-    // Y-sort floor furniture (excluding rugs) + living cats for clean depth
     if (advance) updateActors(dt, tierDef);
     const drawables = [];
-    for (const p of profile.placements) {
+    for (const p of placements) {
       if (p.zone === 'floor' && p.item_id !== 'rug') {
         const r = cellRect('floor', p.gx, p.gy, tierDef);
         drawables.push({ kind: 'furn', y: r.y + r.h / 2, cx: r.x + r.w / 2, itemId: p.item_id });
@@ -475,7 +637,22 @@ export function createHouseController({ onProfileRefresh }) {
           x: a.x - SPRITE_W / 2,
           y: a.y - SPRITE_H + 3,
           flipX: a.flipX,
+          outfit: a.outfit,
         });
+
+        if (a.isVisitor) {
+          const vx = Math.round(a.x);
+          const vy = Math.round(a.y - SPRITE_H - 2);
+          targetCtx.fillStyle = '#2b1e16';
+          targetCtx.fillRect(vx - 3, vy - 2, 7, 2);
+          targetCtx.fillRect(vx - 2, vy, 5, 1);
+          targetCtx.fillRect(vx - 1, vy + 1, 3, 1);
+          targetCtx.fillRect(vx, vy + 2, 1, 1);
+          targetCtx.fillStyle = '#d97736';
+          targetCtx.fillRect(vx - 2, vy - 1, 5, 1);
+          targetCtx.fillRect(vx - 1, vy, 3, 1);
+          targetCtx.fillRect(vx, vy + 1, 1, 1);
+        }
 
         if (a.state === 'nap') {
           const zOff = Math.floor((animTime * 2) % 4);
@@ -487,7 +664,6 @@ export function createHouseController({ onProfileRefresh }) {
       }
     }
 
-    // Floating click heart pops (live view only)
     if (advance) {
       hearts = hearts.filter((h) => {
         h.life -= dt;
@@ -507,54 +683,12 @@ export function createHouseController({ onProfileRefresh }) {
     }
   }
 
-  function buildHouseSnapshotCanvas() {
-    const raw = document.createElement('canvas');
-    raw.width = W;
-    raw.height = H;
-    const rctx = raw.getContext('2d');
-    rctx.imageSmoothingEnabled = false;
-    renderFrame(0, { targetCtx: rctx, showEditGrid: false, advance: false });
-
-    const scale = 4;
-    const footerH = 64;
-    const out = document.createElement('canvas');
-    out.width = W * scale;
-    out.height = H * scale + footerH;
-    const octx = out.getContext('2d');
-    octx.imageSmoothingEnabled = false;
-    octx.drawImage(raw, 0, 0, W * scale, H * scale);
-
-    // Crisp cozy postcard footer strip
-    const fy = H * scale;
-    octx.fillStyle = '#fffaf2';
-    octx.fillRect(0, fy, out.width, footerH);
-    octx.fillStyle = '#4a3728';
-    octx.fillRect(0, fy, out.width, 4);
-
-    const tierDef = currentTierDef();
-    const catCount = actors.length;
-    const nick = profile?.nickname || 'Neko';
-    octx.textBaseline = 'middle';
-    octx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-    octx.fillStyle = '#2b1e16';
-    octx.textAlign = 'left';
-    octx.fillText(`=^._.^=  ${nick}'s ${tierDef.name} · ${catCount} cat${catCount === 1 ? '' : 's'}`, 28, fy + footerH / 2 + 2);
-
-    octx.fillStyle = '#d97736';
-    octx.textAlign = 'right';
-    octx.fillText('neko type', out.width - 28, fy + footerH / 2 + 2);
-    return out;
-  }
-
-  function snapshotBlobPromise() {
-    const snap = buildHouseSnapshotCanvas();
-    return new Promise((resolve, reject) => {
-      snap.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not export PNG.'))), 'image/png');
-    });
+  function isHidden() {
+    return typeof document !== 'undefined' && Boolean(document.hidden);
   }
 
   function loop(nowMs) {
-    if (!active || document.hidden) {
+    if (!active || isHidden()) {
       rafId = null;
       return;
     }
@@ -565,22 +699,33 @@ export function createHouseController({ onProfileRefresh }) {
   }
 
   function startLoop() {
-    if (active && rafId === null && !document.hidden) {
+    if (active && rafId === null && !isHidden() && typeof requestAnimationFrame === 'function') {
       lastFrameMs = 0;
       rafId = requestAnimationFrame(loop);
     }
   }
 
   function stopLoop() {
-    if (rafId !== null) {
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(rafId);
       rafId = null;
     }
   }
 
-  document.addEventListener('visibilitychange', () => {
-    if (active && !document.hidden) startLoop();
-  });
+  function start() {
+    active = true;
+    startLoop();
+  }
+
+  function stop() {
+    active = false;
+    stopLoop();
+  }
+
+  function addHearts(x, y) {
+    hearts.push({ x, y, life: 0.75, maxLife: 0.75 });
+    hearts.push({ x: x + 4, y: y + 2, life: 0.65, maxLife: 0.65 });
+  }
 
   function canvasCoords(evt) {
     const rect = canvas.getBoundingClientRect();
@@ -605,6 +750,218 @@ export function createHouseController({ onProfileRefresh }) {
       }
     }
     return null;
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (active && !document.hidden) startLoop();
+    });
+  }
+
+  canvas.addEventListener?.('click', (evt) => {
+    if (!scene || !scene.catalog) return;
+    const pt = canvasCoords(evt);
+    if (onClick && onClick(pt)) return;
+    for (const a of actors) {
+      if (Math.hypot(pt.x - a.x, pt.y - (a.y - 4)) <= 14) {
+        addHearts(a.x, a.y - 12);
+        break;
+      }
+    }
+  });
+
+  function setScene(nextScene) {
+    scene = nextScene;
+    syncActors();
+  }
+
+  return {
+    setScene,
+    start,
+    stop,
+    renderFrame,
+    getActors: () => actors,
+    addHearts,
+    canvasCoords,
+    hitTestGrid,
+  };
+}
+
+export function createHouseController({ onProfileRefresh }) {
+  const rootEl = document.getElementById('house-root');
+  const errorEl = document.getElementById('house-error');
+  const canvas = document.getElementById('house-canvas');
+
+  const tierNameEl = document.getElementById('house-tier-name');
+  const tierMetaEl = document.getElementById('house-tier-meta');
+  const shareToggleBtn = document.getElementById('btn-house-share');
+  const shareBarEl = document.getElementById('house-share-bar');
+  const copyPngBtn = document.getElementById('btn-house-copy-png');
+  const downloadPngBtn = document.getElementById('btn-house-download-png');
+  const shareMsgEl = document.getElementById('house-share-msg');
+  const upgradeBtn = document.getElementById('btn-house-upgrade');
+  const editToggleBtn = document.getElementById('btn-house-edit');
+  const editHintEl = document.getElementById('house-edit-hint');
+
+  const subTabBtns = Array.from(document.querySelectorAll('[data-house-tab]'));
+  const catsPanelEl = document.getElementById('house-panel-cats');
+  const decorPanelEl = document.getElementById('house-panel-decor');
+  const shopPanelEl = document.getElementById('house-panel-shop');
+
+  const houseCatsGridEl = document.getElementById('house-cats-grid');
+  const decorTrayEl = document.getElementById('house-decor-tray');
+  const wallThemeRowEl = document.getElementById('house-wall-themes');
+  const floorThemeRowEl = document.getElementById('house-floor-themes');
+  const shopGridEl = document.getElementById('house-shop-grid');
+
+  let catalog = null;
+  let profile = null;
+  let active = false;
+  let editMode = false;
+  let subTab = 'cats';
+  let selectedItemId = null;
+  let hoverCell = null; // { zone, gx, gy }
+
+  function showError(msg) {
+    errorEl.textContent = msg;
+    errorEl.hidden = !msg;
+  }
+
+  function currentTierDef() {
+    if (!catalog || !profile) return { tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 };
+    return catalog.house_tiers.find((t) => t.tier === profile.house_tier) ?? catalog.house_tiers[0];
+  }
+
+  function drawEditOverlay(targetCtx, tierDef, cellRect) {
+    if (!editMode || !catalog) return;
+    const selDef = selectedItemId ? catalog.decor_items.find((d) => d.id === selectedItemId) : null;
+    const drawGrid = (zone, cols, rows) => {
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          const r = cellRect(zone, gx, gy, tierDef);
+          const isHover = hoverCell && hoverCell.zone === zone && hoverCell.gx === gx && hoverCell.gy === gy;
+          const matchZone = !selDef || selDef.zone === zone;
+          targetCtx.strokeStyle = isHover
+            ? '#d97736'
+            : matchZone
+              ? 'rgba(74, 55, 40, 0.35)'
+              : 'rgba(74, 55, 40, 0.12)';
+          targetCtx.lineWidth = 1;
+          targetCtx.strokeRect(Math.round(r.x) + 1.5, Math.round(r.y) + 1.5, Math.round(r.w) - 3, Math.round(r.h) - 3);
+          if (isHover) {
+            targetCtx.fillStyle = 'rgba(217, 119, 54, 0.18)';
+            targetCtx.fillRect(Math.round(r.x) + 2, Math.round(r.y) + 2, Math.round(r.w) - 4, Math.round(r.h) - 4);
+          }
+        }
+      }
+    };
+    drawGrid('wall', tierDef.wall_slots, 1);
+    drawGrid('floor', tierDef.floor_cols, tierDef.floor_rows);
+  }
+
+  function handleCanvasClick(pt) {
+    if (!editMode || !profile || !catalog) return false;
+    const cell = stage.hitTestGrid(pt);
+    if (!cell) return true;
+
+    const existingIdx = profile.placements.findIndex(
+      (p) => p.zone === cell.zone && p.gx === cell.gx && p.gy === cell.gy,
+    );
+    if (existingIdx !== -1) {
+      const next = profile.placements.filter((_, i) => i !== existingIdx);
+      saveLayout(profile.wall_theme, profile.floor_theme, next);
+      return true;
+    }
+
+    if (!selectedItemId) {
+      showError('Select an owned furniture item below, then click an empty highlighted spot.');
+      return true;
+    }
+    const def = catalog.decor_items.find((d) => d.id === selectedItemId);
+    if (!def || def.zone !== cell.zone) {
+      showError(`${def ? def.name : 'That item'} goes on the ${def ? def.zone : ''} zone.`);
+      return true;
+    }
+    const owned = profile.owned_decor[selectedItemId] || 0;
+    const placed = profile.placements.filter((p) => p.item_id === selectedItemId).length;
+    if (placed >= owned) {
+      showError(`All owned ${def.name} items are already placed — buy another in Shop or click one to pick it up.`);
+      return true;
+    }
+
+    const next = [...profile.placements, { item_id: selectedItemId, zone: cell.zone, gx: cell.gx, gy: cell.gy }];
+    saveLayout(profile.wall_theme, profile.floor_theme, next);
+    return true;
+  }
+
+  const stage = createHouseStage(canvas, { drawOverlay: drawEditOverlay, onClick: handleCanvasClick });
+
+  function syncScene() {
+    if (!catalog || !profile) {
+      stage.setScene(null);
+      return;
+    }
+    stage.setScene({
+      catalog,
+      house_tier: profile.house_tier,
+      wall_theme: profile.wall_theme,
+      floor_theme: profile.floor_theme,
+      placements: profile.placements,
+      cats: profile.cats
+        .filter((c) => c.in_house)
+        .map((c) => ({
+          key: c.cat_id,
+          catId: c.cat_id,
+          outfit: { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null },
+          isVisitor: false,
+        })),
+    });
+  }
+
+  function buildHouseSnapshotCanvas() {
+    const raw = document.createElement('canvas');
+    raw.width = W;
+    raw.height = H;
+    const rctx = raw.getContext('2d');
+    rctx.imageSmoothingEnabled = false;
+    stage.renderFrame(0, { targetCtx: rctx, showOverlay: false, advance: false });
+
+    const scale = 4;
+    const footerH = 64;
+    const out = document.createElement('canvas');
+    out.width = W * scale;
+    out.height = H * scale + footerH;
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(raw, 0, 0, W * scale, H * scale);
+
+    // Crisp cozy postcard footer strip
+    const fy = H * scale;
+    octx.fillStyle = '#fffaf2';
+    octx.fillRect(0, fy, out.width, footerH);
+    octx.fillStyle = '#4a3728';
+    octx.fillRect(0, fy, out.width, 4);
+
+    const tierDef = currentTierDef();
+    const catCount = stage.getActors().length;
+    const nick = profile?.nickname || 'Neko';
+    octx.textBaseline = 'middle';
+    octx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    octx.fillStyle = '#2b1e16';
+    octx.textAlign = 'left';
+    octx.fillText(`=^._.^=  ${nick}'s ${tierDef.name} · ${catCount} cat${catCount === 1 ? '' : 's'}`, 28, fy + footerH / 2 + 2);
+
+    octx.fillStyle = '#d97736';
+    octx.textAlign = 'right';
+    octx.fillText('neko type', out.width - 28, fy + footerH / 2 + 2);
+    return out;
+  }
+
+  function snapshotBlobPromise() {
+    const snap = buildHouseSnapshotCanvas();
+    return new Promise((resolve, reject) => {
+      snap.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not export PNG.'))), 'image/png');
+    });
   }
 
   async function saveLayout(wallTheme, floorTheme, placements) {
@@ -632,57 +989,10 @@ export function createHouseController({ onProfileRefresh }) {
       hoverCell = null;
       return;
     }
-    hoverCell = hitTestGrid(canvasCoords(evt));
+    hoverCell = stage.hitTestGrid(stage.canvasCoords(evt));
   });
 
   canvas.addEventListener('mouseleave', () => { hoverCell = null; });
-
-  canvas.addEventListener('click', (evt) => {
-    if (!profile || !catalog) return;
-    const pt = canvasCoords(evt);
-
-    if (!editMode) {
-      for (const a of actors) {
-        if (Math.hypot(pt.x - a.x, pt.y - (a.y - 4)) <= 14) {
-          hearts.push({ x: a.x, y: a.y - 12, life: 0.75, maxLife: 0.75 });
-          hearts.push({ x: a.x + 4, y: a.y - 10, life: 0.65, maxLife: 0.65 });
-          break;
-        }
-      }
-      return;
-    }
-
-    const cell = hitTestGrid(pt);
-    if (!cell) return;
-
-    const existingIdx = profile.placements.findIndex(
-      (p) => p.zone === cell.zone && p.gx === cell.gx && p.gy === cell.gy,
-    );
-    if (existingIdx !== -1) {
-      const next = profile.placements.filter((_, i) => i !== existingIdx);
-      saveLayout(profile.wall_theme, profile.floor_theme, next);
-      return;
-    }
-
-    if (!selectedItemId) {
-      showError('Select an owned furniture item below, then click an empty highlighted spot.');
-      return;
-    }
-    const def = catalog.decor_items.find((d) => d.id === selectedItemId);
-    if (!def || def.zone !== cell.zone) {
-      showError(`${def ? def.name : 'That item'} goes on the ${def ? def.zone : ''} zone.`);
-      return;
-    }
-    const owned = profile.owned_decor[selectedItemId] || 0;
-    const placed = profile.placements.filter((p) => p.item_id === selectedItemId).length;
-    if (placed >= owned) {
-      showError(`All owned ${def.name} items are already placed — buy another in Shop or click one to pick it up.`);
-      return;
-    }
-
-    const next = [...profile.placements, { item_id: selectedItemId, zone: cell.zone, gx: cell.gx, gy: cell.gy }];
-    saveLayout(profile.wall_theme, profile.floor_theme, next);
-  });
 
   function renderUI() {
     if (!catalog || !profile) return;
@@ -804,7 +1114,14 @@ export function createHouseController({ onProfileRefresh }) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `decor-chip${selectedItemId === def.id ? ' selected' : ''}`;
-      btn.innerHTML = `<strong>${def.name}</strong><small>${def.zone} · ${left}/${owned} free</small>`;
+      const label = document.createElement('span');
+      label.className = 'decor-chip-text';
+      const title = document.createElement('strong');
+      title.textContent = def.name;
+      const meta = document.createElement('small');
+      meta.textContent = `${def.zone} · ${left}/${owned} free`;
+      label.append(title, meta);
+      btn.append(createDecorPreview(def.id, 'decor-preview-canvas'), label);
       btn.addEventListener('click', () => {
         selectedItemId = selectedItemId === def.id ? null : def.id;
         if (selectedItemId && !editMode) {
@@ -827,9 +1144,7 @@ export function createHouseController({ onProfileRefresh }) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `theme-chip${isAct ? ' selected' : ''}`;
-        const sw = document.createElement('span');
-        sw.className = 'theme-swatch';
-        sw.style.background = `linear-gradient(135deg, ${th.primary} 50%, ${th.secondary} 50%)`;
+        const sw = createThemeSwatch(kind, th, 'theme-swatch', 24, 18);
         const tx = document.createElement('span');
         tx.textContent = isOwned ? th.name : `${th.name} (${th.cost} pts)`;
         btn.append(sw, tx);
@@ -874,13 +1189,7 @@ export function createHouseController({ onProfileRefresh }) {
       const card = document.createElement('div');
       card.className = 'shop-card';
 
-      const cv = document.createElement('canvas');
-      cv.width = 36;
-      cv.height = 30;
-      cv.className = 'shop-preview-canvas';
-      const sctx = cv.getContext('2d');
-      sctx.imageSmoothingEnabled = false;
-      drawFurniture(sctx, def.id, 18, 18, 0);
+      const cv = createDecorPreview(def.id, 'shop-preview-canvas');
 
       const name = document.createElement('span');
       name.className = 'dex-name';
@@ -976,7 +1285,7 @@ export function createHouseController({ onProfileRefresh }) {
   function setData(catData, profData) {
     catalog = catData;
     profile = profData;
-    syncActors();
+    syncScene();
     if (active) renderUI();
   }
 
@@ -984,9 +1293,9 @@ export function createHouseController({ onProfileRefresh }) {
     active = true;
     rootEl.hidden = false;
     showError('');
-    syncActors();
+    syncScene();
     renderUI();
-    startLoop();
+    stage.start();
   }
 
   function hide() {
@@ -995,7 +1304,7 @@ export function createHouseController({ onProfileRefresh }) {
     shareBarEl.hidden = true;
     shareToggleBtn.classList.remove('active');
     rootEl.hidden = true;
-    stopLoop();
+    stage.stop();
   }
 
   return { setData, show, hide };

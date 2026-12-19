@@ -500,6 +500,14 @@ body.is-typing .topbar {
   flex-shrink: 0;
 }
 
+.ui-icon-inline {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.15em;
+  margin-right: 0.25em;
+}
+
 .nav-play-btn {
   display: inline-flex;
   align-items: center;
@@ -1775,11 +1783,6 @@ body.is-typing .controls-row {
   border: 1px solid var(--accent);
 }
 
-.btn-sm {
-  padding: 5px 10px;
-  font-size: 0.76rem;
-}
-
 .btn-ping {
   margin-left: auto;
   padding: 4px 9px;
@@ -2143,6 +2146,11 @@ body.is-typing .controls-row {
 
 .btn-secondary:hover:not(:disabled) {
   background: var(--accent-soft);
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 0.76rem;
 }
 
 /* Solo Results card */
@@ -3077,10 +3085,21 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
   gap: 8px;
 }
 
-.decor-chip {
+.decor-chip-text {
+  display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
+  text-align: left;
+}
+
+.decor-preview-canvas {
+  display: block;
+  width: 36px;
+  height: 30px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  flex-shrink: 0;
 }
 
 .decor-chip small {
@@ -3101,8 +3120,12 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
 }
 
 .theme-swatch {
-  width: 16px;
-  height: 16px;
+  display: block;
+  width: 24px;
+  height: 18px;
+  box-sizing: content-box;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
   border-radius: 4px;
   border: 1.5px solid var(--border);
   flex-shrink: 0;
@@ -5049,5 +5072,527 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   }
   .event-winner-name-row {
     justify-content: center;
+  }
+}
+
+
+/* Social: Nav badge, Friends, Paw Mail & Home Visits */
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--error);
+  color: #fffaf2;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.mode-pill.active .nav-badge {
+  background: #fffaf2;
+  color: #8a3c0a;
+}
+
+html.cb-mode .nav-badge {
+  color: #ffffff;
+}
+
+html.cb-mode .mode-pill.active .nav-badge {
+  background: #ffffff;
+  color: #9e3f00;
+}
+
+html.dark-mode .nav-badge {
+  background: #ff8b82;
+  color: #19130f;
+}
+
+html.dark-mode .mode-pill.active .nav-badge {
+  background: #19130f;
+  color: #f3eadf;
+}
+
+html.dark-mode.cb-mode .nav-badge {
+  background: #6ec6ff;
+  color: #10131a;
+}
+
+html.dark-mode.cb-mode .mode-pill.active .nav-badge {
+  background: #10131a;
+  color: #f1f5f9;
+}
+
+.social-root,
+.social-hub-view,
+.social-subpanel,
+.social-visit-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.social-subtabs {
+  align-self: flex-start;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  width: fit-content;
+}
+
+.social-mail-toggle {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  width: fit-content;
+}
+
+.social-root .waiting-header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.social-root .waiting-header > div:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.social-root .waiting-header > .field-label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.social-root .mode-toggle {
+  flex-shrink: 0;
+}
+
+.social-root .mode-pill {
+  white-space: nowrap;
+}
+
+.social-status {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 2px solid var(--points);
+  background: var(--points-soft);
+  color: var(--points);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.social-guest-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.social-list,
+.social-mail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.social-mail-body {
+  display: flex;
+  flex-direction: column;
+  transition: height 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+.social-mail-body.is-switching {
+  overflow: hidden;
+  opacity: 0;
+}
+
+.social-mail-body.is-animating {
+  overflow: hidden;
+}
+
+.social-mail-body.is-entering {
+  animation: social-mail-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes social-mail-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .social-mail-body {
+    transition: none;
+  }
+  .social-mail-body.is-entering {
+    animation: none;
+  }
+}
+
+.social-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid var(--border-soft);
+  background: var(--bg);
+}
+
+.social-who {
+  min-width: 0;
+}
+
+.social-name-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.social-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.social-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--subtle);
+}
+
+.social-sub {
+  font-size: 0.74rem;
+  color: var(--subtle);
+}
+
+.social-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.social-confirm-remove {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.social-discover-head {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.social-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.social-search-input {
+  width: 220px;
+}
+
+.mail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 2px solid var(--border-soft);
+  background: var(--bg);
+}
+
+.mail-card.is-unread {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+html.dark-mode .mail-card.is-unread,
+html.dark-mode.cb-mode .mail-card.is-unread {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mail-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mail-card-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mail-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mail-delete-btn {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mail-expiry-pill {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--subtle);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.mail-gift-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 8px;
+  border: 1.5px solid var(--points);
+  background: var(--points-soft);
+  color: var(--points);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: pre-wrap;
+}
+
+.mail-gift-preview {
+  display: block;
+  width: 36px;
+  height: 30px;
+  padding: 2px;
+  box-sizing: content-box;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--border-soft);
+  border-radius: 6px;
+}
+
+.mail-gift-acc {
+  width: 32px;
+  height: 24px;
+}
+
+.mail-gift-swatch {
+  display: block;
+  width: 32px;
+  height: 24px;
+  box-sizing: content-box;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  flex-shrink: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 6px;
+}
+
+.mail-gift-coin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--points);
+  border-radius: 6px;
+  color: var(--points);
+}
+
+.mail-gift-coin .ui-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.mail-gift-text {
+  line-height: 1.3;
+}
+
+.mail-card-body {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.social-root .visit-header {
+  justify-content: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.visit-host-who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.visit-host-who .standing-cat-canvas {
+  width: 64px;
+  height: 48px;
+}
+
+.visit-note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.visit-note-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 58px;
+  font: inherit;
+}
+
+.visit-note-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.visit-gift-locked {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--subtle);
+}
+
+.visit-gift-tabs {
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+
+.social-gift-card {
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.social-gift-card:hover {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.social-gift-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.social-theme-swatch {
+  display: block;
+  width: 36px;
+  height: 28px;
+  box-sizing: content-box;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 6px;
+  border: 2px solid var(--border);
+  flex-shrink: 0;
+}
+
+.social-gift-price {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--points);
+}
+
+.social-gift-price.is-short {
+  color: var(--subtle);
+}
+
+.visit-gift-bar {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 2px solid var(--accent);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.visit-gift-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.visit-gift-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.visit-gift-note-input {
+  flex: 1 1 200px;
+}
+
+.visit-points-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.visit-points-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.visit-points-input {
+  width: 150px;
+}
+
+@media (max-width: 640px) {
+  .social-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .social-row-actions {
+    justify-content: flex-end;
+  }
+  .social-search-wrap,
+  .social-search-input {
+    width: 100%;
+  }
+  .visit-points-input {
+    width: 100%;
   }
 }

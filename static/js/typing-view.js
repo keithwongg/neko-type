@@ -1,3 +1,5 @@
+import { createIcon } from './icons.js';
+
 export function createTypingView(els) {
   const {
     stageEl,
@@ -310,11 +312,16 @@ export function createTypingView(els) {
     resPointsEl.textContent = `+${awarded}`;
     const subEl = document.getElementById('res-points-sub');
     if (subEl) {
-      const parts = [];
-      if (result.story?.bonus_points > 0) parts.push(`+${result.story.bonus_points} first clear`);
-      if (result.house_bonus_points > 0) parts.push(`+${result.house_bonus_points} house (${result.house_bonus_pct}%)`);
-      if (result.daily_bonus_points > 0) parts.push(`🔥 +${result.daily_bonus_points} daily (${result.streak_days}d)`);
-      subEl.textContent = parts.length > 0 ? parts.join(' · ') : 'saved to profile';
+      const nodes = [];
+      const pushPart = (...items) => {
+        if (nodes.length > 0) nodes.push(' · ');
+        nodes.push(...items);
+      };
+      if (result.story?.bonus_points > 0) pushPart(`+${result.story.bonus_points} first clear`);
+      if (result.house_bonus_points > 0) pushPart(`+${result.house_bonus_points} house (${result.house_bonus_pct}%)`);
+      if (result.daily_bonus_points > 0) pushPart(createIcon('streak', { inline: true }), `+${result.daily_bonus_points} daily (${result.streak_days}d)`);
+      if (nodes.length > 0) subEl.replaceChildren(...nodes);
+      else subEl.textContent = 'saved to profile';
     }
     resNoteEl.textContent = fallbackNote;
     resNoteEl.hidden = !fallbackNote;

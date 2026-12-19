@@ -91,6 +91,7 @@ function installMockEnv() {
     querySelectorAll: () => [],
     addEventListener() {},
     createElement: (tag = 'div') => makeMockEl('', tag),
+    createElementNS: (_ns, tag = 'svg') => makeMockEl('', tag),
   };
   return { getEl };
 }
@@ -184,6 +185,19 @@ test('gacha dex, cats wardrobe, house cats, and multiplayer pickers all share st
   const evDexNames = env.getEl('event-dex-grid').children.map((card) => walk(card).find((n) => n.classList.contains('dex-name'))?.textContent);
   assert.deepEqual(evDexNames, ['Santa']);
   assert.deepEqual(BASE_CATALOG.cats.map((c) => c.id), catalogSnapshot, 'catalog.cats must not be mutated');
+  for (const [id, expected] of [
+    ['btn-pull-1', 'roll 1× (100)'],
+    ['btn-pull-5', 'roll 5× (450 · rare+ guaranteed)'],
+    ['btn-pull-100', 'roll 100× (8,500 · 2 rare+ & 1 epic+)'],
+  ]) {
+    const btn = env.getEl(id);
+    const hasIcon = btn.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes('ui-icon-points'));
+    assert.equal(hasIcon, true, `${id} must render the points SVG icon`);
+    const label = btn.children.filter((c) => typeof c === 'string').join('');
+    assert.equal(label, expected);
+    assert.equal(label.includes('pts'), false);
+    assert.equal(btn.textContent, '');
+  }
 
   // 2. Cats & Wardrobe (active cat pinned first, rest sorted by rarity desc then name)
   const cats = createCatsController({ onProfileRefresh() {}, onEquipCat() {} });
@@ -273,6 +287,11 @@ test('house-cats-grid uses cat-dex-grid and solo hub back button stays single-li
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="house-cats-grid" class="cat-dex-grid"'));
   assert.ok(html.includes('id="btn-solo-hub-back" type="button" class="btn-ghost">←&nbsp;back</button>'));
+  for (const id of ['btn-pull-1', 'btn-pull-5', 'btn-pull-100']) {
+    const line = html.split('\n').find((l) => l.includes(`id="${id}"`)) || '';
+    assert.ok(line.includes('ui-icon-points'), `${id} static markup must include points SVG icon`);
+    assert.equal(line.includes('pts'), false, `${id} static markup must not say pts`);
+  }
 
   const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
   const ghostRule = css.match(/\.btn-restart,\s*\.btn-ghost\s*\{[^}]*\}/)?.[0]
@@ -284,4 +303,42 @@ test('house-cats-grid uses cat-dex-grid and solo hub back button stays single-li
   assert.match(css, /\.house-cat-card\.is-in-house\s*\{[^}]*filter:\s*grayscale\(1\)/);
   assert.equal(css.includes('.house-cat-chip'), false);
   assert.equal(css.includes('.house-cat-meta'), false);
+});
+
+test('house decor panel renders furniture preview canvases and patterned canvas theme swatches', async () => {
+  const env = installMockEnv();
+  const { createHouseController } = await import('../static/js/house.js');
+  const catalog = {
+    ...BASE_CATALOG,
+    decor_items: [{ id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80 }],
+    wall_themes: [...BASE_CATALOG.wall_themes, { id: 'brick', name: 'Warm Brick', cost: 150, primary: '#b86b52', secondary: '#d9c5b2' }],
+    floor_themes: [...BASE_CATALOG.floor_themes, { id: 'marble', name: 'Cream Marble', cost: 280, primary: '#f2efe9', secondary: '#d4cfc5' }],
+  };
+  const profile = makeProfile({
+    owned_decor: { plant: 2 },
+    placements: [{ item_id: 'plant', zone: 'floor', gx: 0, gy: 0 }],
+  });
+  const house = createHouseController({ onProfileRefresh: async () => {} });
+  house.setData(catalog, profile);
+  house.show();
+
+  const chips = env.getEl('house-decor-tray').children;
+  assert.equal(chips.length, 1);
+  const nodes = walk(chips[0]);
+  const preview = nodes.find((n) => n.tagName === 'CANVAS' && n.classList.contains('decor-preview-canvas'));
+  assert.ok(preview, 'owned furniture chip must include a .decor-preview-canvas');
+  assert.equal(preview.width, 36);
+  assert.equal(preview.height, 30);
+  assert.equal(preview.getAttribute('aria-hidden'), 'true');
+  assert.equal(nodes.find((n) => n.tagName === 'STRONG')?.textContent, 'Monstera Plant');
+  assert.equal(nodes.find((n) => n.tagName === 'SMALL')?.textContent, 'floor · 1/2 free');
+
+  for (const rowId of ['house-wall-themes', 'house-floor-themes']) {
+    const row = env.getEl(rowId).children;
+    assert.equal(row.length, 2);
+    for (const btn of row) {
+      assert.ok(walk(btn).some((n) => n.tagName === 'CANVAS' && n.classList.contains('theme-swatch')), `${rowId} chip must use canvas .theme-swatch`);
+    }
+  }
+  house.hide();
 });

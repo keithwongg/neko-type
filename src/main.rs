@@ -7,6 +7,7 @@ mod qr;
 mod quotes;
 mod rooms;
 mod runs;
+mod social;
 mod words;
 
 use std::env;
@@ -14,6 +15,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, FromRef, Query, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
@@ -37,6 +39,7 @@ pub struct AppState {
     pub rooms: Arc<RoomHub>,
     pub db: Arc<Db>,
     pub link_limiter: Arc<LinkRateLimiter>,
+    pub social_limiter: Arc<LinkRateLimiter>,
     pub backup_secret: BackupSecret,
 }
 
@@ -213,8 +216,26 @@ pub fn build_app_with_secret(
         rooms,
         db,
         link_limiter: Arc::new(LinkRateLimiter::new()),
+        social_limiter: Arc::new(LinkRateLimiter::with_limits(
+            social::SOCIAL_RATE_WINDOW,
+            social::SOCIAL_RATE_MAX_HITS,
+        )),
         backup_secret,
     };
+    let social_routes = Router::new()
+        .route("/api/social/overview", get(social::get_overview))
+        .route("/api/social/players", get(social::get_players))
+        .route("/api/social/friends/request", post(social::post_friend_request))
+        .route("/api/social/friends/accept", post(social::post_friend_accept))
+        .route("/api/social/friends/remove", post(social::post_friend_remove))
+        .route("/api/social/visit/{player_id}", get(social::get_visit))
+        .route("/api/social/visit/{player_id}/send", post(social::post_visit_send))
+        .route("/api/social/mail", get(social::get_mail))
+        .route("/api/social/mail/read", post(social::post_mail_read))
+        .route("/api/social/mail/delete", post(social::post_mail_delete))
+        .layer(DefaultBodyLimit::max(social::MAX_SOCIAL_BODY_BYTES))
+        .layer(middleware::from_fn(social::security_headers));
+
     Router::new()
         .route("/api/health", get(runs::health))
         .route("/api/catalog", get(profile::get_catalog))
@@ -239,6 +260,7 @@ pub fn build_app_with_secret(
         .route("/api/house/cats", post(profile::post_house_cats))
         .route("/api/house/buy-decor", post(profile::post_house_buy_decor))
         .route("/api/house/layout", put(profile::put_house_layout))
+        .merge(social_routes)
         .route("/api/runs/start", post(runs::start_run))
         .route("/api/runs/finish", post(runs::finish_run))
         .route("/api/rooms/{code}/qr.svg", get(qr::room_qr_svg))
@@ -280,6 +302,18 @@ async fn main() {
     };
 
     println!("Neko Type running at http://{addr} (db: {db_path})");
+    db.backfill_point_gift_ledger(db::utc_days_now());
+    db.purge_expired_mail(db::unix_secs_now());
+    // ponytail: single-process hourly sweep for expired Paw Mail; move to an external cron only if multi-instance.
+    let sweep_db = Arc::clone(&db);
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(social::PAW_MAIL_SWEEP_SECS));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            sweep_db.run(|db| db.purge_expired_mail(db::unix_secs_now())).await;
+        }
+    });
     let backup_secret = BackupSecret::from_env();
     let rooms = Arc::new(RoomHub::new(Arc::clone(&db)));
     let app = build_app_with_secret(
