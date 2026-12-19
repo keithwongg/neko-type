@@ -543,3 +543,23 @@ test('Pass 2 High: gacha clears reveal on account switch and battle recovers fro
     env.restore();
   }
 });
+
+test('Mobile CSS: 2-column mobile cat/shop/wardrobe grid override appears after all base 4-column rules', () => {
+  const css = fs.readFileSync('static/styles.css', 'utf8');
+  const mobileRule = /\.cat-picker-grid,\s*\.cat-dex-grid,\s*\.shop-grid[\s\S]{0,120}grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/;
+  const mobileMatch = mobileRule.exec(css);
+  assert.ok(mobileMatch, 'styles.css must define 2-column minmax(0, 1fr) mobile override for cat and shop grids');
+  const mobilePos = mobileMatch.index;
+
+  for (const cls of ['.cat-picker-grid', '.cat-dex-grid', '.shop-grid', '.wardrobe-grid']) {
+    const escaped = cls.replace('.', '\\.');
+    const baseRe = new RegExp(`^${escaped}\\s*\\{`, 'gm');
+    let m;
+    while ((m = baseRe.exec(css)) !== null) {
+      assert.ok(
+        m.index < mobilePos,
+        `base rule for ${cls} at offset ${m.index} must appear before mobile 2-col @media override at ${mobilePos}`,
+      );
+    }
+  }
+});
