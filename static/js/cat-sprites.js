@@ -209,13 +209,25 @@ export function hydrateCatalogCats(cats) {
 
 export function hydrateProfileOutfits(ownedCats) {
   if (!Array.isArray(ownedCats)) return;
-  outfitMap.clear();
+  const next = new Map();
   for (const c of ownedCats) {
     if (c.hat_id || c.necklace_id) {
-      outfitMap.set(c.cat_id, { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null });
+      next.set(c.cat_id, { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null });
     }
   }
-  spriteCache.clear();
+  let changed = next.size !== outfitMap.size;
+  if (!changed) {
+    for (const [id, o] of next) {
+      const prev = outfitMap.get(id);
+      if (!prev || prev.hat_id !== o.hat_id || prev.necklace_id !== o.necklace_id) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  outfitMap.clear();
+  for (const [id, o] of next) outfitMap.set(id, o);
   bongoCache.clear();
 }
 

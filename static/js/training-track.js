@@ -389,7 +389,7 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
   let lastLapShown = -1;
   let rafId = null;
   let lastFrameMs = 0;
-  let enabled = true;
+  let enabled = false;
 
   const particles = Array.from({ length: MAX_PARTICLES }, () => ({
     alive: false,
@@ -754,7 +754,6 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
   }
 
   updateSoloHud();
-  startLoop();
 
   return {
     setCat,

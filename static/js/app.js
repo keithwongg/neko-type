@@ -256,8 +256,12 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
   journeyScene.setCat(prof.active_cat_id);
   coffeeScene.setCats(prof.active_cat_id, pickCompanionCatId(prof.active_cat_id));
   bongoCat.setCat(prof.active_cat_id);
-  landingHero.refresh();
-  refreshCardArt(prof.active_cat_id);
+  if (!landingRootEl.hidden) {
+    landingHero.refresh();
+    refreshCardArt(prof.active_cat_id);
+  } else if (!playHubEl.hidden || (soloModeHubEl && !soloModeHubEl.hidden)) {
+    refreshCardArt(prof.active_cat_id);
+  }
   if (prof.nickname) {
     houseWelcomeEl.textContent = `Welcome back, ${prof.nickname}`;
     houseWelcomeEl.hidden = false;
@@ -373,11 +377,19 @@ function renderEventBanners() {
   renderEventBanner(landingEventBannerEl, active, true);
 }
 
+let catalogReqSeq = 0;
+let profileReqSeq = 0;
+let equipReqSeq = 0;
+let soloRunReqSeq = 0;
+
 async function refreshCatalog() {
+  const seq = ++catalogReqSeq;
   try {
     const res = await fetch('/api/catalog');
-    if (!res.ok) return;
-    catalogData = await res.json();
+    if (!res.ok || seq !== catalogReqSeq) return;
+    const nextCat = await res.json();
+    if (seq !== catalogReqSeq) return;
+    catalogData = nextCat;
     hydrateCatalogCats(catalogData.cats);
     renderEventBanners();
     if (profileData) {
@@ -390,24 +402,28 @@ async function refreshCatalog() {
 }
 
 async function refreshProfile() {
+  const seq = ++profileReqSeq;
   const epoch = socialUnreadEpoch;
   try {
     const res = await fetch('/api/profile');
-    if (!res.ok) return;
+    if (!res.ok || seq !== profileReqSeq) return;
     const prof = await res.json();
+    if (seq !== profileReqSeq) return;
     applyProfileEverywhere(prof, epoch);
   } catch { /* offline fallback */ }
 }
 
 async function equipCatServer(catId) {
+  const seq = ++equipReqSeq;
   try {
     const res = await fetch('/api/profile/update', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ active_cat_id: catId }),
     });
-    if (!res.ok) return;
+    if (!res.ok || seq !== equipReqSeq) return;
     const prof = await res.json();
+    if (seq !== equipReqSeq) return;
     applyProfileEverywhere(prof);
   } catch { /* ignore */ }
 }
@@ -851,6 +867,7 @@ function openJourneyMap() {
 async function startJourneyChapter(chapterId) {
   const ch = catalogData?.story_chapters?.find((c) => c.id === chapterId);
   if (!ch) return;
+  const seq = ++soloRunReqSeq;
 
   stopTickLoop();
   track.stop();
@@ -890,7 +907,7 @@ async function startJourneyChapter(chapterId) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
-    if (navMode !== 'solo' || soloSubMode !== 'journey' || activeStoryChapter?.id !== chapterId) return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'journey' || activeStoryChapter?.id !== chapterId) return;
     currentRun = data;
     engine = createEngine(currentRun.words, 0);
     view.renderWords(currentRun.words);
@@ -900,7 +917,7 @@ async function startJourneyChapter(chapterId) {
     view.setFocused(true);
     afterSoloRunLoaded();
   } catch (err) {
-    if (navMode !== 'solo' || soloSubMode !== 'journey') return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'journey') return;
     engine = null;
     view.showError(err.message || 'Could not start story chapter.');
     retryBtn.hidden = false;
@@ -909,6 +926,7 @@ async function startJourneyChapter(chapterId) {
 }
 
 async function loadQuoteRun(len = quoteLength) {
+  const seq = ++soloRunReqSeq;
   stopTickLoop();
   track.stop();
   journeyScene.stop();
@@ -953,7 +971,7 @@ async function loadQuoteRun(len = quoteLength) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
-    if (navMode !== 'solo' || soloSubMode !== 'quotes') return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'quotes') return;
     currentRun = data;
     activeQuoteMeta = data.quote || null;
     if (activeQuoteMeta) {
@@ -969,7 +987,7 @@ async function loadQuoteRun(len = quoteLength) {
     view.setFocused(true);
     afterSoloRunLoaded();
   } catch (err) {
-    if (navMode !== 'solo' || soloSubMode !== 'quotes') return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'quotes') return;
     engine = null;
     view.showError(err.message || 'Could not load quote.');
     retryBtn.hidden = false;
@@ -1106,6 +1124,7 @@ async function finishSoloRun() {
 }
 
 async function loadSoloRun(dur = durationSecs) {
+  const seq = ++soloRunReqSeq;
   stopTickLoop();
   journeyScene.stop();
   coffeeScene.stop();
@@ -1137,8 +1156,9 @@ async function loadSoloRun(dur = durationSecs) {
   bongoCat.reset();
 
   try {
-    currentRun = await consumeRun(dur);
-    if (navMode !== 'solo' || soloSubMode !== 'free') return;
+    const nextRun = await consumeRun(dur);
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
+    currentRun = nextRun;
     engine = createEngine(currentRun.words, currentRun.duration_secs);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
@@ -1148,6 +1168,7 @@ async function loadSoloRun(dur = durationSecs) {
     afterSoloRunLoaded();
     prefetchRun(dur);
   } catch {
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
     if (navMode !== 'solo' || soloSubMode !== 'free') return;
     engine = null;
     view.showError('Could not reach the Neko Type server.');
@@ -1260,7 +1281,9 @@ const battle = createBattleController({
 
 function loadTrainDummyWpm() {
   try {
-    const n = Number(localStorage.getItem(STORAGE_TRAIN_DUMMY_WPM));
+    const raw = localStorage.getItem(STORAGE_TRAIN_DUMMY_WPM);
+    if (raw === null || raw === '') return 60;
+    const n = Number(raw);
     if (Number.isFinite(n)) return Math.max(20, Math.min(160, Math.round(n / 5) * 5));
   } catch { /* ignore */ }
   return 60;
@@ -1360,7 +1383,7 @@ const stats = createStatsController({
   },
 });
 
-function switchNav(target, roomCode = null) {
+function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {}) {
   navMode = target;
   if (target !== 'guide') {
     lastAppNav = target;
@@ -1450,23 +1473,23 @@ function switchNav(target, roomCode = null) {
   } else if (target === 'gacha') {
     markWelcomeSeen();
     gacha.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'cats') {
     markWelcomeSeen();
     cats.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'social') {
     markWelcomeSeen();
     social.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'house') {
     markWelcomeSeen();
     house.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'stats') {
     markWelcomeSeen();
     stats.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   }
   syncStealthLock();
 }
@@ -2330,13 +2353,17 @@ landingCopySyncBtn.addEventListener('click', async () => {
 landingPlayTopBtn.addEventListener('click', enterPlayFromLanding);
 landingStartBtn.addEventListener('click', enterPlayFromLanding);
 
+let landingSyncBusy = false;
 landingSyncBtn.addEventListener('click', async () => {
+  if (landingSyncBusy) return;
   const code = landingSyncInput.value.trim().toUpperCase();
   if (!code) {
     landingSyncMsg.textContent = 'Paste your sync code first.';
     landingSyncInput.focus();
     return;
   }
+  landingSyncBusy = true;
+  landingSyncBtn.disabled = true;
   landingSyncMsg.textContent = '';
   try {
     const res = await fetch('/api/profile/link', {
@@ -2350,9 +2377,12 @@ landingSyncBtn.addEventListener('click', async () => {
     landingSyncInput.value = '';
     landingSyncMsg.textContent = `Welcome back, ${data.nickname}! Your cats, house & stats are restored.`;
     markWelcomeSeen();
-    switchNav('house');
+    switchNav('house', null, { skipProfileRefresh: true });
   } catch (err) {
     landingSyncMsg.textContent = err.message;
+  } finally {
+    landingSyncBusy = false;
+    landingSyncBtn.disabled = false;
   }
 });
 
@@ -2445,7 +2475,7 @@ if (initialStealth) {
   switchNav('battle', roomMatch[1].toUpperCase());
 } else if (shouldSkipLanding()) {
   markWelcomeSeen();
-  switchNav('house');
+  switchNav('house', null, { skipProfileRefresh: true });
 } else {
   switchNav('guide');
 }

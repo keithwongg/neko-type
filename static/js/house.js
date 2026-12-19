@@ -965,7 +965,11 @@ export function createHouseController({ onProfileRefresh }) {
     });
   }
 
+  let houseBusy = false;
+
   async function saveLayout(wallTheme, floorTheme, placements) {
+    if (houseBusy) return;
+    houseBusy = true;
     showError('');
     try {
       const res = await fetch('/api/house/layout', {
@@ -982,6 +986,8 @@ export function createHouseController({ onProfileRefresh }) {
       await onProfileRefresh();
     } catch (err) {
       showError(err.message);
+    } finally {
+      houseBusy = false;
     }
   }
 
@@ -1027,9 +1033,9 @@ export function createHouseController({ onProfileRefresh }) {
     decorPanelEl.hidden = subTab !== 'decor';
     shopPanelEl.hidden = subTab !== 'shop';
 
-    renderCatsPanel(tierDef);
-    renderDecorPanel();
-    renderShopPanel();
+    if (subTab === 'cats') renderCatsPanel(tierDef);
+    else if (subTab === 'decor') renderDecorPanel();
+    else renderShopPanel();
   }
 
   function renderCatsPanel(tierDef) {
@@ -1083,21 +1089,25 @@ export function createHouseController({ onProfileRefresh }) {
       pill.textContent = isIn ? 'remove' : (isFull ? 'full' : 'place');
 
       card.addEventListener('click', async () => {
+        if (houseBusy || !profile) return;
+        houseBusy = true;
         showError('');
-        const next = new Set(inHouseIds);
-        if (isIn) next.delete(owned.cat_id);
-        else next.add(owned.cat_id);
+        const currentInHouse = new Set(profile.cats.filter((c) => c.in_house).map((c) => c.cat_id));
+        if (currentInHouse.has(owned.cat_id)) currentInHouse.delete(owned.cat_id);
+        else currentInHouse.add(owned.cat_id);
         try {
           const res = await fetch('/api/house/cats', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ cat_ids: Array.from(next) }),
+            body: JSON.stringify({ cat_ids: Array.from(currentInHouse) }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'failed');
           await onProfileRefresh();
         } catch (err) {
           showError(err.message);
+        } finally {
+          houseBusy = false;
         }
       });
 
@@ -1128,12 +1138,19 @@ export function createHouseController({ onProfileRefresh }) {
       meta.textContent = `${def.zone} · ${left}/${owned} free`;
       label.append(title, meta);
       btn.append(createDecorPreview(def.id, 'decor-preview-canvas'), label);
+      btn.dataset.decorId = def.id;
       btn.addEventListener('click', () => {
         selectedItemId = selectedItemId === def.id ? null : def.id;
         if (selectedItemId && !editMode) {
           editMode = true;
+          editToggleBtn.classList.add('active');
+          editToggleBtn.textContent = '✓ done decorating';
+          editHintEl.hidden = false;
+          canvas.classList.add('is-editing');
         }
-        renderUI();
+        for (const chip of decorTrayEl.children) {
+          chip.classList.toggle('selected', chip.dataset.decorId === selectedItemId);
+        }
       });
       decorTrayEl.appendChild(btn);
     }
@@ -1173,6 +1190,8 @@ export function createHouseController({ onProfileRefresh }) {
   }
 
   async function buyItem(kind, id) {
+    if (houseBusy) return;
+    houseBusy = true;
     showError('');
     try {
       const res = await fetch('/api/house/buy-decor', {
@@ -1185,6 +1204,8 @@ export function createHouseController({ onProfileRefresh }) {
       await onProfileRefresh();
     } catch (err) {
       showError(err.message);
+    } finally {
+      houseBusy = false;
     }
   }
 
@@ -1218,6 +1239,9 @@ export function createHouseController({ onProfileRefresh }) {
   }
 
   upgradeBtn.addEventListener('click', async () => {
+    if (houseBusy) return;
+    houseBusy = true;
+    upgradeBtn.disabled = true;
     showError('');
     try {
       const res = await fetch('/api/house/upgrade', { method: 'POST' });
@@ -1226,6 +1250,9 @@ export function createHouseController({ onProfileRefresh }) {
       await onProfileRefresh();
     } catch (err) {
       showError(err.message);
+    } finally {
+      houseBusy = false;
+      if (active) renderUI();
     }
   });
 

@@ -20,6 +20,9 @@ const DEV_BACKUP_SECRET: &[u8] = b"neko-type-dev-backup-secret-change-in-prod";
 const MIN_PROD_BACKUP_SECRET_BYTES: usize = 32;
 pub const MAX_BACKUP_PAYLOAD_BYTES: usize = 512 * 1024;
 const MAX_BACKUP_RUNS: usize = 500;
+pub const SESSION_TTL_SECS: i64 = 31_536_000;
+const GUEST_GC_AGE_SECS: i64 = 30 * 86_400;
+const VIEWER_RANK_CACHE_MAX: usize = 1_000;
 
 fn read_dotenv_value(path: &Path, key: &str) -> Option<String> {
     let contents = fs::read_to_string(path).ok()?;
@@ -512,6 +515,8 @@ pub struct PlayerBackupData {
     pub total_runs: u32,
     pub best_wpm: u32,
     pub created_at: i64,
+    #[serde(default)]
+    pub auth_epoch: u32,
     pub cats: Vec<BackupCatRow>,
     #[serde(default)]
     pub owned_accessories: Vec<String>,
@@ -540,13 +545,19 @@ struct CachedLeaderboard {
     top: Vec<(String, LeaderboardEntry)>,
 }
 
+struct CachedViewerRank {
+    fetched_at: Instant,
+    entry: Option<LeaderboardEntry>,
+}
+
 // ponytail: single writer Mutex<Connection> + single read-only Connection over WAL SQLite;
 // swap `read_conn` to a small pool only if read contention appears on multi-core hosts.
 pub struct Db {
     conn: Mutex<Connection>,
     read_conn: Option<Mutex<Connection>>,
-    event_claims_cache: Mutex<Option<EventClaimsMap>>,
+    event_claims_cache: Mutex<(u64, Option<EventClaimsMap>)>,
     leaderboard_cache: Mutex<HashMap<LeaderboardCacheKey, CachedLeaderboard>>,
+    viewer_rank_cache: Mutex<HashMap<(LeaderboardCacheKey, String), CachedViewerRank>>,
 }
 
 pub fn default_guest_profile() -> ProfilePayload {
@@ -648,7 +659,8 @@ CREATE TABLE IF NOT EXISTS players (
     last_daily_date TEXT,
     total_runs      INTEGER NOT NULL DEFAULT 0,
     best_wpm        INTEGER NOT NULL DEFAULT 0,
-    created_at      INTEGER NOT NULL
+    created_at      INTEGER NOT NULL,
+    auth_epoch      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -656,6 +668,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     created_at INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_sessions_created_at
+    ON sessions (created_at);
 
 CREATE TABLE IF NOT EXISTS player_cats (
     player_id     TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -722,6 +737,9 @@ CREATE INDEX IF NOT EXISTS idx_run_history_player_time
 CREATE INDEX IF NOT EXISTS idx_run_history_time
     ON run_history (created_at DESC, net_wpm DESC);
 
+CREATE INDEX IF NOT EXISTS idx_run_history_player_cat
+    ON run_history (player_id, cat_id);
+
 CREATE TABLE IF NOT EXISTS point_spends (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -733,8 +751,8 @@ CREATE TABLE IF NOT EXISTS point_spends (
 CREATE INDEX IF NOT EXISTS idx_point_spends_time
     ON point_spends (created_at DESC, player_id);
 
-CREATE INDEX IF NOT EXISTS idx_point_spends_player
-    ON point_spends (player_id);
+CREATE INDEX IF NOT EXISTS idx_point_spends_player_amt
+    ON point_spends (player_id, amount);
 
 CREATE TABLE IF NOT EXISTS event_claims (
     event_id   TEXT PRIMARY KEY,
@@ -791,6 +809,9 @@ CREATE INDEX IF NOT EXISTS idx_paw_mail_sender
 CREATE INDEX IF NOT EXISTS idx_paw_mail_expires
     ON paw_mail (expires_at);
 
+CREATE INDEX IF NOT EXISTS idx_point_gift_ledger_day
+    ON point_gift_ledger (utc_day);
+
 CREATE INDEX IF NOT EXISTS idx_players_synced_active
     ON players (last_daily_date DESC, created_at DESC)
     WHERE sync_hash IS NOT NULL;
@@ -831,8 +852,9 @@ impl Db {
         Self {
             conn: Mutex::new(conn),
             read_conn: read_conn.map(Mutex::new),
-            event_claims_cache: Mutex::new(None),
+            event_claims_cache: Mutex::new((0, None)),
             leaderboard_cache: Mutex::new(HashMap::new()),
+            viewer_rank_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -860,14 +882,20 @@ impl Db {
     }
 
     fn invalidate_event_claims_cache(&self) {
-        *self
+        let mut g = self
             .event_claims_cache
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+            .unwrap_or_else(|e| e.into_inner());
+        g.0 = g.0.wrapping_add(1);
+        g.1 = None;
     }
 
     fn invalidate_leaderboard_cache(&self) {
         self.leaderboard_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.viewer_rank_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
@@ -884,9 +912,6 @@ impl Db {
         .map_err(|e| format!("sqlite pragmas: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("sqlite schema: {e}"))?;
-        // Idempotent column adds for pre-existing paw_mail tables (without bumping user_version)
-        let _ = conn.execute("ALTER TABLE paw_mail ADD COLUMN deleted_by_sender INTEGER NOT NULL DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE paw_mail ADD COLUMN deleted_by_recipient INTEGER NOT NULL DEFAULT 0", []);
         let user_version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap_or(0);
@@ -906,11 +931,23 @@ impl Db {
         }
         if user_version < 2 {
             let _ = conn.execute("ALTER TABLE players ADD COLUMN active_badge_id TEXT", []);
+            conn.pragma_update(None, "user_version", 2)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
+        if user_version < 3 {
+            let _ = conn.execute("ALTER TABLE paw_mail ADD COLUMN deleted_by_sender INTEGER NOT NULL DEFAULT 0", []);
+            let _ = conn.execute("ALTER TABLE paw_mail ADD COLUMN deleted_by_recipient INTEGER NOT NULL DEFAULT 0", []);
+            let _ = conn.execute("ALTER TABLE players ADD COLUMN auth_epoch INTEGER NOT NULL DEFAULT 0", []);
+            let _ = conn.execute("DROP INDEX IF EXISTS idx_point_spends_player", []);
+            let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_point_spends_player_amt ON point_spends (player_id, amount)", []);
+            let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_run_history_player_cat ON run_history (player_id, cat_id)", []);
+            let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_created_at ON sessions (created_at)", []);
             let _ = conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_point_spends_player ON point_spends (player_id)",
+                "CREATE INDEX IF NOT EXISTS idx_paw_mail_unread ON paw_mail (recipient_id, expires_at) WHERE read_at IS NULL AND deleted_by_recipient = 0",
                 [],
             );
-            conn.pragma_update(None, "user_version", 2)
+            let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_point_gift_ledger_day ON point_gift_ledger (utc_day)", []);
+            conn.pragma_update(None, "user_version", 3)
                 .map_err(|e| format!("sqlite user_version: {e}"))?;
         }
         Ok(())
@@ -922,16 +959,44 @@ impl Db {
     }
 
     pub fn resolve_session(&self, raw_token: &str) -> Option<String> {
+        self.resolve_session_at(raw_token, unix_secs_now())
+    }
+
+    pub(crate) fn resolve_session_at(&self, raw_token: &str, now: i64) -> Option<String> {
         let hash = sha256_hex(raw_token);
+        let min_created = now.saturating_sub(SESSION_TTL_SECS);
         let conn = self.lock_read();
         conn.query_row(
-            "SELECT player_id FROM sessions WHERE token_hash = ?1",
-            params![hash],
+            "SELECT player_id FROM sessions WHERE token_hash = ?1 AND created_at >= ?2",
+            params![hash, min_created],
             |row| row.get(0),
         )
         .optional()
         .ok()
         .flatten()
+    }
+
+    pub fn purge_expired_sessions_and_guests(&self, now: i64) -> (usize, usize) {
+        let session_cutoff = now.saturating_sub(SESSION_TTL_SECS);
+        let guest_cutoff = now.saturating_sub(GUEST_GC_AGE_SECS);
+        let conn = self.lock_write();
+        let expired_sessions = conn
+            .execute(
+                "DELETE FROM sessions WHERE created_at < ?1",
+                params![session_cutoff],
+            )
+            .unwrap_or(0);
+        let abandoned_guests = conn
+            .execute(
+                "DELETE FROM players
+                 WHERE sync_hash IS NULL
+                   AND total_runs = 0
+                   AND created_at < ?1
+                   AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.player_id = players.id)",
+                params![guest_cutoff],
+            )
+            .unwrap_or(0);
+        (expired_sessions, abandoned_guests)
     }
 
     pub fn delete_session(&self, raw_token: &str) {
@@ -1316,21 +1381,43 @@ impl Db {
         if nickname.is_some() || active_badge_id.is_some() {
             self.invalidate_event_claims_cache();
         }
-        if active_badge_id.is_some() {
+        if nickname.is_some() || active_cat_id.is_some() || active_badge_id.is_some() {
             self.invalidate_leaderboard_cache();
         }
         Ok(())
     }
 
-    pub fn generate_sync_code(&self, player_id: &str) -> Result<String, &'static str> {
+    pub fn generate_sync_code(
+        &self,
+        player_id: &str,
+        keep_token: Option<&str>,
+    ) -> Result<String, &'static str> {
         let code = gen_sync_code();
         let hash = sha256_hex(&code);
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        conn.execute(
-            "UPDATE players SET sync_hash = ?1, sync_code = ?2 WHERE id = ?3",
+        let mut conn = self.lock_write();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+        tx.execute(
+            "UPDATE players SET sync_hash = ?1, sync_code = ?2, auth_epoch = auth_epoch + 1 WHERE id = ?3",
             params![hash, code, player_id],
         )
         .map_err(|_| "failed to save sync code")?;
+        if let Some(tok) = keep_token {
+            let keep_hash = sha256_hex(tok);
+            tx.execute(
+                "DELETE FROM sessions WHERE player_id = ?1 AND token_hash != ?2",
+                params![player_id, keep_hash],
+            )
+            .map_err(|_| "failed to revoke other sessions")?;
+        } else {
+            tx.execute(
+                "DELETE FROM sessions WHERE player_id = ?1",
+                params![player_id],
+            )
+            .map_err(|_| "failed to revoke sessions")?;
+        }
+        tx.commit().map_err(|_| "db commit failed")?;
         Ok(code)
     }
 
@@ -1487,7 +1574,7 @@ impl Db {
                  WHERE player_id = ?1
                    AND (?2 = 0 OR duration_secs = ?2)
                    AND (?3 = '' OR source = ?3)
-                 ORDER BY id DESC
+                 ORDER BY created_at DESC, id DESC
                  LIMIT 100",
             )
             .map_err(|_| "stats query failed")?;
@@ -1555,11 +1642,13 @@ impl Db {
     }
 
     pub fn list_events(&self, viewer_id: Option<&str>, include_is_you: bool) -> Vec<EventStatus> {
-        let cached = self
-            .event_claims_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let (gen, cached) = {
+            let g = self
+                .event_claims_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            (g.0, g.1.clone())
+        };
         let claims = match cached {
             Some(c) => c,
             None => {
@@ -1567,10 +1656,13 @@ impl Db {
                     let conn = self.lock_read();
                     load_event_claims(&conn)
                 };
-                *self
+                let mut g = self
                     .event_claims_cache
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = Some(loaded.clone());
+                    .unwrap_or_else(|e| e.into_inner());
+                if g.0 == gen {
+                    g.1 = Some(loaded.clone());
+                }
                 loaded
             }
         };
@@ -1661,6 +1753,24 @@ impl Db {
         let mut total_refund: u32 = 0;
         let mut event_race_loss: Option<EventRaceLoss> = None;
 
+        // Preload player's current cat counts once so a 100x pull batches non-event upserts.
+        let mut owned_counts: HashMap<String, u32> = HashMap::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT cat_id, count FROM player_cats WHERE player_id = ?1")
+                .map_err(|_| "db query failed")?;
+            for row in stmt
+                .query_map(params![player_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+                })
+                .map_err(|_| "db query failed")?
+                .flatten()
+            {
+                owned_counts.insert(row.0, row.1);
+            }
+        }
+        let mut std_writes: HashMap<&'static str, (u32, bool)> = HashMap::new();
+
         for cat in rolled {
             if cat.rarity == Rarity::Event {
                 let ev = eligible_event.expect("event rolled without eligible event").0;
@@ -1735,31 +1845,19 @@ impl Db {
                 continue;
             }
 
-            let existing: Option<u32> = tx
-                .query_row(
-                    "SELECT count FROM player_cats WHERE player_id = ?1 AND cat_id = ?2",
-                    params![player_id, cat.id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|_| "db query failed")?;
-
-            let (is_new, refund) = if let Some(prev) = existing {
-                tx.execute(
-                    "UPDATE player_cats SET count = ?1 WHERE player_id = ?2 AND cat_id = ?3",
-                    params![prev.saturating_add(1), player_id, cat.id],
-                )
-                .map_err(|_| "db update failed")?;
+            let (is_new, refund) = if let Some(prev) = owned_counts.get_mut(cat.id) {
+                *prev = prev.saturating_add(1);
+                let next = *prev;
+                std_writes
+                    .entry(cat.id)
+                    .and_modify(|e| e.0 = next)
+                    .or_insert((next, false));
                 let r = cat.rarity.dupe_refund();
                 total_refund = total_refund.saturating_add(r);
                 (false, r)
             } else {
-                tx.execute(
-                    "INSERT INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
-                     VALUES (?1, ?2, 1, 0, ?3)",
-                    params![player_id, cat.id, now],
-                )
-                .map_err(|_| "db insert failed")?;
+                owned_counts.insert(cat.id.to_string(), 1);
+                std_writes.insert(cat.id, (1, true));
                 (true, 0)
             };
 
@@ -1771,6 +1869,23 @@ impl Db {
                 refund_points: refund,
                 event_race_lost: false,
             });
+        }
+
+        for (cat_id, (final_count, is_insert)) in std_writes {
+            if is_insert {
+                tx.execute(
+                    "INSERT INTO player_cats (player_id, cat_id, count, in_house, discovered_at)
+                     VALUES (?1, ?2, ?3, 0, ?4)",
+                    params![player_id, cat_id, final_count, now],
+                )
+                .map_err(|_| "db insert failed")?;
+            } else {
+                tx.execute(
+                    "UPDATE player_cats SET count = ?1 WHERE player_id = ?2 AND cat_id = ?3",
+                    params![final_count, player_id, cat_id],
+                )
+                .map_err(|_| "db update failed")?;
+            }
         }
 
         let new_points = (points - cost).saturating_add(total_refund);
@@ -1835,64 +1950,78 @@ impl Db {
     }
 
     pub fn set_house_cats(&self, player_id: &str, cat_ids: &[String]) -> Result<u32, &'static str> {
-        let mut unique = HashSet::new();
+        let max_capacity = catalog::HOUSE_TIERS
+            .iter()
+            .map(|t| t.capacity)
+            .max()
+            .unwrap_or(10);
+        if cat_ids.len() > max_capacity {
+            return Err("exceeds house cat capacity");
+        }
+        let mut unique = HashSet::with_capacity(cat_ids.len());
         for id in cat_ids {
             if !unique.insert(id.as_str()) {
                 return Err("duplicate cat_id in request");
             }
         }
 
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| "db transaction failed")?;
+        let house_tier: u8 = {
+            let mut conn = self.lock_write();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|_| "db transaction failed")?;
 
-        let house_tier: u8 = tx
-            .query_row(
-                "SELECT house_tier FROM players WHERE id = ?1",
-                params![player_id],
-                |r| r.get(0),
-            )
-            .map_err(|_| "player not found")?;
-        let tier_def = catalog::find_house_tier(house_tier).ok_or("invalid house tier")?;
-        if cat_ids.len() > tier_def.capacity {
-            return Err("exceeds house cat capacity");
-        }
+            let house_tier: u8 = tx
+                .query_row(
+                    "SELECT house_tier FROM players WHERE id = ?1",
+                    params![player_id],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "player not found")?;
+            let tier_def = catalog::find_house_tier(house_tier).ok_or("invalid house tier")?;
+            if cat_ids.len() > tier_def.capacity {
+                return Err("exceeds house cat capacity");
+            }
 
-        let mut owned_set = HashSet::new();
-        {
-            let mut stmt = tx
-                .prepare("SELECT cat_id FROM player_cats WHERE player_id = ?1")
-                .map_err(|_| "db query failed")?;
-            for id in stmt
-                .query_map(params![player_id], |r| r.get::<_, String>(0))
-                .map_err(|_| "db query failed")?
-                .flatten()
+            let mut owned_set = HashSet::new();
             {
-                owned_set.insert(id);
+                let mut stmt = tx
+                    .prepare("SELECT cat_id FROM player_cats WHERE player_id = ?1")
+                    .map_err(|_| "db query failed")?;
+                for id in stmt
+                    .query_map(params![player_id], |r| r.get::<_, String>(0))
+                    .map_err(|_| "db query failed")?
+                    .flatten()
+                {
+                    owned_set.insert(id);
+                }
             }
-        }
-        for id in cat_ids {
-            if !owned_set.contains(id) {
-                return Err("cat not owned");
+            for id in cat_ids {
+                if !owned_set.contains(id) {
+                    return Err("cat not owned");
+                }
             }
-        }
 
-        tx.execute(
-            "UPDATE player_cats SET in_house = 0 WHERE player_id = ?1",
-            params![player_id],
-        )
-        .map_err(|_| "db update failed")?;
-        for id in cat_ids {
             tx.execute(
-                "UPDATE player_cats SET in_house = 1 WHERE player_id = ?1 AND cat_id = ?2",
-                params![player_id, id],
+                "UPDATE player_cats SET in_house = 0 WHERE player_id = ?1",
+                params![player_id],
             )
             .map_err(|_| "db update failed")?;
-        }
-        tx.commit().map_err(|_| "db commit failed")?;
+            for id in cat_ids {
+                tx.execute(
+                    "UPDATE player_cats SET in_house = 1 WHERE player_id = ?1 AND cat_id = ?2",
+                    params![player_id, id],
+                )
+                .map_err(|_| "db update failed")?;
+            }
+            tx.commit().map_err(|_| "db commit failed")?;
+            house_tier
+        };
 
-        let run_counts = cat_run_counts(&conn, player_id);
+        let run_counts = {
+            let rconn = self.lock_read();
+            cat_run_counts(&rconn, player_id)
+        };
         let dummy: Vec<OwnedCat> = cat_ids
             .iter()
             .map(|id| {
@@ -2192,6 +2321,7 @@ impl Db {
         .map_err(|_| "db update failed")?;
 
         tx.commit().map_err(|_| "db commit failed")?;
+        self.invalidate_leaderboard_cache();
         Ok(())
     }
 
@@ -2332,7 +2462,7 @@ impl Db {
         let mut data: PlayerBackupData = conn
             .query_row(
                 "SELECT nickname, active_cat_id, active_badge_id, points, house_tier, wall_theme, floor_theme,
-                        streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at
+                        streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at, auth_epoch
                  FROM players WHERE id = ?1",
                 params![player_id],
                 |r| {
@@ -2352,6 +2482,7 @@ impl Db {
                         total_runs: r.get(10)?,
                         best_wpm: r.get(11)?,
                         created_at: r.get(12)?,
+                        auth_epoch: r.get(13)?,
                         cats: Vec::new(),
                         owned_accessories: Vec::new(),
                         story_progress: Vec::new(),
@@ -2470,6 +2601,7 @@ impl Db {
             runs.reverse();
             data.runs = runs;
         }
+        drop(conn);
 
         let nickname = data.nickname.clone();
         let payload = serde_json::to_string(&data).map_err(|_| "backup serialization failed")?;
@@ -2510,25 +2642,27 @@ impl Db {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "db transaction failed")?;
 
-        let exists: bool = tx
+        let live_epoch: Option<u32> = tx
             .query_row(
-                "SELECT 1 FROM players WHERE id = ?1",
+                "SELECT auth_epoch FROM players WHERE id = ?1",
                 params![data.player_id],
-                |_| Ok(true),
+                |r| r.get(0),
             )
             .optional()
-            .map_err(|_| "db query failed")?
-            .unwrap_or(false);
+            .map_err(|_| "db query failed")?;
 
-        let mode = if exists {
+        let mode = if let Some(current_epoch) = live_epoch {
+            if data.auth_epoch < current_epoch {
+                return Err("backup has been revoked; export a fresh backup or use your latest sync code");
+            }
             RestoreMode::Relinked
         } else {
             let clean_nick = sanitize_nickname(&data.nickname);
             tx.execute(
                 "INSERT INTO players (
                     id, nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
-                    streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at, auth_epoch
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     data.player_id,
                     clean_nick,
@@ -2543,6 +2677,7 @@ impl Db {
                     data.total_runs,
                     data.best_wpm,
                     data.created_at,
+                    data.auth_epoch,
                 ],
             )
             .map_err(|_| "failed to restore player")?;
@@ -2784,14 +2919,42 @@ impl Db {
             let viewer_row = match (viewer_id, in_top) {
                 (_, Some(found)) => Some(found),
                 (Some(vid), None) => {
-                    let conn = self.lock_read();
-                    query_leaderboard_rows(&conn, norm_metric, cutoff, Some(vid), false)?
-                        .into_iter()
-                        .next()
-                        .map(|(_, mut e)| {
-                            e.is_you = true;
-                            e
-                        })
+                    let vkey = (cache_key, vid.to_string());
+                    let cached_v = if !ttl.is_zero() {
+                        let vc = self.viewer_rank_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        vc.get(&vkey)
+                            .filter(|c| now.saturating_duration_since(c.fetched_at) < ttl)
+                            .map(|c| c.entry.clone())
+                    } else {
+                        None
+                    };
+                    match cached_v {
+                        Some(entry) => entry,
+                        None => {
+                            let entry = {
+                                let conn = self.lock_read();
+                                query_viewer_leaderboard_row(&conn, norm_metric, cutoff, vid)?
+                            };
+                            if !ttl.is_zero() {
+                                let mut vc =
+                                    self.viewer_rank_cache.lock().unwrap_or_else(|e| e.into_inner());
+                                if vc.len() >= VIEWER_RANK_CACHE_MAX {
+                                    vc.retain(|_, v| now.saturating_duration_since(v.fetched_at) < ttl);
+                                    if vc.len() >= VIEWER_RANK_CACHE_MAX {
+                                        vc.clear();
+                                    }
+                                }
+                                vc.insert(
+                                    vkey,
+                                    CachedViewerRank {
+                                        fetched_at: now,
+                                        entry: entry.clone(),
+                                    },
+                                );
+                            }
+                            entry
+                        }
+                    }
                 }
                 (None, None) => None,
             };
@@ -2799,7 +2962,7 @@ impl Db {
         } else {
             let rows = {
                 let conn = self.lock_read();
-                query_leaderboard_rows(&conn, norm_metric, cutoff, viewer_id, true)?
+                query_leaderboard_rows(&conn, norm_metric, cutoff, viewer_id)?
             };
             let mut top = Vec::with_capacity(rows.len().min(50));
             let mut found_me = None;
@@ -2857,14 +3020,215 @@ impl Db {
     }
 }
 
+fn wpm_mode_tag(dur: u16, mode: Option<&str>) -> &'static str {
+    match (dur, mode) {
+        (0, Some("quote")) => "quote",
+        (0, Some("duel")) => "duel",
+        (0, Some("train")) => "train",
+        (0, _) => "story",
+        (60, _) => "1m",
+        _ => "30s",
+    }
+}
+
+fn spent_secondary(tx_cnt: u64) -> String {
+    if tx_cnt == 1 {
+        "1 purchase".to_string()
+    } else {
+        format!("{tx_cnt} purchases")
+    }
+}
+
+fn query_viewer_leaderboard_row(
+    conn: &Connection,
+    norm_metric: &str,
+    cutoff: i64,
+    viewer_id: &str,
+) -> Result<Option<LeaderboardEntry>, &'static str> {
+    match norm_metric {
+        "wpm" => {
+            let viewer = conn
+                .query_row(
+                    "SELECT r.net_wpm, r.accuracy, r.duration_secs, r.mode, r.created_at,
+                            p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id, p.active_badge_id
+                     FROM run_history r
+                     JOIN players p ON p.id = r.player_id
+                     LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                     WHERE r.player_id = ?1 AND r.net_wpm > 0 AND r.accuracy >= 50.0 AND r.created_at >= ?2
+                     ORDER BY r.net_wpm DESC, r.accuracy DESC, r.created_at ASC, r.id ASC
+                     LIMIT 1",
+                    params![viewer_id, cutoff],
+                    |r| {
+                        Ok((
+                            r.get::<_, u64>(0)?,
+                            r.get::<_, f64>(1)?,
+                            r.get::<_, u16>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, i64>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, String>(6)?,
+                            r.get::<_, Option<String>>(7)?,
+                            r.get::<_, Option<String>>(8)?,
+                            r.get::<_, Option<String>>(9)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|_| "leaderboard query failed")?;
+            let Some((wpm, acc, dur, mode, created_at, nickname, active_cat_id, hat_id, necklace_id, active_badge_id)) = viewer else {
+                return Ok(None);
+            };
+            let rank: u32 = conn
+                .query_row(
+                    "SELECT COUNT(DISTINCT player_id) + 1
+                     FROM run_history
+                     WHERE created_at >= ?1 AND net_wpm > 0 AND accuracy >= 50.0 AND player_id != ?2
+                       AND (
+                           net_wpm > ?3
+                           OR (net_wpm = ?3 AND accuracy > ?4)
+                           OR (net_wpm = ?3 AND accuracy = ?4 AND created_at < ?5)
+                           OR (net_wpm = ?3 AND accuracy = ?4 AND created_at = ?5 AND player_id < ?2)
+                       )",
+                    params![cutoff, viewer_id, wpm, acc, created_at],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            let tag = wpm_mode_tag(dur, mode.as_deref());
+            Ok(Some(LeaderboardEntry {
+                rank,
+                nickname,
+                active_cat_id,
+                active_badge_id,
+                hat_id,
+                necklace_id,
+                value: wpm,
+                secondary: format!("{acc:.1}% acc · {tag}"),
+                is_you: true,
+            }))
+        }
+        "tests" => {
+            let viewer = conn
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(AVG(r.net_wpm), 0.0), MIN(r.created_at),
+                            p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id, p.active_badge_id
+                     FROM run_history r
+                     JOIN players p ON p.id = r.player_id
+                     LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                     WHERE r.player_id = ?1 AND r.created_at >= ?2
+                     GROUP BY r.player_id",
+                    params![viewer_id, cutoff],
+                    |r| {
+                        Ok((
+                            r.get::<_, u64>(0)?,
+                            r.get::<_, f64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, Option<String>>(6)?,
+                            r.get::<_, Option<String>>(7)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|_| "leaderboard query failed")?;
+            let Some((cnt, avg_wpm, first_at, nickname, active_cat_id, hat_id, necklace_id, active_badge_id)) = viewer else {
+                return Ok(None);
+            };
+            let rank: u32 = conn
+                .query_row(
+                    "SELECT COUNT(*) + 1 FROM (
+                         SELECT player_id
+                         FROM run_history
+                         WHERE created_at >= ?1 AND player_id != ?2
+                         GROUP BY player_id
+                         HAVING COUNT(*) > ?3
+                            OR (COUNT(*) = ?3 AND COALESCE(AVG(net_wpm), 0.0) > ?4)
+                            OR (COUNT(*) = ?3 AND COALESCE(AVG(net_wpm), 0.0) = ?4 AND MIN(created_at) < ?5)
+                            OR (COUNT(*) = ?3 AND COALESCE(AVG(net_wpm), 0.0) = ?4 AND MIN(created_at) = ?5 AND player_id < ?2)
+                     )",
+                    params![cutoff, viewer_id, cnt, avg_wpm, first_at],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            Ok(Some(LeaderboardEntry {
+                rank,
+                nickname,
+                active_cat_id,
+                active_badge_id,
+                hat_id,
+                necklace_id,
+                value: cnt,
+                secondary: format!("avg {avg_wpm:.1} wpm"),
+                is_you: true,
+            }))
+        }
+        _ => {
+            let viewer = conn
+                .query_row(
+                    "SELECT SUM(s.amount), COUNT(*), MIN(s.created_at),
+                            p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id, p.active_badge_id
+                     FROM point_spends s
+                     JOIN players p ON p.id = s.player_id
+                     LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
+                     WHERE s.player_id = ?1 AND s.created_at >= ?2
+                     GROUP BY s.player_id",
+                    params![viewer_id, cutoff],
+                    |r| {
+                        Ok((
+                            r.get::<_, u64>(0)?,
+                            r.get::<_, u64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, Option<String>>(6)?,
+                            r.get::<_, Option<String>>(7)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|_| "leaderboard query failed")?;
+            let Some((spent, tx_cnt, first_at, nickname, active_cat_id, hat_id, necklace_id, active_badge_id)) = viewer else {
+                return Ok(None);
+            };
+            let rank: u32 = conn
+                .query_row(
+                    "SELECT COUNT(*) + 1 FROM (
+                         SELECT player_id
+                         FROM point_spends
+                         WHERE created_at >= ?1 AND player_id != ?2
+                         GROUP BY player_id
+                         HAVING SUM(amount) > ?3
+                            OR (SUM(amount) = ?3 AND COUNT(*) > ?4)
+                            OR (SUM(amount) = ?3 AND COUNT(*) = ?4 AND MIN(created_at) < ?5)
+                            OR (SUM(amount) = ?3 AND COUNT(*) = ?4 AND MIN(created_at) = ?5 AND player_id < ?2)
+                     )",
+                    params![cutoff, viewer_id, spent, tx_cnt, first_at],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            Ok(Some(LeaderboardEntry {
+                rank,
+                nickname,
+                active_cat_id,
+                active_badge_id,
+                hat_id,
+                necklace_id,
+                value: spent,
+                secondary: spent_secondary(tx_cnt),
+                is_you: true,
+            }))
+        }
+    }
+}
+
 fn query_leaderboard_rows(
     conn: &Connection,
     norm_metric: &str,
     cutoff: i64,
     viewer_id: Option<&str>,
-    include_top: bool,
 ) -> Result<Vec<(String, LeaderboardEntry)>, &'static str> {
-    let top_flag: i64 = if include_top { 1 } else { 0 };
     match norm_metric {
         "wpm" => {
             let mut stmt = conn
@@ -2881,7 +3245,7 @@ fn query_leaderboard_rows(
                      ranked AS (
                          SELECT b.player_id, b.net_wpm, b.accuracy, b.duration_secs, b.mode,
                                 ROW_NUMBER() OVER (
-                                    ORDER BY b.net_wpm DESC, b.accuracy DESC, b.created_at ASC
+                                    ORDER BY b.net_wpm DESC, b.accuracy DESC, b.created_at ASC, b.player_id ASC
                                 ) AS pos
                          FROM best_runs b
                          WHERE b.rn = 1
@@ -2891,24 +3255,17 @@ fn query_leaderboard_rows(
                      FROM ranked r
                      JOIN players p ON p.id = r.player_id
                      LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
-                     WHERE (?3 = 1 AND r.pos <= 50) OR (?2 IS NOT NULL AND r.player_id = ?2)
+                     WHERE r.pos <= 50 OR (?2 IS NOT NULL AND r.player_id = ?2)
                      ORDER BY r.pos ASC",
                 )
                 .map_err(|_| "leaderboard query failed")?;
             let rows = stmt
-                .query_map(params![cutoff, viewer_id, top_flag], |r| {
+                .query_map(params![cutoff, viewer_id], |r| {
                     let wpm: u64 = r.get(6)?;
                     let acc: f64 = r.get(7)?;
                     let dur: u16 = r.get(8)?;
                     let mode: Option<String> = r.get(9)?;
-                    let tag = match (dur, mode.as_deref()) {
-                        (0, Some("quote")) => "quote",
-                        (0, Some("duel")) => "duel",
-                        (0, Some("train")) => "train",
-                        (0, _) => "story",
-                        (60, _) => "1m",
-                        _ => "30s",
-                    };
+                    let tag = wpm_mode_tag(dur, mode.as_deref());
                     Ok((
                         r.get::<_, String>(1)?,
                         LeaderboardEntry {
@@ -2941,7 +3298,7 @@ fn query_leaderboard_rows(
                      ),
                      ranked AS (
                          SELECT player_id, cnt, avg_wpm,
-                                ROW_NUMBER() OVER (ORDER BY cnt DESC, avg_wpm DESC, first_at ASC) AS pos
+                                ROW_NUMBER() OVER (ORDER BY cnt DESC, avg_wpm DESC, first_at ASC, player_id ASC) AS pos
                          FROM agg
                      )
                      SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
@@ -2949,12 +3306,12 @@ fn query_leaderboard_rows(
                      FROM ranked r
                      JOIN players p ON p.id = r.player_id
                      LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
-                     WHERE (?3 = 1 AND r.pos <= 50) OR (?2 IS NOT NULL AND r.player_id = ?2)
+                     WHERE r.pos <= 50 OR (?2 IS NOT NULL AND r.player_id = ?2)
                      ORDER BY r.pos ASC",
                 )
                 .map_err(|_| "leaderboard query failed")?;
             let rows = stmt
-                .query_map(params![cutoff, viewer_id, top_flag], |r| {
+                .query_map(params![cutoff, viewer_id], |r| {
                     let cnt: u64 = r.get(6)?;
                     let avg_wpm: f64 = r.get(7)?;
                     Ok((
@@ -2989,7 +3346,7 @@ fn query_leaderboard_rows(
                      ),
                      ranked AS (
                          SELECT player_id, total_spent, tx_cnt,
-                                ROW_NUMBER() OVER (ORDER BY total_spent DESC, tx_cnt DESC, first_at ASC) AS pos
+                                ROW_NUMBER() OVER (ORDER BY total_spent DESC, tx_cnt DESC, first_at ASC, player_id ASC) AS pos
                          FROM agg
                      )
                      SELECT r.pos, r.player_id, p.nickname, p.active_cat_id, pc.hat_id, pc.necklace_id,
@@ -2997,19 +3354,14 @@ fn query_leaderboard_rows(
                      FROM ranked r
                      JOIN players p ON p.id = r.player_id
                      LEFT JOIN player_cats pc ON pc.player_id = p.id AND pc.cat_id = p.active_cat_id
-                     WHERE (?3 = 1 AND r.pos <= 50) OR (?2 IS NOT NULL AND r.player_id = ?2)
+                     WHERE r.pos <= 50 OR (?2 IS NOT NULL AND r.player_id = ?2)
                      ORDER BY r.pos ASC",
                 )
                 .map_err(|_| "leaderboard query failed")?;
             let rows = stmt
-                .query_map(params![cutoff, viewer_id, top_flag], |r| {
+                .query_map(params![cutoff, viewer_id], |r| {
                     let spent: u64 = r.get(6)?;
                     let tx_cnt: u64 = r.get(7)?;
-                    let sec = if tx_cnt == 1 {
-                        "1 purchase".to_string()
-                    } else {
-                        format!("{tx_cnt} purchases")
-                    };
                     Ok((
                         r.get::<_, String>(1)?,
                         LeaderboardEntry {
@@ -3020,7 +3372,7 @@ fn query_leaderboard_rows(
                             hat_id: r.get(4)?,
                             necklace_id: r.get(5)?,
                             value: spent,
-                            secondary: sec,
+                            secondary: spent_secondary(tx_cnt),
                             is_you: false,
                         },
                     ))
@@ -3579,7 +3931,7 @@ mod tests {
         assert_eq!(prof.placements.len(), 2);
 
         // Generate 16-char sync code and link a second device without invalidating session 1
-        let code = db.generate_sync_code(&pid).unwrap();
+        let code = db.generate_sync_code(&pid, Some(&tok1)).unwrap();
         assert!(code.starts_with("NEKO-"));
         assert_eq!(code.len(), 24); // NEKO-XXXX-XXXX-XXXX-XXXX
         assert_eq!(
@@ -4185,7 +4537,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "wal");
             assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
             assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
-            assert_eq!(ver, 2, "user_version should mark legacy migrations done");
+            assert_eq!(ver, 3, "user_version should mark legacy migrations done");
         }
 
         // Writer commit is immediately visible through read_conn
@@ -4287,13 +4639,14 @@ mod tests {
         assert_eq!(me.value, 101);
         assert!(me.is_you);
 
-        // Cached board serves top 50 without picking up new #1 within TTL, while keeping is_you per viewer
+        // Cached board serves top 50 without picking up new #1 run within TTL, while keeping is_you per viewer
+        let (fast, _) = db.create_guest().unwrap();
+        db.update_profile(&fast, Some("Rocket"), None).unwrap();
+
         let ttl = std::time::Duration::from_secs(15);
         let c1 = db.get_leaderboard_cached("wpm", "all", Some(&pids[0]), today, ttl).unwrap();
         assert!(c1.entries[0].is_you);
 
-        let (fast, _) = db.create_guest().unwrap();
-        db.update_profile(&fast, Some("Rocket"), None).unwrap();
         db.credit_run_reward(&fast, 50, log("solo", 30, 220, 100.0), today)
             .unwrap();
 
@@ -4319,7 +4672,7 @@ mod tests {
 
         // Populate cache while unclaimed
         assert!(db.list_events(None, false).iter().find(|e| e.id == "xmas-2026").unwrap().claimed_by.is_none());
-        assert!(db.event_claims_cache.lock().unwrap().is_some());
+        assert!(db.event_claims_cache.lock().unwrap().1.is_some());
 
         // Claim invalidates cache
         let mut rng = StdRng::seed_from_u64(42);
@@ -4378,25 +4731,36 @@ mod tests {
         .unwrap();
         Db::init_schema(&conn).unwrap();
         let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(ver, 2);
-        let has_col: bool = conn
+        assert_eq!(ver, 3);
+        let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(players)")
             .unwrap()
             .query_map([], |r| r.get::<_, String>(1))
             .unwrap()
             .flatten()
-            .any(|c| c == "active_badge_id");
-        assert!(has_col);
-        let has_idx: bool = conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_point_spends_player'",
-                [],
+            .collect();
+        assert!(cols.iter().any(|c| c == "active_badge_id"));
+        assert!(cols.iter().any(|c| c == "auth_epoch"));
+        let has_index = |name: &str| -> bool {
+            conn.query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                params![name],
                 |_| Ok(true),
             )
             .optional()
             .unwrap()
-            .unwrap_or(false);
-        assert!(has_idx);
+            .unwrap_or(false)
+        };
+        assert!(!has_index("idx_point_spends_player"));
+        for idx in [
+            "idx_point_spends_player_amt",
+            "idx_run_history_player_cat",
+            "idx_sessions_created_at",
+            "idx_paw_mail_unread",
+            "idx_point_gift_ledger_day",
+        ] {
+            assert!(has_index(idx), "missing v3 index {idx}");
+        }
     }
 
     #[test]
@@ -4608,5 +4972,124 @@ mod tests {
         assert_eq!(res.total_points, u32::MAX);
         db.record_story_clear(&p2, 1, 3, 90, 500, None).unwrap();
         assert_eq!(db.get_profile(&p2, utc_days_now()).unwrap().points, u32::MAX);
+    }
+
+    #[test]
+    fn session_ttl_guest_gc_and_sync_rotation_revoke_other_sessions_and_stale_backups() {
+        let db = Db::open_in_memory().unwrap();
+        let secret = BackupSecret::from_bytes(b"s10-test-secret-0123456789abcdef".to_vec());
+        let (pid, tok1) = db.create_guest().unwrap();
+
+        // Pre-v3 / pre-rotation backup (auth_epoch = 0) works before rotation
+        let (old_backup, _) = db.export_signed_backup(&pid, &secret).unwrap();
+        let (_, tok_relink_ok, mode0) = db.restore_signed_backup(&old_backup, &secret, None).unwrap();
+        assert_eq!(mode0, RestoreMode::Relinked);
+        assert_eq!(db.resolve_session(&tok_relink_ok).as_deref(), Some(pid.as_str()));
+
+        // Generating/rotating sync code from tok1 bumps auth_epoch and revokes other sessions
+        let code1 = db.generate_sync_code(&pid, Some(&tok1)).unwrap();
+        assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
+        assert!(db.resolve_session(&tok_relink_ok).is_none());
+
+        // Linking a second device keeps both devices active without bumping auth_epoch
+        let (_, tok2) = db.link_sync_code(&code1, None).unwrap();
+        assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
+        assert_eq!(db.resolve_session(&tok2).as_deref(), Some(pid.as_str()));
+
+        // Old backup (epoch 0) is rejected on Relinked now that live auth_epoch == 1
+        assert_eq!(
+            db.restore_signed_backup(&old_backup, &secret, None).unwrap_err(),
+            "backup has been revoked; export a fresh backup or use your latest sync code"
+        );
+
+        // Fresh backup (epoch 1) succeeds on Relinked and survives disaster restore with epoch 1
+        let (fresh_backup, _) = db.export_signed_backup(&pid, &secret).unwrap();
+        let (_, tok_fresh, mode1) = db.restore_signed_backup(&fresh_backup, &secret, None).unwrap();
+        assert_eq!(mode1, RestoreMode::Relinked);
+        assert_eq!(db.resolve_session(&tok_fresh).as_deref(), Some(pid.as_str()));
+
+        // Rotating again from tok1 revokes tok2 and tok_fresh while keeping tok1
+        let _code2 = db.generate_sync_code(&pid, Some(&tok1)).unwrap();
+        assert_eq!(db.resolve_session(&tok1).as_deref(), Some(pid.as_str()));
+        assert!(db.resolve_session(&tok2).is_none());
+        assert!(db.resolve_session(&tok_fresh).is_none());
+        assert!(db.restore_signed_backup(&fresh_backup, &secret, None).is_err());
+
+        // Disaster restore onto an empty DB restores auth_epoch = 1
+        let db2 = Db::open_in_memory().unwrap();
+        let (_, _, mode_r) = db2.restore_signed_backup(&fresh_backup, &secret, None).unwrap();
+        assert_eq!(mode_r, RestoreMode::Restored);
+        assert!(db2.restore_signed_backup(&old_backup, &secret, None).is_err());
+
+        // Session TTL enforcement and expired session + abandoned zero-run guest GC
+        let now = unix_secs_now();
+        let (stale_guest, stale_tok) = db.create_guest().unwrap();
+        {
+            let conn = db.lock_write();
+            conn.execute(
+                "UPDATE sessions SET created_at = ?1 WHERE player_id = ?2",
+                params![now - SESSION_TTL_SECS - 10, stale_guest],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE players SET created_at = ?1 WHERE id = ?2",
+                params![now - GUEST_GC_AGE_SECS - 10, stale_guest],
+            )
+            .unwrap();
+        }
+        assert!(db.resolve_session_at(&stale_tok, now).is_none());
+        let (purged_sessions, purged_guests) = db.purge_expired_sessions_and_guests(now);
+        assert_eq!(purged_sessions, 1);
+        assert_eq!(purged_guests, 1);
+        assert!(db.get_profile(&stale_guest, utc_days_now()).is_err());
+        assert!(db.get_profile(&pid, utc_days_now()).is_ok());
+    }
+
+    #[test]
+    fn outside_top_50_viewer_rank_matches_full_query_caches_and_invalidates_on_profile_edits() {
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let ttl = Duration::from_secs(60);
+        let mut pids = Vec::new();
+        for i in 0..55u32 {
+            let (pid, _) = db.create_guest().unwrap();
+            db.update_profile(&pid, Some(&format!("P{i:02}")), None).unwrap();
+            db.credit_run_reward(&pid, 50, log("solo", 30, 150 - i, 98.0), today).unwrap();
+            if i < 53 {
+                let conn = db.lock_write();
+                conn.execute(
+                    "INSERT INTO point_spends (player_id, amount, reason, created_at) VALUES (?1, ?2, 'gacha', ?3)",
+                    params![pid, (60 - i) * 100, today * 86_400 + i as i64],
+                )
+                .unwrap();
+            }
+            pids.push(pid);
+        }
+        let (unranked_pid, _) = db.create_guest().unwrap();
+
+        // Warm top-50 cache, then query outside-top-50 viewer on cached path for all 3 metrics
+        for metric in ["wpm", "tests", "spent"] {
+            let uncached = db.get_leaderboard(metric, "all", Some(&pids[52]), today).unwrap();
+            let _warm = db.get_leaderboard_cached(metric, "all", Some(&pids[0]), today, ttl).unwrap();
+            let cached_v = db.get_leaderboard_cached(metric, "all", Some(&pids[52]), today, ttl).unwrap();
+            assert_eq!(cached_v.me.as_ref().map(|e| e.rank), uncached.me.as_ref().map(|e| e.rank), "metric {metric}");
+            assert_eq!(cached_v.me.as_ref().map(|e| e.value), uncached.me.as_ref().map(|e| e.value), "metric {metric}");
+            let none_v = db.get_leaderboard_cached(metric, "all", Some(&unranked_pid), today, ttl).unwrap();
+            assert!(none_v.me.is_none(), "unranked viewer should be None for {metric}");
+        }
+
+        // Nickname and outfit updates invalidate leaderboard + viewer_rank caches
+        assert!(!db.viewer_rank_cache.lock().unwrap().is_empty());
+        db.update_profile(&pids[0], Some("TopRenamed"), None).unwrap();
+        assert!(db.leaderboard_cache.lock().unwrap().is_empty());
+        assert!(db.viewer_rank_cache.lock().unwrap().is_empty());
+        let after_nick = db.get_leaderboard_cached("wpm", "all", Some(&pids[0]), today, ttl).unwrap();
+        assert_eq!(after_nick.entries[0].nickname, "TopRenamed");
+
+        db.buy_accessory(&pids[0], "beanie").unwrap();
+        db.set_cat_outfit(&pids[0], "mochi", Some("beanie"), None).unwrap();
+        assert!(db.leaderboard_cache.lock().unwrap().is_empty());
+        let after_hat = db.get_leaderboard_cached("wpm", "all", Some(&pids[0]), today, ttl).unwrap();
+        assert_eq!(after_hat.entries[0].hat_id.as_deref(), Some("beanie"));
     }
 }

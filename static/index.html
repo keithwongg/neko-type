@@ -72,7 +72,7 @@
         </button>
         <div class="topbar-meta">
           <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile"><svg class="ui-icon ui-icon-streak" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 1.2c2.7 2.5 4.5 5 4.5 8.1a5.3 5.3 0 1 1-10.6 0c0-1.9.8-3.5 2-4.9.1 1.1.7 1.9 1.6 2.1-.2-2.1.8-4 2.5-5.3Z" fill="currentColor" stroke="none"/><path d="M8.2 6.8c1.3 1.3 2.2 2.5 2.2 4a2.4 2.4 0 1 1-4.8 0c0-1 .5-1.9 1.3-2.6.1.5.4.9.8 1 0-.9.2-1.7.5-2.4Z" fill="#ffffff" fill-opacity="0.55" stroke="none"/><path d="M8 12.9a1.25 1.25 0 0 1-1.25-1.25c0-.65.5-1.25 1.25-2 .75.75 1.25 1.35 1.25 2A1.25 1.25 0 0 1 8 12.9Z" fill="#ffffff" fill-opacity="0.92" stroke="none"/></svg>0d</button>
-          <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance"><svg class="ui-icon ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.7" fill="currentColor" fill-opacity="0.22" stroke-width="1.4"/><path d="M3.6 5.9A4.9 4.9 0 0 1 6.1 3.5" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.05"/><path d="M5.7 11.7V4.3h3.1a2.15 2.15 0 0 1 0 4.3H5.7" stroke-width="1.8"/><path d="M8.1 2.9v10.2" stroke-width="1.25"/></svg>100</button>
+          <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance"><svg class="ui-icon ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.7" fill="currentColor" fill-opacity="0.22" stroke-width="1.4"/><path d="M3.6 5.9A4.9 4.9 0 0 1 6.1 3.5" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.05"/><path d="M5.7 11.7V4.3h3.1a2.15 2.15 0 0 1 0 4.3H5.7" stroke-width="1.8"/><path d="M8.1 2.9v10.2" stroke-width="1.25"/></svg>150</button>
           <button id="btn-toggle-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
           <button id="btn-toggle-dark" type="button" class="meta-pill dark-pill" aria-pressed="false" aria-label="Dark mode" title="Toggle Dark Mode"><span class="ui-icon" data-ui-icon="moon" aria-hidden="true"></span></button>
           <div id="stealth-menu-wrap" class="stealth-menu-wrap">
@@ -182,7 +182,7 @@
                 <button type="button" class="card-info-btn" aria-label="More about Gacha New Cats" aria-expanded="false" aria-controls="landing-tip-gacha" aria-describedby="landing-tip-gacha">
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
                 </button>
-                <p id="landing-tip-gacha" class="landing-card-tip" role="tooltip">Earn Neko Points &amp; daily streaks from every test, roll 28 pixel cats across 4 rarities, track per-cat stats, and dress your favorites in hats &amp; necklaces.</p>
+                <p id="landing-tip-gacha" class="landing-card-tip" role="tooltip">Earn Neko Points &amp; daily streaks from every test, roll 29 pixel cats across 5 rarities (+ seasonal event), track per-cat stats, and dress your favorites in hats &amp; necklaces.</p>
               </div>
             </div>
             <canvas class="landing-card-canvas" data-card-art="gacha" aria-hidden="true"></canvas>
@@ -289,7 +289,7 @@
         <button id="btn-play-multi" type="button" class="mode-hub-card">
           <canvas class="mode-hub-canvas" data-card-art="multi" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Multiplayer</span>
-          <span class="mode-hub-sub">1v1 Cat Duels (5 HP · 4 weapons) or 4-map races with friends &amp; bots</span>
+          <span class="mode-hub-sub">1v1 Cat Duels (5 HP · 4 weapons) or 6-map races with friends &amp; bots</span>
         </button>
       </div>
     </section>
@@ -427,7 +427,7 @@
           <button id="btn-multi-many" type="button" class="mode-hub-card">
             <canvas class="mode-hub-canvas" data-card-art="many" aria-hidden="true"></canvas>
             <span class="mode-hub-title">Many</span>
-            <span class="mode-hub-sub">4-map sprint (Space, Track, Beach, City) · bots at 15s or private QR</span>
+            <span class="mode-hub-sub">6-map sprint (Space, Track, Beach, City, Jungle, Mountain) · bots at 15s or private QR</span>
           </button>
         </div>
         <div class="join-code-row">
@@ -1082,7 +1082,7 @@
             <button id="stats-logout-btn" type="button" class="btn-secondary" hidden>log out</button>
           </div>
           <div id="stats-link-row" class="sync-row">
-            <input id="stats-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" />
+            <input id="stats-link-input" class="text-input sync-input" type="text" maxlength="26" placeholder="NEKO-XXXX-XXXX-XXXX-XXXX" aria-label="Sync code to link another device" />
             <button id="stats-link-btn" type="button" class="btn-secondary">link another device</button>
           </div>
           <div class="sync-row">

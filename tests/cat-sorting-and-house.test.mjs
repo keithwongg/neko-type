@@ -321,6 +321,7 @@ test('house decor panel renders furniture preview canvases and patterned canvas 
   const house = createHouseController({ onProfileRefresh: async () => {} });
   house.setData(catalog, profile);
   house.show();
+  env.getEl('btn-house-edit').click();
 
   const chips = env.getEl('house-decor-tray').children;
   assert.equal(chips.length, 1);

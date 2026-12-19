@@ -60,11 +60,18 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     return profile?.cats?.find((c) => c.cat_id === catId) ?? null;
   }
 
+  let catStatsReqSeq = 0;
+  let wardrobeBusy = false;
+
   async function fetchCatStats() {
+    const seq = ++catStatsReqSeq;
+    const pid = profile?.player_id || '';
     try {
       const res = await fetch('/api/cats/stats');
-      if (!res.ok) return;
-      catStats = await res.json();
+      if (!res.ok || seq !== catStatsReqSeq) return;
+      const next = await res.json();
+      if (seq !== catStatsReqSeq || (profile?.player_id || '') !== pid) return;
+      catStats = next;
       if (active) render();
     } catch { /* ignore */ }
   }
@@ -140,7 +147,9 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     }
   }
 
-  async function saveOutfit(catId, hatId, necklaceId) {
+  async function saveOutfit(catId, hatId, necklaceId, _nested = false) {
+    if (!_nested && wardrobeBusy) return;
+    if (!_nested) wardrobeBusy = true;
     showError('');
     try {
       const res = await fetch('/api/cats/outfit', {
@@ -153,13 +162,17 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       await onProfileRefresh();
     } catch (err) {
       showError(err.message);
+    } finally {
+      if (!_nested) wardrobeBusy = false;
     }
   }
 
   async function buyAndEquipAccessory(catId, acc) {
+    if (wardrobeBusy) return;
     showError('');
     const owned = ownedEntry(catId);
     if (!owned) return;
+    wardrobeBusy = true;
     try {
       const res = await fetch('/api/cats/buy-accessory', {
         method: 'POST',
@@ -170,9 +183,11 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       if (!res.ok) throw new Error(data.error || 'purchase failed');
       const nextHat = acc.slot === 'hat' ? acc.id : owned.hat_id;
       const nextNeck = acc.slot === 'necklace' ? acc.id : owned.necklace_id;
-      await saveOutfit(catId, nextHat, nextNeck);
+      await saveOutfit(catId, nextHat, nextNeck, true);
     } catch (err) {
       showError(err.message);
+    } finally {
+      wardrobeBusy = false;
     }
   }
 
@@ -370,6 +385,12 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   });
 
   function setData(catData, profData) {
+    const prevId = profile?.player_id || '';
+    const nextId = profData?.player_id || '';
+    if (prevId !== nextId) {
+      catStatsReqSeq += 1;
+      catStats = {};
+    }
     catalog = catData;
     profile = profData;
     if (active) render();

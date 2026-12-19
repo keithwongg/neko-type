@@ -461,16 +461,22 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     }
   }
 
+  let statsReqSeq = 0;
+  let syncActionBusy = false;
+
   async function fetchStats() {
+    const seq = ++statsReqSeq;
     showError('');
     renderFilterPills();
     try {
       const qs = new URLSearchParams({ duration: durFilter, source: srcFilter });
       const res = await fetch(`/api/stats?${qs.toString()}`);
       const data = await res.json();
+      if (seq !== statsReqSeq) return;
       if (!res.ok) throw new Error(data.error || 'could not load stats');
       renderStats(data);
     } catch (err) {
+      if (seq !== statsReqSeq) return;
       showError(err.message);
     }
   }
@@ -503,6 +509,9 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   });
 
   genSyncBtn.addEventListener('click', async () => {
+    if (syncActionBusy) return;
+    syncActionBusy = true;
+    genSyncBtn.disabled = true;
     syncMsgEl.textContent = '';
     try {
       const res = await fetch('/api/profile/sync-code', { method: 'POST' });
@@ -514,21 +523,35 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       await onProfileRefresh();
     } catch (err) {
       syncMsgEl.textContent = err.message;
+    } finally {
+      syncActionBusy = false;
+      genSyncBtn.disabled = false;
     }
   });
 
   logoutBtn.addEventListener('click', async () => {
+    if (syncActionBusy) return;
+    syncActionBusy = true;
+    logoutBtn.disabled = true;
     syncMsgEl.textContent = '';
     try {
       const res = await fetch('/api/profile/logout', { method: 'POST' });
       if (!res.ok) throw new Error('logout failed');
+      statsReqSeq += 1;
+      latestStats = null;
       codeRowEl.hidden = true;
       await onProfileRefresh();
-      await fetchStats();
       syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
-      if (onLogout) onLogout();
+      if (onLogout) {
+        onLogout();
+      } else {
+        await fetchStats();
+      }
     } catch (err) {
       syncMsgEl.textContent = err.message;
+    } finally {
+      syncActionBusy = false;
+      logoutBtn.disabled = false;
     }
   });
 
@@ -541,8 +564,11 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   });
 
   linkBtn.addEventListener('click', async () => {
+    if (syncActionBusy) return;
     const code = linkInput.value.trim().toUpperCase();
     if (!code) return;
+    syncActionBusy = true;
+    linkBtn.disabled = true;
     syncMsgEl.textContent = '';
     try {
       const res = await fetch('/api/profile/link', {
@@ -558,6 +584,9 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       await fetchStats();
     } catch (err) {
       syncMsgEl.textContent = err.message;
+    } finally {
+      syncActionBusy = false;
+      linkBtn.disabled = false;
     }
   });
 

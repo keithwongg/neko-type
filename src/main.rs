@@ -48,6 +48,8 @@ pub struct AppState {
     pub runs_limiter: Arc<LinkRateLimiter>,
     pub leaderboard_limiter: Arc<LinkRateLimiter>,
     pub social_limiter: Arc<LinkRateLimiter>,
+    pub social_read_limiter: Arc<LinkRateLimiter>,
+    pub social_write_limiter: Arc<LinkRateLimiter>,
     pub backup_secret: BackupSecret,
 }
 
@@ -268,6 +270,14 @@ pub fn build_app_with_secret(
             social::SOCIAL_RATE_WINDOW,
             social::SOCIAL_RATE_MAX_HITS,
         )),
+        social_read_limiter: Arc::new(LinkRateLimiter::with_limits(
+            social::SOCIAL_RATE_WINDOW,
+            social::SOCIAL_READ_MAX_PER_MIN,
+        )),
+        social_write_limiter: Arc::new(LinkRateLimiter::with_limits(
+            social::SOCIAL_RATE_WINDOW,
+            social::SOCIAL_WRITE_MAX_PER_MIN,
+        )),
         backup_secret,
     };
     let social_routes = Router::new()
@@ -281,7 +291,8 @@ pub fn build_app_with_secret(
         .route("/api/social/mail", get(social::get_mail))
         .route("/api/social/mail/read", post(social::post_mail_read))
         .route("/api/social/mail/delete", post(social::post_mail_delete))
-        .layer(DefaultBodyLimit::max(social::MAX_SOCIAL_BODY_BYTES));
+        .layer(DefaultBodyLimit::max(social::MAX_SOCIAL_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(state.clone(), social::rate_limit_social));
 
     Router::new()
         .route("/api/health", get(runs::health))
@@ -369,16 +380,24 @@ async fn main() {
     };
 
     println!("Neko Type running at http://{addr} (db: {db_path})");
+    let boot_now = db::unix_secs_now();
     db.backfill_point_gift_ledger(db::utc_days_now());
-    db.purge_expired_mail(db::unix_secs_now());
-    // ponytail: single-process hourly sweep for expired Paw Mail; move to an external cron only if multi-instance.
+    db.purge_expired_mail(boot_now);
+    db.purge_expired_sessions_and_guests(boot_now);
+    // ponytail: single-process hourly sweep for expired Paw Mail, sessions, and stale guests; move to cron if multi-instance.
     let sweep_db = Arc::clone(&db);
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(social::PAW_MAIL_SWEEP_SECS));
         ticker.tick().await;
         loop {
             ticker.tick().await;
-            sweep_db.run(|db| db.purge_expired_mail(db::unix_secs_now())).await;
+            sweep_db
+                .run(|db| {
+                    let now = db::unix_secs_now();
+                    db.purge_expired_mail(now);
+                    db.purge_expired_sessions_and_guests(now);
+                })
+                .await;
         }
     });
     let backup_secret = BackupSecret::from_env();

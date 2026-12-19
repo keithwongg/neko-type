@@ -1670,7 +1670,12 @@ impl RoomHub {
         };
         let Some(room) = room else { return false };
         let inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-        !inner.is_public
+        !inner.is_public && inner.practice_dummy_wpm.is_none()
+    }
+
+    fn room_has_no_connected_humans(room: &Room) -> bool {
+        let inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.racers.iter().all(|r| r.is_bot || !r.connected)
     }
 
     fn spawn_ticker(self: &Arc<Self>, code: String, room: Arc<Room>) {
@@ -1700,7 +1705,7 @@ impl RoomHub {
                             h.public_waiting.remove(&key);
                         }
                     }
-                    if action.prune_room {
+                    if action.prune_room && Self::room_has_no_connected_humans(&room) {
                         h.rooms.remove(&code);
                         break;
                     }
@@ -2254,7 +2259,7 @@ impl RoomHub {
                     hub.public_waiting.remove(&key);
                 }
             }
-            if prune_now {
+            if prune_now && Self::room_has_no_connected_humans(room) {
                 hub.rooms.remove(&code);
             }
         }
@@ -4445,5 +4450,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn practice_room_is_not_active_private_and_rejoin_prevents_prune() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
+        let (prac_room, _, _, _) = hub
+            .start_practice(None, "Solo", "mochi", None, 60, false)
+            .unwrap();
+        let prac_code = prac_room.inner.lock().unwrap().code.clone();
+        assert!(!hub.is_active_private_room(&prac_code));
+
+        let (priv_room, _host, _, _) = hub
+            .create_private(30, None, "Host", "mochi", None, None, false)
+            .unwrap();
+        let priv_code = priv_room.inner.lock().unwrap().code.clone();
+        assert!(hub.is_active_private_room(&priv_code));
+        assert!(!RoomHub::room_has_no_connected_humans(&priv_room));
+        {
+            let mut inner = priv_room.inner.lock().unwrap();
+            inner.racers[0].connected = false;
+        }
+        assert!(RoomHub::room_has_no_connected_humans(&priv_room));
+        // A human re-joining before prune cancels pruning under hub lock
+        let _ = hub
+            .join_private(&priv_code, None, "Joiner", "mochi", None)
+            .unwrap();
+        assert!(!RoomHub::room_has_no_connected_humans(&priv_room));
     }
 }

@@ -136,7 +136,6 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     document.getElementById('battle-track-badge'),
     document.getElementById('battle-track-laps'),
   );
-  ovalBattleTrack.stop();
 
   const duelArena = createDuelArena(document.getElementById('duel-canvas'), {
     leftNameEl: document.getElementById('duel-left-name'),
@@ -385,6 +384,16 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     }
   }
 
+  let catsDirty = false;
+
+  function flushCatPickers() {
+    catsDirty = false;
+    buildCatCards(catGridEl, false);
+    buildCatCards(waitCatStripEl, true);
+    syncCatSelectionUI();
+    refreshStylePreviews();
+  }
+
   function syncFromProfile(serverProfile) {
     if (!serverProfile) return;
     needsGuestSession = !serverProfile.player_id;
@@ -399,10 +408,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       profile.catId = 'mochi';
     }
     persistProfile();
-    buildCatCards(catGridEl, false);
-    buildCatCards(waitCatStripEl, true);
-    syncCatSelectionUI();
-    refreshStylePreviews();
+    if (!rootEl.hidden) {
+      flushCatPickers();
+    } else {
+      catsDirty = true;
+    }
   }
 
   function syncCatSelectionUI() {
@@ -1198,7 +1208,8 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     rootEl.hidden = false;
     showBattleError('');
     syncStyleSelectionUI();
-    refreshStylePreviews();
+    if (catsDirty) flushCatPickers();
+    else refreshStylePreviews();
 
     if (roomCode) {
       showSubView('entry');

@@ -373,6 +373,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
   }
 
   function renderFriendsPanel() {
+    if (!active || view !== 'hub' || subTab !== 'friends') return;
     const friends = overview?.friends || [];
     const incoming = overview?.incoming || [];
     const outgoing = overview?.outgoing || [];
@@ -957,7 +958,10 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
       clearMessages();
       renderShell();
       if (subTab === 'mail') loadMail();
-      else loadOverview();
+      else {
+        loadOverview();
+        loadDiscover();
+      }
     });
   }
 
@@ -1128,7 +1132,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
         renderShell();
         if (nextSynced) {
           loadOverview();
-          loadDiscover();
+          if (subTab === 'friends') loadDiscover();
         }
       }
       return;
@@ -1153,7 +1157,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
         loadVisit(visitData.friend.player_id, { keepStatus: true });
       } else {
         loadOverview();
-        loadDiscover();
+        if (subTab === 'friends') loadDiscover();
         if (subTab === 'mail') loadMail();
       }
     }

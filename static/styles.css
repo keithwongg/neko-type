@@ -60,6 +60,7 @@ html.cb-mode .chart-acc-line { opacity: 0.95; stroke-width: 2; }
 
 /* Normal Dark Mode (warm espresso/cocoa, opt-in via #btn-toggle-dark) */
 html.dark-mode {
+  color-scheme: dark;
   --bg: #19130f;
   --dot: #2c221b;
   --surface: #251d17;
@@ -92,8 +93,11 @@ html.dark-mode .tag-you,
 html.dark-mode .trail-num-badge,
 html.dark-mode .track-lap-pill.is-you,
 html.dark-mode .race-wrap-beach .race-lane-label.is-you,
+html.dark-mode .race-wrap-beach .race-lane-label.is-you .race-lane-wpm,
 html.dark-mode .race-wrap-mountain .race-lane-label.is-you,
 html.dark-mode .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm,
+html.dark-mode .house-edit-hint,
+html.dark-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip,
 html.dark-mode .badge-card-state.is-equipped,
 html.dark-mode .cat-card.selected::after,
 html.dark-mode .cat-chip.selected::after,
@@ -182,8 +186,10 @@ html.dark-mode.cb-mode .tag-you,
 html.dark-mode.cb-mode .trail-num-badge,
 html.dark-mode.cb-mode .track-lap-pill.is-you,
 html.dark-mode.cb-mode .race-wrap-beach .race-lane-label.is-you,
+html.dark-mode.cb-mode .race-wrap-beach .race-lane-label.is-you .race-lane-wpm,
 html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you,
 html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm,
+html.dark-mode.cb-mode .house-edit-hint,
 html.dark-mode.cb-mode .badge-card-state.is-equipped,
 html.dark-mode.cb-mode .cat-card.selected::after,
 html.dark-mode.cb-mode .cat-chip.selected::after,
@@ -314,7 +320,8 @@ body.is-landing .offline-banner {
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
 a:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -701,7 +708,7 @@ body.is-typing .topbar {
 }
 
 .race-wrap-beach .race-lane-label.is-you .race-lane-wpm {
-  color: #ffe8c8;
+  color: #fffaf2;
 }
 
 .race-wrap-city {
@@ -2101,8 +2108,7 @@ body.is-typing .controls-row {
   gap: 12px;
 }
 
-.error-row:empty,
-.error-banner[hidden] + .btn-secondary[hidden] {
+.error-row:not(:has(> :not([hidden]))) {
   display: none;
 }
 
@@ -3005,7 +3011,7 @@ body.is-typing .controls-row {
   top: auto;
   bottom: 8px;
   left: 10px;
-  background: rgba(217, 119, 54, 0.94);
+  background: var(--accent);
   color: #fffaf2;
 }
 
@@ -3572,7 +3578,7 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
 .badge-card-progress {
   font-size: 0.68rem;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--subtle);
   font-variant-numeric: tabular-nums;
 }
 

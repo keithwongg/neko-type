@@ -294,8 +294,15 @@ pub async fn post_sync_code(
         .db
         .run(move |db| {
             let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
+            let keep_token = cookie
+                .as_ref()
+                .and_then(|hv| hv.to_str().ok())
+                .and_then(|s| s.strip_prefix("neko_session="))
+                .and_then(|s| s.split(';').next())
+                .map(str::to_string)
+                .or_else(|| extract_session_token(&headers));
             let sync_code = db
-                .generate_sync_code(&pid)
+                .generate_sync_code(&pid, keep_token.as_deref())
                 .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
             Ok::<_, (StatusCode, Json<ApiError>)>((sync_code, cookie))
         })
@@ -960,7 +967,7 @@ mod tests {
         let (pid, tok1) = db.create_guest().unwrap();
         assert!(!db.get_profile(&pid, db::utc_days_now()).unwrap().is_synced);
 
-        let code = db.generate_sync_code(&pid).unwrap();
+        let code = db.generate_sync_code(&pid, Some(&tok1)).unwrap();
         let (_, tok2) = db.link_sync_code(&code, None).unwrap();
         let p_before = db.get_profile(&pid, db::utc_days_now()).unwrap();
         assert!(p_before.is_synced);
@@ -1003,7 +1010,7 @@ mod tests {
     async fn relinking_replaces_existing_browser_session_instead_of_orphaning() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let (pid, tok1) = db.create_guest().unwrap();
-        let code = db.generate_sync_code(&pid).unwrap();
+        let code = db.generate_sync_code(&pid, Some(&tok1)).unwrap();
 
         let app = crate::build_app(
             Arc::new(crate::runs::RunStore::new()),
