@@ -178,6 +178,8 @@ test('custom SVG icons replace fire, gift, and point-star emojis across static/'
   const html = fs.readFileSync(path.join(ROOT, 'static/index.html'), 'utf8');
   assert.ok(html.includes('social-mail-toggle'), 'mailbox folder toggle missing .social-mail-toggle');
   assert.ok(html.includes('0 / 24 ★'), 'Journey star count should remain ★');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'static/js/app.js'), 'utf8');
+  assert.ok(appSrc.includes("topPointsEl.replaceChildren(createIcon('points'), Number(profileData.points || 0).toLocaleString('en-US'))"));
 });
 
 function deferred() {

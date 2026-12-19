@@ -218,7 +218,7 @@ function updateSocialBadge(count, epoch = ++socialUnreadEpoch) {
 
 function renderTopEconomy() {
   if (!profileData) return;
-  topPointsEl.replaceChildren(createIcon('points'), String(profileData.points));
+  topPointsEl.replaceChildren(createIcon('points'), Number(profileData.points || 0).toLocaleString('en-US'));
   topStreakEl.replaceChildren(createIcon('streak'), `${profileData.streak_days}d`);
   topStreakEl.classList.toggle('claimed', profileData.daily_claimed_today);
   topStreakEl.title = profileData.daily_claimed_today
