@@ -761,7 +761,8 @@ function renderJourneyMap() {
     renderJourneyStopIcon(canvas, ch.theme);
     const numBadge = document.createElement('span');
     numBadge.className = 'trail-num-badge';
-    numBadge.textContent = unlocked ? String(ch.id) : '🔒';
+    if (unlocked) numBadge.textContent = String(ch.id);
+    else numBadge.replaceChildren(createIcon('lock'));
     med.append(canvas, numBadge);
 
     const title = document.createElement('span');
@@ -2093,7 +2094,7 @@ function applyDarkMode(enabled) {
     if (!btn) continue;
     btn.classList.toggle('active', enabled);
     btn.setAttribute('aria-pressed', String(enabled));
-    btn.textContent = enabled ? '☀' : '☾';
+    btn.replaceChildren(createIcon(enabled ? 'sun' : 'moon'));
     btn.title = tip;
   }
   try {
@@ -2106,6 +2107,10 @@ try {
   applyDarkMode(localStorage.getItem(STORAGE_DARK_MODE) === '1');
 } catch {
   applyDarkMode(false);
+}
+
+for (const el of document.querySelectorAll('[data-ui-icon]')) {
+  el.replaceWith(createIcon(el.dataset.uiIcon, { inline: el.dataset.uiIconInline === '1' }));
 }
 
 const toggleDarkMode = () => applyDarkMode(!document.documentElement.classList.contains('dark-mode'));

@@ -1,6 +1,7 @@
 import { createBadgePill } from './badges.js';
 import { CAT_ROSTER, compareCatsByRarity, getCat, renderCatPreview } from './cat-sprites.js';
 import { createDuelArena } from './duel-arena.js';
+import { createIcon } from './icons.js';
 import { renderCardArt } from './landing-hero.js';
 import { createRaceTrack, normalizeRaceTheme } from './race-track.js';
 import { createTrainingTrack, renderStylePreview } from './training-track.js';
@@ -1010,9 +1011,13 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       const rankEl = document.createElement('span');
       rankEl.className = 'standing-rank';
       if (isDuel) {
-        rankEl.textContent = s.rank === 1 ? '🏆 WIN' : (s.hp === 0 ? '💀 KO' : '#2');
+        if (s.rank === 1) rankEl.replaceChildren(createIcon('trophy'), 'WIN');
+        else if (s.hp === 0) rankEl.replaceChildren(createIcon('skull'), 'KO');
+        else rankEl.textContent = '#2';
+      } else if (s.rank >= 1 && s.rank <= 3) {
+        rankEl.replaceChildren(createIcon(`medal_${s.rank}`), `#${s.rank}`);
       } else {
-        rankEl.textContent = s.rank === 1 ? '🥇 #1' : s.rank === 2 ? '🥈 #2' : s.rank === 3 ? '🥉 #3' : `#${s.rank}`;
+        rankEl.textContent = `#${s.rank}`;
       }
 
       const whoEl = document.createElement('div');
@@ -1127,7 +1132,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
           && !me?.ready
         ) {
           if (pingTextEl) {
-            pingTextEl.textContent = `🔔 ${msg.from_name || 'Host'} pinged you — click Ready to join!`;
+            pingTextEl.replaceChildren(createIcon('bell', { inline: true }), `${msg.from_name || 'Host'} pinged you — click Ready to join!`);
           }
           pingBannerEl.hidden = false;
         }

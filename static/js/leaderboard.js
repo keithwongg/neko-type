@@ -1,12 +1,6 @@
 import { createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
-
-function formatRankBadge(rank) {
-  if (rank === 1) return '🥇 #1';
-  if (rank === 2) return '🥈 #2';
-  if (rank === 3) return '🥉 #3';
-  return `#${rank}`;
-}
+import { createIcon } from './icons.js';
 
 function formatMetricValue(metric, value) {
   if (metric === 'wpm') return `${value} wpm`;
@@ -51,7 +45,11 @@ export function createLeaderboardController() {
 
     const rankEl = document.createElement('span');
     rankEl.className = `lb-rank${entry.rank <= 3 ? ' top-' + entry.rank : ''}`;
-    rankEl.textContent = formatRankBadge(entry.rank);
+    if (entry.rank >= 1 && entry.rank <= 3) {
+      rankEl.replaceChildren(createIcon(`medal_${entry.rank}`), `#${entry.rank}`);
+    } else {
+      rankEl.textContent = `#${entry.rank}`;
+    }
 
     const whoEl = document.createElement('div');
     whoEl.className = 'lb-who';

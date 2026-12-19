@@ -68,7 +68,7 @@ function makeMockEl(id = '', tagName = 'DIV') {
     },
     remove() {},
     insertAdjacentHTML() {},
-    replaceChildren() { this.children = []; this.childElementCount = 0; },
+    replaceChildren(...xs) { this.children = []; this.append(...xs); },
     append(...xs) {
       for (const x of xs) {
         if (x && typeof x === 'object') x.parentElement = this;
@@ -146,6 +146,7 @@ function setupBattleEnv(initialPath) {
       docListeners.get(ev).push(fn);
     },
     createElement: (tag = 'div') => makeMockEl('', tag),
+    createElementNS: (_ns, tag = 'svg') => makeMockEl('', tag),
   };
   const dispatchDocKey = (event) => {
     for (const fn of docListeners.get('keydown') || []) fn(event);
@@ -252,7 +253,9 @@ test('private room ready toggle and ready_ping banner show only for target and c
 
   sock.emit('message', { data: JSON.stringify({ type: 'ready_ping', target_id: 'p2', from_name: 'Host' }) });
   assert.equal(env.getEl('battle-ping-banner').hidden, false);
-  assert.match(env.getEl('battle-ping-text').textContent, /Host/);
+  const pingEl = env.getEl('battle-ping-text');
+  assert.ok(pingEl.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class').includes('ui-icon-bell')));
+  assert.match(pingEl.children.filter((c) => typeof c === 'string').join(''), /Host/);
 
   env.getEl('btn-ping-ready').click();
   assert.deepEqual(sock.sent.at(-1), { type: 'set_ready', ready: true });

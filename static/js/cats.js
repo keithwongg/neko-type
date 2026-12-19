@@ -9,6 +9,7 @@ import {
   SPRITE_H,
   SPRITE_W,
 } from './cat-sprites.js';
+import { createIcon } from './icons.js';
 
 export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const rootEl = document.getElementById('cats-root');
@@ -122,10 +123,11 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       const sub = document.createElement('span');
       sub.className = 'dex-sub';
       const friendPct = owned.friendship_bonus_pct || 0;
-      const friendTag = friendPct > 0 ? ` · +${friendPct}% ♥` : '';
-      sub.textContent = st
-        ? `${st.runs} test${st.runs === 1 ? '' : 's'} · ${st.avg_wpm.toFixed(0)} avg wpm${friendTag}`
-        : (friendPct > 0 ? `${owned.runs} tests${friendTag}` : '0 tests · dress up →');
+      const base = st
+        ? `${st.runs} test${st.runs === 1 ? '' : 's'} · ${st.avg_wpm.toFixed(0)} avg wpm`
+        : (friendPct > 0 ? `${owned.runs} tests` : '0 tests · dress up →');
+      if (friendPct > 0) sub.replaceChildren(`${base} · +${friendPct}%`, createIcon('heart', { inline: true }));
+      else sub.textContent = base;
 
       card.append(top, cv, name, sub);
       card.addEventListener('click', () => {

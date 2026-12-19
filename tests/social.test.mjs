@@ -142,6 +142,38 @@ test('custom SVG icons replace fire, gift, and point-star emojis across static/'
     assert.equal(src.includes('🎁'), false, `${rel} still contains gift emoji`);
     assert.equal(/(?<!\d)★\s*(\d|\$\{|pts)/.test(src), false, `${rel} still uses ★ for points`);
   }
+  const retiredEmojis = ['🥇', '🥈', '🥉', '🏆', '💀', '🔔', '🔒', '👁', '⚔', '⚠', '♥', '✎', '☀', '☾'];
+  for (const rel of [
+    'static/index.html',
+    'static/js/app.js',
+    'static/js/battle.js',
+    'static/js/cats.js',
+    'static/js/duel-arena.js',
+    'static/js/house.js',
+    'static/js/leaderboard.js',
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const em of retiredEmojis) {
+      assert.equal(src.includes(em), false, `${rel} still contains ${em}`);
+    }
+  }
+  globalThis.document = {
+    createElementNS(_ns, tag) {
+      const attrs = {};
+      const children = [];
+      return { tag, attrs, children, setAttribute(k, v) { attrs[k] = v; }, appendChild(c) { children.push(c); return c; } };
+    },
+  };
+  try {
+    for (const name of ['medal_1', 'medal_2', 'medal_3', 'trophy', 'skull', 'bell', 'lock', 'eye', 'swords', 'warn', 'heart', 'pencil', 'sun', 'moon']) {
+      const svg = createIcon(name, { inline: true });
+      assert.equal(svg.attrs.viewBox, '0 0 16 16', `${name} viewBox`);
+      assert.equal(svg.attrs['shape-rendering'], 'crispEdges', `${name} crispEdges`);
+      assert.ok(svg.children.length >= 8 && svg.children.every((c) => c.tag === 'rect'), `${name} must be crisp pixel rects`);
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
   const html = fs.readFileSync(path.join(ROOT, 'static/index.html'), 'utf8');
   assert.ok(html.includes('social-mail-toggle'), 'mailbox folder toggle missing .social-mail-toggle');
   assert.ok(html.includes('0 / 24 ★'), 'Journey star count should remain ★');

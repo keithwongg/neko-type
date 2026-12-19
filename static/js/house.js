@@ -1,4 +1,5 @@
 import { compareCatsByRarity, drawCat, getCat, poseFrameCount, renderCatPreview, SPRITE_H, SPRITE_W } from './cat-sprites.js';
+import { createIcon } from './icons.js';
 
 const W = 360;
 const H = 160;
@@ -1012,7 +1013,8 @@ export function createHouseController({ onProfileRefresh }) {
     }
 
     editToggleBtn.classList.toggle('active', editMode);
-    editToggleBtn.textContent = editMode ? '✓ done decorating' : '✎ decorate';
+    if (editMode) editToggleBtn.textContent = '✓ done decorating';
+    else editToggleBtn.replaceChildren(createIcon('pencil', { inline: true }), 'decorate');
     editHintEl.hidden = !editMode;
     canvas.classList.toggle('is-editing', editMode);
 
@@ -1070,7 +1072,11 @@ export function createHouseController({ onProfileRefresh }) {
       sub.className = 'dex-sub';
       const friendPct = owned.friendship_bonus_pct || 0;
       const totalBonus = cat.house_bonus_pct + friendPct;
-      sub.textContent = `+${totalBonus}% house${friendPct > 0 ? ` (+${friendPct}% ♥)` : ''}`;
+      if (friendPct > 0) {
+        sub.replaceChildren(`+${totalBonus}% house (+${friendPct}%`, createIcon('heart', { inline: true }), ')');
+      } else {
+        sub.textContent = `+${totalBonus}% house`;
+      }
 
       const pill = document.createElement('span');
       pill.className = `house-cat-action ${isIn ? 'btn-dex-equipped' : 'btn-dex-equip'}`;

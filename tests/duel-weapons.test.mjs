@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-function makeMockEl(id = '') {
+function makeMockEl(id = '', tagName = 'DIV') {
   const classes = new Set();
   const attrs = new Map();
   const el = {
     id,
+    tagName: tagName.toUpperCase(),
     hidden: false,
     textContent: '',
     innerHTML: '',
@@ -91,7 +92,8 @@ function installMockDom() {
     hidden: false,
     body: makeMockEl('body'),
     addEventListener() {},
-    createElement: (tag) => (tag === 'canvas' ? makeMockCanvas() : makeMockEl()),
+    createElement: (tag) => (tag === 'canvas' ? makeMockCanvas() : makeMockEl('', tag)),
+    createElementNS: (_ns, tag) => makeMockEl('', tag),
     createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(x) { this.children.push(x); return x; } }),
   };
 }
@@ -444,8 +446,10 @@ test('duelArena renders parry QTE wind-up, window, impact snap, MISSED PARRY ban
     attacker_weapon: 'bow', delay_ms: 600, window_ms: 500,
   });
   for (let i = 0; i < 16; i++) { now += 50; rafCb(now); }
-  assert.match(bannerEl.textContent, /PARRYING/i);
-  assert.equal(/PRESS SPACE/i.test(bannerEl.textContent), false);
+  assert.ok(bannerEl.children.some((c) => c?.tagName === 'SVG' && c.getAttribute('class')?.includes('ui-icon-swords')));
+  const bannerText = bannerEl.children.filter((c) => typeof c === 'string').join('');
+  assert.match(bannerText, /PARRYING/i);
+  assert.equal(/PRESS SPACE/i.test(bannerText), false);
   arena.clearBanner();
   assert.equal(bannerEl.hidden, true);
   assert.equal(bannerEl.classList.contains('is-parry-qte'), false);

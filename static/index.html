@@ -60,7 +60,7 @@
 <body>
   <main class="shell">
     <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
-      <span class="offline-banner-text">⚠ You’re offline — reconnect to start typing tests, save Neko Points, roll gacha, or play multiplayer.</span>
+      <span class="offline-banner-text"><span class="ui-icon ui-icon-inline" data-ui-icon="warn" data-ui-icon-inline="1" aria-hidden="true"></span>You’re offline — reconnect to start typing tests, save Neko Points, roll gacha, or play multiplayer.</span>
       <button id="btn-offline-retry" type="button" class="offline-banner-retry">↻ retry</button>
     </div>
     <div id="app-event-banner" class="event-banner" hidden></div>
@@ -74,7 +74,7 @@
           <button id="hud-top-streak" type="button" class="meta-pill streak-pill" title="Daily typing streak & profile"><svg class="ui-icon ui-icon-streak" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 1.2c2.7 2.5 4.5 5 4.5 8.1a5.3 5.3 0 1 1-10.6 0c0-1.9.8-3.5 2-4.9.1 1.1.7 1.9 1.6 2.1-.2-2.1.8-4 2.5-5.3Z" fill="currentColor" stroke="none"/><path d="M8.2 6.8c1.3 1.3 2.2 2.5 2.2 4a2.4 2.4 0 1 1-4.8 0c0-1 .5-1.9 1.3-2.6.1.5.4.9.8 1 0-.9.2-1.7.5-2.4Z" fill="#ffffff" fill-opacity="0.55" stroke="none"/><path d="M8 12.9a1.25 1.25 0 0 1-1.25-1.25c0-.65.5-1.25 1.25-2 .75.75 1.25 1.35 1.25 2A1.25 1.25 0 0 1 8 12.9Z" fill="#ffffff" fill-opacity="0.92" stroke="none"/></svg>0d</button>
           <button id="hud-top-points" type="button" class="meta-pill points-pill" title="Neko Points balance"><svg class="ui-icon ui-icon-points" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.7" fill="currentColor" fill-opacity="0.22" stroke-width="1.4"/><path d="M3.6 5.9A4.9 4.9 0 0 1 6.1 3.5" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.05"/><path d="M5.7 11.7V4.3h3.1a2.15 2.15 0 0 1 0 4.3H5.7" stroke-width="1.8"/><path d="M8.1 2.9v10.2" stroke-width="1.25"/></svg>100</button>
           <button id="btn-toggle-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
-          <button id="btn-toggle-dark" type="button" class="meta-pill dark-pill" aria-pressed="false" aria-label="Dark mode" title="Toggle Dark Mode">☾</button>
+          <button id="btn-toggle-dark" type="button" class="meta-pill dark-pill" aria-pressed="false" aria-label="Dark mode" title="Toggle Dark Mode"><span class="ui-icon" data-ui-icon="moon" aria-hidden="true"></span></button>
           <div id="stealth-menu-wrap" class="stealth-menu-wrap">
             <button id="btn-stealth-menu" type="button" class="meta-pill stealth-menu-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="stealth-menu-popover" title="Work view (Alt+Shift+S)">work</button>
             <div id="stealth-menu-popover" class="stealth-menu-popover" role="menu" hidden>
@@ -120,7 +120,7 @@
           </div>
           <div class="landing-topbar-actions">
             <button id="btn-landing-cb" type="button" class="meta-pill cb-pill" aria-pressed="false" aria-label="Color-blind high-contrast mode" title="Toggle Color-Blind / High-Contrast Mode">CB</button>
-            <button id="btn-landing-dark" type="button" class="meta-pill dark-pill" aria-pressed="false" aria-label="Dark mode" title="Toggle Dark Mode">☾</button>
+            <button id="btn-landing-dark" type="button" class="meta-pill dark-pill" aria-pressed="false" aria-label="Dark mode" title="Toggle Dark Mode"><span class="ui-icon" data-ui-icon="moon" aria-hidden="true"></span></button>
             <button id="btn-landing-back" type="button" class="btn-secondary landing-back-btn" hidden>←&nbsp;back</button>
             <button id="btn-landing-play-top" type="button" class="btn-primary landing-play-btn">
               <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor"/></svg>
@@ -641,7 +641,7 @@
       </div>
 
       <div id="battle-spectate-banner" class="spectate-banner" role="status" hidden>
-        <span>👁 Spectating — you'll rejoin the lobby when this match ends</span>
+        <span><span class="ui-icon ui-icon-inline" data-ui-icon="eye" data-ui-icon-inline="1" aria-hidden="true"></span>Spectating — you'll rejoin the lobby when this match ends</span>
         <button id="btn-spectate-leave" type="button" class="btn-secondary btn-sm">exit room</button>
       </div>
 
@@ -986,7 +986,7 @@
           </div>
           <div class="house-header-btns">
             <button id="btn-house-share" type="button" class="btn-secondary">share</button>
-            <button id="btn-house-edit" type="button" class="btn-secondary">✎ decorate</button>
+            <button id="btn-house-edit" type="button" class="btn-secondary"><span class="ui-icon ui-icon-inline" data-ui-icon="pencil" data-ui-icon-inline="1" aria-hidden="true"></span>decorate</button>
             <button id="btn-house-upgrade" type="button" class="btn-primary">upgrade house</button>
           </div>
         </div>

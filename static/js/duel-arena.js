@@ -1,4 +1,5 @@
 import { drawCat, getCat, poseFrameCount, SPRITE_H, SPRITE_W } from './cat-sprites.js';
+import { createIcon } from './icons.js';
 import { drawWeapon, sanitizeWeapon, weaponLabel } from './weapons.js';
 
 const W = 360;
@@ -1110,9 +1111,11 @@ export function createDuelArena(canvas, hud = {}) {
   function syncQteBanner() {
     if (!qte || !hud.bannerEl) return;
     const inWindow = qte.t * 1000 >= qte.delayMs;
-    hud.bannerEl.textContent = qte.isDefender
-      ? (inWindow ? '! PRESS SPACE !' : 'GET READY…')
-      : `⚔ ${qte.defenderName} PARRYING…`;
+    if (qte.isDefender) {
+      hud.bannerEl.textContent = inWindow ? '! PRESS SPACE !' : 'GET READY…';
+    } else {
+      hud.bannerEl.replaceChildren(createIcon('swords', { inline: true }), `${qte.defenderName} PARRYING…`);
+    }
     hud.bannerEl.classList.remove('is-crit', 'is-ko');
     hud.bannerEl.classList.toggle('is-parry-qte', qte.isDefender && inWindow);
     hud.bannerEl.hidden = false;
