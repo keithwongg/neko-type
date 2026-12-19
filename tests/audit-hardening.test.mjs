@@ -175,7 +175,8 @@ function installDomEnv() {
 test('B3: styles.css and index.html fix contrast, focus ring, error-row, a11y, and stale copy', () => {
   const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
   assert.match(css, /html\.dark-mode\s*\{[^}]*color-scheme:\s*dark;/);
-  assert.match(css, /textarea:focus-visible/);
+  assert.match(css, /input:not\(\.text-input\):focus-visible/);
+  assert.match(css, /\.text-input:focus,\s*\.text-input:focus-visible\s*\{[^}]*outline:\s*none;[^}]*border-color:\s*var\(--accent\);/);
   assert.match(css, /\.error-row:not\(:has\(> :not\(\[hidden\]\)\)\)\s*\{\s*display:\s*none;\s*\}/);
   assert.match(css, /\.race-wrap-beach \.race-lane-label\.is-you \.race-lane-wpm\s*\{\s*color:\s*(#fffaf2|var\(--accent-ink\));/);
   assert.match(css, /\.badge-card-progress\s*\{[^}]*color:\s*var\(--subtle\);/);

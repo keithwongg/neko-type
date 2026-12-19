@@ -285,8 +285,7 @@ body.is-landing .offline-banner {
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
 a:focus-visible,
-input:focus-visible,
-textarea:focus-visible {
+input:not(.text-input):focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -1397,8 +1396,11 @@ body.is-typing .controls-row {
   min-width: 180px;
 }
 
-.text-input:focus {
+.text-input:focus,
+.text-input:focus-visible {
+  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .code-input {
