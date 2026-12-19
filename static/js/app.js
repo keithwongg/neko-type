@@ -1323,6 +1323,12 @@ const gacha = createGachaController({
   onProfileRefresh: refreshProfile,
   onCatalogRefresh: refreshCatalog,
   onEquipCat: equipCatServer,
+  onOpenSync() {
+    switchNav('stats');
+    const btn = document.getElementById('stats-gen-sync');
+    btn?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    btn?.focus?.({ preventScroll: true });
+  },
 });
 
 const cats = createCatsController({

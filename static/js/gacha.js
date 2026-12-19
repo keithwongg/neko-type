@@ -53,6 +53,12 @@ export function summarizeRevealPulls(pulls) {
   return [...lost, ...grouped];
 }
 const STORAGE_GACHA_MUTED = 'neko_gacha_muted';
+export const STORAGE_SYNC_PROMPT_DISMISSED = 'neko_gacha_sync_prompt_dismissed';
+const SYNC_PROMPT_DELAY_MS = 600;
+
+export function shouldPromptGachaSync(profile, dismissed = false) {
+  return Boolean(profile) && !profile.is_synced && !dismissed;
+}
 
 // Zero-dependency Web Audio synth for crank clicks and per-rarity reveal chimes
 function createGachaSfx() {
@@ -518,7 +524,7 @@ function launchRarityBurst(originEl, rarity) {
   requestAnimationFrame(step);
 }
 
-export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEquipCat }) {
+export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEquipCat, onOpenSync }) {
   const rootEl = document.getElementById('gacha-root');
   const errorEl = document.getElementById('gacha-error');
 
@@ -554,6 +560,83 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     raceCloseBtn.addEventListener('click', () => raceModalEl.close());
     raceModalEl.addEventListener('click', (e) => {
       if (e.target === raceModalEl) raceModalEl.close();
+    });
+  }
+
+  // Guest sync-code reminder modal
+  const syncModalEl = document.getElementById('gacha-sync-modal');
+  const syncGoBtn = document.getElementById('btn-gacha-sync-go');
+  const syncLaterBtn = document.getElementById('btn-gacha-sync-later');
+  const syncDismissBtn = document.getElementById('btn-gacha-sync-dismiss');
+  let syncPromptDismissed = false;
+  try {
+    syncPromptDismissed = localStorage.getItem(STORAGE_SYNC_PROMPT_DISMISSED) === '1';
+  } catch { /* ignore */ }
+  let syncPromptTimerId = null;
+  let pendingSyncAfterRace = false;
+
+  function cancelPendingSyncPrompt() {
+    if (syncPromptTimerId !== null) {
+      clearTimeout(syncPromptTimerId);
+      syncPromptTimerId = null;
+    }
+    pendingSyncAfterRace = false;
+  }
+
+  function closeSyncPrompt() {
+    if (!syncModalEl) return;
+    if (typeof syncModalEl.close === 'function') {
+      if (syncModalEl.open) syncModalEl.close();
+    } else {
+      syncModalEl.removeAttribute('open');
+    }
+  }
+
+  function openSyncPrompt() {
+    if (!syncModalEl || rootEl.hidden || rolling) return;
+    if (!shouldPromptGachaSync(profile, syncPromptDismissed)) return;
+    if (typeof syncModalEl.showModal === 'function') {
+      if (!syncModalEl.open) syncModalEl.showModal();
+    } else {
+      syncModalEl.setAttribute('open', '');
+    }
+  }
+
+  function scheduleSyncPrompt() {
+    cancelPendingSyncPrompt();
+    if (!syncModalEl || !shouldPromptGachaSync(profile, syncPromptDismissed)) return;
+    syncPromptTimerId = setTimeout(() => {
+      syncPromptTimerId = null;
+      openSyncPrompt();
+    }, SYNC_PROMPT_DELAY_MS);
+  }
+
+  if (raceModalEl) {
+    raceModalEl.addEventListener('close', () => {
+      if (!pendingSyncAfterRace) return;
+      pendingSyncAfterRace = false;
+      openSyncPrompt();
+    });
+  }
+  if (syncGoBtn) {
+    syncGoBtn.addEventListener('click', () => {
+      closeSyncPrompt();
+      onOpenSync?.();
+    });
+  }
+  if (syncLaterBtn) syncLaterBtn.addEventListener('click', closeSyncPrompt);
+  if (syncDismissBtn) {
+    syncDismissBtn.addEventListener('click', () => {
+      syncPromptDismissed = true;
+      try {
+        localStorage.setItem(STORAGE_SYNC_PROMPT_DISMISSED, '1');
+      } catch { /* ignore */ }
+      closeSyncPrompt();
+    });
+  }
+  if (syncModalEl) {
+    syncModalEl.addEventListener('click', (e) => {
+      if (e.target === syncModalEl) closeSyncPrompt();
     });
   }
 
@@ -727,6 +810,7 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
   async function doPull(count) {
     if (rolling) return;
+    cancelPendingSyncPrompt();
     rolling = true;
     lastDropRarity = null;
     showError('');
@@ -784,8 +868,11 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
           launchRarityBurst(machineCanvas, bestRarity);
         }
       }
-      if (data.event_race_loss) {
+      if (data.event_race_loss && raceModalEl) {
         showRaceLossModal(data.event_race_loss);
+        pendingSyncAfterRace = shouldPromptGachaSync(profile, syncPromptDismissed);
+      } else {
+        scheduleSyncPrompt();
       }
     } catch (err) {
       showError(err.message || 'Gacha pull failed.');
@@ -883,6 +970,8 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
   }
 
   function hide() {
+    cancelPendingSyncPrompt();
+    closeSyncPrompt();
     rootEl.hidden = true;
   }
 
