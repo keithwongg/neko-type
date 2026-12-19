@@ -1,5 +1,6 @@
 import { renderAccessoryPreview, renderCatPreview } from './cat-sprites.js';
 import { buildVisitActors, createDecorPreview, createHouseStage, createThemeSwatch } from './house.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
 export function formatMailExpiry(expiresAt, nowSecs) {
@@ -20,12 +21,6 @@ function formatRelativeAge(createdAt, nowSecs) {
   if (age < 3_600) return `${Math.floor(age / 60)}m ago`;
   if (age < 86_400) return `${Math.floor(age / 3_600)}h ago`;
   return `${Math.floor(age / 86_400)}d ago`;
-}
-
-async function fetchJson(url, opts = undefined) {
-  const res = await fetch(url, opts);
-  const data = await res.json().catch(() => ({}));
-  return { res, data };
 }
 
 export function createSocialController({ onProfileRefresh, onUnreadChange, onOpenSync }) {
@@ -373,6 +368,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
   }
 
   function renderFriendsPanel() {
+    if (!active || view !== 'hub' || subTab !== 'friends') return;
     const friends = overview?.friends || [];
     const incoming = overview?.incoming || [];
     const outgoing = overview?.outgoing || [];
@@ -957,7 +953,10 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
       clearMessages();
       renderShell();
       if (subTab === 'mail') loadMail();
-      else loadOverview();
+      else {
+        loadOverview();
+        loadDiscover();
+      }
     });
   }
 
@@ -1128,7 +1127,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
         renderShell();
         if (nextSynced) {
           loadOverview();
-          loadDiscover();
+          if (subTab === 'friends') loadDiscover();
         }
       }
       return;
@@ -1153,7 +1152,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
         loadVisit(visitData.friend.player_id, { keepStatus: true });
       } else {
         loadOverview();
-        loadDiscover();
+        if (subTab === 'friends') loadDiscover();
         if (subTab === 'mail') loadMail();
       }
     }

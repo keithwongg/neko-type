@@ -18,8 +18,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, FromRef, Query, Request};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::HeaderValue;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_TYPE, COOKIE, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY,
+    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -39,7 +42,14 @@ pub struct AppState {
     pub rooms: Arc<RoomHub>,
     pub db: Arc<Db>,
     pub link_limiter: Arc<LinkRateLimiter>,
+    pub guest_limiter: Arc<LinkRateLimiter>,
+    pub gacha_limiter: Arc<LinkRateLimiter>,
+    pub sync_code_limiter: Arc<LinkRateLimiter>,
+    pub runs_limiter: Arc<LinkRateLimiter>,
+    pub leaderboard_limiter: Arc<LinkRateLimiter>,
     pub social_limiter: Arc<LinkRateLimiter>,
+    pub social_read_limiter: Arc<LinkRateLimiter>,
+    pub social_write_limiter: Arc<LinkRateLimiter>,
     pub backup_secret: BackupSecret,
 }
 
@@ -78,79 +88,30 @@ struct ManifestQuery {
     icon: Option<String>,
 }
 
+const MANIFEST_PRESETS: &[(&str, &str, &str, &str, &str, &str)] = &[
+    ("paw-dark", "Neko Type", "#19130f", "/icons/icon-paw-dark-192.png", "/icons/icon-paw-dark-512.png", "/icons/icon-paw-dark-maskable-512.png"),
+    ("code", "Workspace", "#252526", "/icons/icon-code-192.png", "/icons/icon-code-512.png", "/icons/icon-code-512.png"),
+    ("sheet", "Tracker", "#217346", "/icons/icon-sheet-192.png", "/icons/icon-sheet-512.png", "/icons/icon-sheet-512.png"),
+    ("chat", "Chat", "#212121", "/icons/icon-chat-192.png", "/icons/icon-chat-512.png", "/icons/icon-chat-512.png"),
+    ("spark", "Assistant", "#262624", "/icons/icon-spark-192.png", "/icons/icon-spark-512.png", "/icons/icon-spark-512.png"),
+    ("note", "Notes", "#262626", "/icons/icon-note-192.png", "/icons/icon-note-512.png", "/icons/icon-note-512.png"),
+];
+const MANIFEST_DEFAULT: (&str, &str, &str, &str, &str, &str) = (
+    "paw",
+    "Neko Type",
+    "#f4ece0",
+    "/icons/icon-192.png",
+    "/icons/icon-512.png",
+    "/icons/icon-maskable-512.png",
+);
+
 async fn get_manifest(Query(q): Query<ManifestQuery>) -> Response {
-    let (name, bg, theme, icons) = match q.icon.as_deref().unwrap_or("paw") {
-        "paw-dark" => (
-            "Neko Type",
-            "#19130f",
-            "#19130f",
-            json!([
-                { "src": "/icons/icon-paw-dark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-paw-dark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-paw-dark-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "code" => (
-            "Workspace",
-            "#252526",
-            "#252526",
-            json!([
-                { "src": "/icons/icon-code-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-code-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-code-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "sheet" => (
-            "Tracker",
-            "#217346",
-            "#217346",
-            json!([
-                { "src": "/icons/icon-sheet-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-sheet-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-sheet-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "chat" => (
-            "Chat",
-            "#212121",
-            "#212121",
-            json!([
-                { "src": "/icons/icon-chat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "spark" => (
-            "Assistant",
-            "#262624",
-            "#262624",
-            json!([
-                { "src": "/icons/icon-spark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-spark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-spark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        "note" => (
-            "Notes",
-            "#262626",
-            "#262626",
-            json!([
-                { "src": "/icons/icon-note-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-note-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-note-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-        _ => (
-            "Neko Type",
-            "#f4ece0",
-            "#f4ece0",
-            json!([
-                { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-                { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-            ]),
-        ),
-    };
+    let key = q.icon.as_deref().unwrap_or("paw");
+    let (_, name, color, i192, i512, mask) = MANIFEST_PRESETS
+        .iter()
+        .copied()
+        .find(|p| p.0 == key)
+        .unwrap_or(MANIFEST_DEFAULT);
     let body = json!({
         "id": "/",
         "name": name,
@@ -158,9 +119,13 @@ async fn get_manifest(Query(q): Query<ManifestQuery>) -> Response {
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": bg,
-        "theme_color": theme,
-        "icons": icons,
+        "background_color": color,
+        "theme_color": color,
+        "icons": [
+            { "src": i192, "sizes": "192x192", "type": "image/png", "purpose": "any" },
+            { "src": i512, "sizes": "512x512", "type": "image/png", "purpose": "any" },
+            { "src": mask, "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+        ],
     })
     .to_string();
     (
@@ -173,11 +138,46 @@ async fn get_manifest(Query(q): Query<ManifestQuery>) -> Response {
         .into_response()
 }
 
-async fn revalidate_static_assets(req: Request, next: Next) -> Response {
+async fn security_and_cache_headers(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let is_static = !path.starts_with("/api/") && !path.starts_with("/ws/");
+    if path.starts_with("/ws/") && !profile::same_origin_ok(req.headers()) {
+        return (StatusCode::FORBIDDEN, "cross-origin websocket rejected").into_response();
+    }
+    let is_mutation = matches!(
+        *req.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    );
+    if is_mutation
+        && req.headers().contains_key(COOKIE)
+        && !profile::same_origin_ok(req.headers())
+    {
+        return profile::api_err(StatusCode::FORBIDDEN, "cross-origin request blocked").into_response();
+    }
+
+    let is_api = path.starts_with("/api/");
+    let is_static = !is_api && !path.starts_with("/ws/");
+    let is_https = env::var_os("FLY_APP_NAME").is_some()
+        || req
+            .headers()
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("https"));
+
     let mut res = next.run(req).await;
-    if is_static && !res.headers().contains_key(CACHE_CONTROL) {
+    let hdrs = res.headers_mut();
+    hdrs.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    hdrs.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    hdrs.insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    if is_https {
+        hdrs.insert(
+            STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    if is_api && !hdrs.contains_key(CACHE_CONTROL) {
+        hdrs.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    } else if is_static && !hdrs.contains_key(CACHE_CONTROL) {
         // ponytail: short TTL instead of a JS/CSS bundler with content hashes; add hashing if 5m post-deploy staleness hurts
         let is_subresource = path != "/sw.js"
             && (path.ends_with(".js")
@@ -189,11 +189,12 @@ async fn revalidate_static_assets(req: Request, next: Next) -> Response {
         } else {
             HeaderValue::from_static("no-cache")
         };
-        res.headers_mut().insert(CACHE_CONTROL, val);
+        hdrs.insert(CACHE_CONTROL, val);
     }
     res
 }
 
+#[cfg(test)]
 pub fn build_app(
     runs: Arc<RunStore>,
     rooms: Arc<RoomHub>,
@@ -216,9 +217,22 @@ pub fn build_app_with_secret(
         rooms,
         db,
         link_limiter: Arc::new(LinkRateLimiter::new()),
+        guest_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 10)),
+        gacha_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 60)),
+        sync_code_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 10)),
+        runs_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 60)),
+        leaderboard_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 60)),
         social_limiter: Arc::new(LinkRateLimiter::with_limits(
             social::SOCIAL_RATE_WINDOW,
             social::SOCIAL_RATE_MAX_HITS,
+        )),
+        social_read_limiter: Arc::new(LinkRateLimiter::with_limits(
+            social::SOCIAL_RATE_WINDOW,
+            social::SOCIAL_READ_MAX_PER_MIN,
+        )),
+        social_write_limiter: Arc::new(LinkRateLimiter::with_limits(
+            social::SOCIAL_RATE_WINDOW,
+            social::SOCIAL_WRITE_MAX_PER_MIN,
         )),
         backup_secret,
     };
@@ -234,7 +248,7 @@ pub fn build_app_with_secret(
         .route("/api/social/mail/read", post(social::post_mail_read))
         .route("/api/social/mail/delete", post(social::post_mail_delete))
         .layer(DefaultBodyLimit::max(social::MAX_SOCIAL_BODY_BYTES))
-        .layer(middleware::from_fn(social::security_headers));
+        .layer(middleware::from_fn_with_state(state.clone(), social::rate_limit_social));
 
     Router::new()
         .route("/api/health", get(runs::health))
@@ -269,7 +283,27 @@ pub fn build_app_with_secret(
         .route_service("/room/{code}", ServeFile::new(index_path))
         .with_state(state)
         .fallback_service(ServeDir::new(static_dir))
-        .layer(middleware::from_fn(revalidate_static_assets))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn(security_and_cache_headers))
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+    println!("Shutdown signal received; draining connections and checkpointing WAL...");
 }
 
 #[tokio::main]
@@ -302,20 +336,29 @@ async fn main() {
     };
 
     println!("Neko Type running at http://{addr} (db: {db_path})");
+    let boot_now = db::unix_secs_now();
     db.backfill_point_gift_ledger(db::utc_days_now());
-    db.purge_expired_mail(db::unix_secs_now());
-    // ponytail: single-process hourly sweep for expired Paw Mail; move to an external cron only if multi-instance.
+    db.purge_expired_mail(boot_now);
+    db.purge_expired_sessions_and_guests(boot_now);
+    // ponytail: single-process hourly sweep for expired Paw Mail, sessions, and stale guests; move to cron if multi-instance.
     let sweep_db = Arc::clone(&db);
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(social::PAW_MAIL_SWEEP_SECS));
         ticker.tick().await;
         loop {
             ticker.tick().await;
-            sweep_db.run(|db| db.purge_expired_mail(db::unix_secs_now())).await;
+            sweep_db
+                .run(|db| {
+                    let now = db::unix_secs_now();
+                    db.purge_expired_mail(now);
+                    db.purge_expired_sessions_and_guests(now);
+                })
+                .await;
         }
     });
     let backup_secret = BackupSecret::from_env();
     let rooms = Arc::new(RoomHub::new(Arc::clone(&db)));
+    let shutdown_db = Arc::clone(&db);
     let app = build_app_with_secret(
         Arc::new(RunStore::new()),
         rooms,
@@ -327,11 +370,14 @@ async fn main() {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await
     {
         eprintln!("Server error: {err}");
+        shutdown_db.checkpoint_wal();
         process::exit(1);
     }
+    shutdown_db.checkpoint_wal();
 }
 
 #[cfg(test)]
@@ -402,5 +448,72 @@ mod tests {
             assert_eq!(v["name"], want_name);
             assert_eq!(v["icons"][0]["src"], want_icon);
         }
+    }
+
+    #[tokio::test]
+    async fn global_security_headers_no_store_and_csrf_origin_guard() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (_, tok) = db.create_guest().unwrap();
+        let app = build_app(
+            Arc::new(RunStore::new()),
+            Arc::new(RoomHub::new(Arc::clone(&db))),
+            db,
+            "static",
+        );
+
+        let prof = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/profile")
+                    .header(COOKIE, format!("neko_session={tok}"))
+                    .header("x-forwarded-proto", "https")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(prof.status(), StatusCode::OK);
+        assert_eq!(prof.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("private, no-store"));
+        assert_eq!(prof.headers().get(X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()), Some("nosniff"));
+        assert_eq!(prof.headers().get(X_FRAME_OPTIONS).and_then(|v| v.to_str().ok()), Some("DENY"));
+        assert_eq!(prof.headers().get(REFERRER_POLICY).and_then(|v| v.to_str().ok()), Some("same-origin"));
+        assert!(prof.headers().get(STRICT_TRANSPORT_SECURITY).is_some());
+
+        // Catalog preserves public max-age=15
+        let cat = app.clone().oneshot(Request::builder().uri("/api/catalog").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(cat.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("public, max-age=15"));
+
+        // Cross-origin cookie POST blocked with 403; same-origin allowed
+        let evil = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/logout")
+                    .header(COOKIE, format!("neko_session={tok}"))
+                    .header("host", "neko-type.fly.dev")
+                    .header("origin", "https://evil.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(evil.status(), StatusCode::FORBIDDEN);
+
+        let ok = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/logout")
+                    .header(COOKIE, format!("neko_session={tok}"))
+                    .header("host", "neko-type.fly.dev")
+                    .header("origin", "https://neko-type.fly.dev")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
     }
 }

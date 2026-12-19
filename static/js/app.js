@@ -11,8 +11,10 @@ import { createGachaController } from './gacha.js';
 import { createCatsController } from './cats.js';
 import { createSocialController } from './social.js';
 import { createIcon } from './icons.js';
+import { fetchJson } from './http.js';
 import { createHouseController } from './house.js';
 import { createStatsController } from './stats.js';
+import { wireSyncControls } from './sync-ui.js';
 import { createStealthController, isStealthBlockedState, sanitizeStealthSkin, shouldShowStealthHint } from './stealth.js';
 
 const STORAGE_SEEN_WELCOME = 'neko_seen_welcome';
@@ -256,8 +258,12 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
   journeyScene.setCat(prof.active_cat_id);
   coffeeScene.setCats(prof.active_cat_id, pickCompanionCatId(prof.active_cat_id));
   bongoCat.setCat(prof.active_cat_id);
-  landingHero.refresh();
-  refreshCardArt(prof.active_cat_id);
+  if (!landingRootEl.hidden) {
+    landingHero.refresh();
+    refreshCardArt(prof.active_cat_id);
+  } else if (!playHubEl.hidden || (soloModeHubEl && !soloModeHubEl.hidden)) {
+    refreshCardArt(prof.active_cat_id);
+  }
   if (prof.nickname) {
     houseWelcomeEl.textContent = `Welcome back, ${prof.nickname}`;
     houseWelcomeEl.hidden = false;
@@ -373,11 +379,17 @@ function renderEventBanners() {
   renderEventBanner(landingEventBannerEl, active, true);
 }
 
+let catalogReqSeq = 0;
+let profileReqSeq = 0;
+let equipReqSeq = 0;
+let soloRunReqSeq = 0;
+
 async function refreshCatalog() {
+  const seq = ++catalogReqSeq;
   try {
-    const res = await fetch('/api/catalog');
-    if (!res.ok) return;
-    catalogData = await res.json();
+    const { res, data: nextCat } = await fetchJson('/api/catalog');
+    if (!res.ok || seq !== catalogReqSeq) return;
+    catalogData = nextCat;
     hydrateCatalogCats(catalogData.cats);
     renderEventBanners();
     if (profileData) {
@@ -390,44 +402,43 @@ async function refreshCatalog() {
 }
 
 async function refreshProfile() {
+  const seq = ++profileReqSeq;
   const epoch = socialUnreadEpoch;
   try {
-    const res = await fetch('/api/profile');
-    if (!res.ok) return;
-    const prof = await res.json();
+    const { res, data: prof } = await fetchJson('/api/profile');
+    if (!res.ok || seq !== profileReqSeq) return;
     applyProfileEverywhere(prof, epoch);
   } catch { /* offline fallback */ }
 }
 
 async function equipCatServer(catId) {
+  const seq = ++equipReqSeq;
   try {
-    const res = await fetch('/api/profile/update', {
+    const { res, data: prof } = await fetchJson('/api/profile/update', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ active_cat_id: catId }),
     });
-    if (!res.ok) return;
-    const prof = await res.json();
+    if (!res.ok || seq !== equipReqSeq) return;
     applyProfileEverywhere(prof);
   } catch { /* ignore */ }
 }
 
 async function bootstrapCatalogAndProfile() {
   try {
-    const [catRes, profRes] = await Promise.all([
-      fetch('/api/catalog'),
-      fetch('/api/profile'),
+    const [cat, prof] = await Promise.all([
+      fetchJson('/api/catalog'),
+      fetchJson('/api/profile'),
     ]);
-    if (catRes.ok) {
-      catalogData = await catRes.json();
+    if (cat.res.ok) {
+      catalogData = cat.data;
       hydrateCatalogCats(catalogData.cats);
       renderEventBanners();
       landingHero.refresh();
       refreshCardArt(initialCatId);
     }
-    if (profRes.ok) {
-      const prof = await profRes.json();
-      applyProfileEverywhere(prof);
+    if (prof.res.ok) {
+      applyProfileEverywhere(prof.data);
     }
   } catch {
     landingHero.refresh();
@@ -446,13 +457,13 @@ function updateDurationButtons(dur, locked = false) {
 }
 
 async function fetchNewRun(dur) {
-  const res = await fetch('/api/runs/start', {
+  const { res, data } = await fetchJson('/api/runs/start', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ duration_secs: dur }),
   });
-  if (!res.ok) throw new Error(`start failed (${res.status})`);
-  return res.json();
+  if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
+  return data;
 }
 
 function prefetchRun(dur) {
@@ -851,6 +862,7 @@ function openJourneyMap() {
 async function startJourneyChapter(chapterId) {
   const ch = catalogData?.story_chapters?.find((c) => c.id === chapterId);
   if (!ch) return;
+  const seq = ++soloRunReqSeq;
 
   stopTickLoop();
   track.stop();
@@ -883,14 +895,13 @@ async function startJourneyChapter(chapterId) {
   if (!stealth.isActive()) journeyScene.start();
 
   try {
-    const res = await fetch('/api/runs/start', {
+    const { res, data } = await fetchJson('/api/runs/start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ story_chapter: chapterId }),
     });
-    const data = await res.json();
     if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
-    if (navMode !== 'solo' || soloSubMode !== 'journey' || activeStoryChapter?.id !== chapterId) return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'journey' || activeStoryChapter?.id !== chapterId) return;
     currentRun = data;
     engine = createEngine(currentRun.words, 0);
     view.renderWords(currentRun.words);
@@ -900,7 +911,7 @@ async function startJourneyChapter(chapterId) {
     view.setFocused(true);
     afterSoloRunLoaded();
   } catch (err) {
-    if (navMode !== 'solo' || soloSubMode !== 'journey') return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'journey') return;
     engine = null;
     view.showError(err.message || 'Could not start story chapter.');
     retryBtn.hidden = false;
@@ -909,6 +920,7 @@ async function startJourneyChapter(chapterId) {
 }
 
 async function loadQuoteRun(len = quoteLength) {
+  const seq = ++soloRunReqSeq;
   stopTickLoop();
   track.stop();
   journeyScene.stop();
@@ -946,14 +958,13 @@ async function loadQuoteRun(len = quoteLength) {
   if (!stealth.isActive()) coffeeScene.start();
 
   try {
-    const res = await fetch('/api/runs/start', {
+    const { res, data } = await fetchJson('/api/runs/start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ quote_length: len, exclude_quote_id: lastQuoteId }),
     });
-    const data = await res.json();
     if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
-    if (navMode !== 'solo' || soloSubMode !== 'quotes') return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'quotes') return;
     currentRun = data;
     activeQuoteMeta = data.quote || null;
     if (activeQuoteMeta) {
@@ -969,7 +980,7 @@ async function loadQuoteRun(len = quoteLength) {
     view.setFocused(true);
     afterSoloRunLoaded();
   } catch (err) {
-    if (navMode !== 'solo' || soloSubMode !== 'quotes') return;
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'quotes') return;
     engine = null;
     view.showError(err.message || 'Could not load quote.');
     retryBtn.hidden = false;
@@ -1072,13 +1083,12 @@ async function finishSoloRun() {
   };
 
   try {
-    const res = await fetch('/api/runs/finish', {
+    const { res, data: canonical } = await fetchJson('/api/runs/finish', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(sub),
     });
     if (!res.ok) throw new Error(`status ${res.status}`);
-    const canonical = await res.json();
     if (currentRun?.run_id !== runId) return;
     view.showResults(canonical, samples, '');
     renderStoryResult(canonical.story || null, storyChapter);
@@ -1106,6 +1116,7 @@ async function finishSoloRun() {
 }
 
 async function loadSoloRun(dur = durationSecs) {
+  const seq = ++soloRunReqSeq;
   stopTickLoop();
   journeyScene.stop();
   coffeeScene.stop();
@@ -1137,8 +1148,9 @@ async function loadSoloRun(dur = durationSecs) {
   bongoCat.reset();
 
   try {
-    currentRun = await consumeRun(dur);
-    if (navMode !== 'solo' || soloSubMode !== 'free') return;
+    const nextRun = await consumeRun(dur);
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
+    currentRun = nextRun;
     engine = createEngine(currentRun.words, currentRun.duration_secs);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
@@ -1148,6 +1160,7 @@ async function loadSoloRun(dur = durationSecs) {
     afterSoloRunLoaded();
     prefetchRun(dur);
   } catch {
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
     if (navMode !== 'solo' || soloSubMode !== 'free') return;
     engine = null;
     view.showError('Could not reach the Neko Type server.');
@@ -1260,7 +1273,9 @@ const battle = createBattleController({
 
 function loadTrainDummyWpm() {
   try {
-    const n = Number(localStorage.getItem(STORAGE_TRAIN_DUMMY_WPM));
+    const raw = localStorage.getItem(STORAGE_TRAIN_DUMMY_WPM);
+    if (raw === null || raw === '') return 60;
+    const n = Number(raw);
     if (Number.isFinite(n)) return Math.max(20, Math.min(160, Math.round(n / 5) * 5));
   } catch { /* ignore */ }
   return 60;
@@ -1360,7 +1375,7 @@ const stats = createStatsController({
   },
 });
 
-function switchNav(target, roomCode = null) {
+function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {}) {
   navMode = target;
   if (target !== 'guide') {
     lastAppNav = target;
@@ -1450,23 +1465,23 @@ function switchNav(target, roomCode = null) {
   } else if (target === 'gacha') {
     markWelcomeSeen();
     gacha.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'cats') {
     markWelcomeSeen();
     cats.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'social') {
     markWelcomeSeen();
     social.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'house') {
     markWelcomeSeen();
     house.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   } else if (target === 'stats') {
     markWelcomeSeen();
     stats.show();
-    refreshProfile();
+    if (!skipProfileRefresh) refreshProfile();
   }
   syncStealthLock();
 }
@@ -2281,12 +2296,12 @@ async function saveLandingNameIfChanged() {
   const nick = landingNameInput.value.trim().slice(0, 16);
   if (nick && (!profileData || nick !== profileData.nickname)) {
     try {
-      const res = await fetch('/api/profile/update', {
+      const { res, data } = await fetchJson('/api/profile/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ nickname: nick }),
       });
-      if (res.ok) applyProfileEverywhere(await res.json());
+      if (res.ok && data?.player_id) applyProfileEverywhere(data);
     } catch { /* continue with current profile */ }
   }
 }
@@ -2297,101 +2312,37 @@ async function enterPlayFromLanding() {
   switchNav('play');
 }
 
-landingGenSyncBtn.addEventListener('click', async () => {
-  landingGenSyncBtn.disabled = true;
-  landingGenMsg.textContent = '';
-  landingGenMsg.hidden = true;
-  try {
-    await saveLandingNameIfChanged();
-    const res = await fetch('/api/profile/sync-code', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'failed');
-    landingSyncCodeEl.textContent = data.sync_code;
-    landingCodeRow.hidden = false;
-    landingGenMsg.textContent = 'Save this code — enter it on another device to sync your cats, house & stats.';
-    landingGenMsg.hidden = false;
-    await refreshProfile();
-  } catch (err) {
-    landingGenMsg.textContent = err.message;
-    landingGenMsg.hidden = false;
-  } finally {
-    landingGenSyncBtn.disabled = false;
-  }
-});
-
-landingCopySyncBtn.addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(landingSyncCodeEl.textContent);
-    landingCopySyncBtn.textContent = 'copied!';
-    setTimeout(() => { landingCopySyncBtn.textContent = 'copy'; }, 1400);
-  } catch { /* ignore */ }
-});
-
 landingPlayTopBtn.addEventListener('click', enterPlayFromLanding);
 landingStartBtn.addEventListener('click', enterPlayFromLanding);
 
-landingSyncBtn.addEventListener('click', async () => {
-  const code = landingSyncInput.value.trim().toUpperCase();
-  if (!code) {
-    landingSyncMsg.textContent = 'Paste your sync code first.';
-    landingSyncInput.focus();
-    return;
-  }
-  landingSyncMsg.textContent = '';
-  try {
-    const res = await fetch('/api/profile/link', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sync_code: code }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'invalid sync code');
+wireSyncControls({
+  genBtn: landingGenSyncBtn,
+  copyBtn: landingCopySyncBtn,
+  codeEl: landingSyncCodeEl,
+  codeRowEl: landingCodeRow,
+  genMsgEl: landingGenMsg,
+  linkInput: landingSyncInput,
+  linkBtn: landingSyncBtn,
+  backupBtn: landingBackupBtn,
+  backupInput: landingBackupInput,
+  linkMsgEl: landingSyncMsg,
+  emptyLinkMsg: 'Paste your sync code first.',
+  beforeGenerate: saveLandingNameIfChanged,
+  onGenerated: refreshProfile,
+  onLinked(data) {
     applyProfileEverywhere(data);
-    landingSyncInput.value = '';
     landingSyncMsg.textContent = `Welcome back, ${data.nickname}! Your cats, house & stats are restored.`;
     markWelcomeSeen();
-    switchNav('house');
-  } catch (err) {
-    landingSyncMsg.textContent = err.message;
-  }
-});
-
-landingSyncInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') landingSyncBtn.click();
-});
-
-landingBackupBtn.addEventListener('click', () => {
-  landingBackupInput.value = '';
-  landingBackupInput.click();
-});
-
-landingBackupInput.addEventListener('change', async () => {
-  const file = landingBackupInput.files?.[0];
-  landingBackupInput.value = '';
-  if (!file) return;
-  landingSyncMsg.textContent = '';
-  if (file.size > 540 * 1024) {
-    landingSyncMsg.textContent = 'Backup file is too large.';
-    return;
-  }
-  try {
-    const text = await file.text();
-    const res = await fetch('/api/profile/backup/restore', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: text,
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'invalid backup file');
+    switchNav('house', null, { skipProfileRefresh: true });
+  },
+  onRestored(data) {
     applyProfileEverywhere(data.profile);
     landingSyncMsg.textContent = data.mode === 'relinked'
       ? `Welcome back, ${data.profile.nickname}! Linked to your live account.`
       : `Welcome back, ${data.profile.nickname}! Signed backup restored.`;
     markWelcomeSeen();
-    switchNav('house');
-  } catch (err) {
-    landingSyncMsg.textContent = err.message;
-  }
+    switchNav('house', null, { skipProfileRefresh: true });
+  },
 });
 
 topStreakEl.addEventListener('click', () => switchNav('stats'));
@@ -2445,7 +2396,7 @@ if (initialStealth) {
   switchNav('battle', roomMatch[1].toUpperCase());
 } else if (shouldSkipLanding()) {
   markWelcomeSeen();
-  switchNav('house');
+  switchNav('house', null, { skipProfileRefresh: true });
 } else {
   switchNav('guide');
 }

@@ -1,5 +1,6 @@
 import { createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
 function formatMetricValue(metric, value) {
@@ -179,11 +180,10 @@ export function createLeaderboardController() {
     const force = targetEpoch > 0 && syncedEpoch.get(key) !== targetEpoch;
     try {
       const qs = new URLSearchParams({ metric, period });
-      const res = await fetch(
+      const { res, data } = await fetchJson(
         `/api/leaderboard?${qs.toString()}`,
         force ? { cache: 'reload' } : undefined,
       );
-      const data = await res.json();
       if (seq !== reqSeq) return;
       if (!res.ok) throw new Error(data.error || 'could not load leaderboard');
       if (force) syncedEpoch.set(key, targetEpoch);
@@ -221,5 +221,5 @@ export function createLeaderboardController() {
     rootEl.hidden = true;
   }
 
-  return { show, hide, refresh, invalidate };
+  return { show, hide, invalidate };
 }

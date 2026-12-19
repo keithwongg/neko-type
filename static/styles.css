@@ -12,6 +12,7 @@
   --accent: #b85614;
   --accent-hover: #a0480e;
   --accent-soft: #fce8d5;
+  --accent-ink: #fffaf2;
   --error: #b42318;
   --error-bg: #fde4e4;
   --error-extra: #fffaf2;
@@ -60,6 +61,7 @@ html.cb-mode .chart-acc-line { opacity: 0.95; stroke-width: 2; }
 
 /* Normal Dark Mode (warm espresso/cocoa, opt-in via #btn-toggle-dark) */
 html.dark-mode {
+  color-scheme: dark;
   --bg: #19130f;
   --dot: #2c221b;
   --surface: #251d17;
@@ -73,6 +75,7 @@ html.dark-mode {
   --accent: #f09352;
   --accent-hover: #f5a66e;
   --accent-soft: #3a271a;
+  --accent-ink: #19130f;
   --error: #ff8b82;
   --error-bg: #3e1f1d;
   --error-extra: #19130f;
@@ -81,24 +84,6 @@ html.dark-mode {
   --points: #6fd08c;
   --points-soft: #1c3123;
   --focus-ring: #6ec6ff;
-}
-
-html.dark-mode .btn-primary,
-html.dark-mode .nav-play-btn:not(.active),
-html.dark-mode .mode-pill.active,
-html.dark-mode .btn-dex-equip:hover:not(:disabled),
-html.dark-mode .guide-pill.active,
-html.dark-mode .tag-you,
-html.dark-mode .trail-num-badge,
-html.dark-mode .track-lap-pill.is-you,
-html.dark-mode .race-wrap-beach .race-lane-label.is-you,
-html.dark-mode .race-wrap-mountain .race-lane-label.is-you,
-html.dark-mode .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm,
-html.dark-mode .badge-card-state.is-equipped,
-html.dark-mode .cat-card.selected::after,
-html.dark-mode .cat-chip.selected::after,
-html.dark-mode #btn-house-edit.active {
-  color: #19130f;
 }
 
 html.dark-mode .landing-topbar,
@@ -163,6 +148,7 @@ html.dark-mode.cb-mode {
   --accent: #ff9f43;
   --accent-hover: #ffb266;
   --accent-soft: #382514;
+  --accent-ink: #10131a;
   --error: #6ec6ff;
   --error-bg: #162e45;
   --error-extra: #10131a;
@@ -173,22 +159,8 @@ html.dark-mode.cb-mode {
   --focus-ring: #ff9f43;
 }
 
-html.dark-mode.cb-mode .btn-primary,
-html.dark-mode.cb-mode .nav-play-btn,
-html.dark-mode.cb-mode .mode-pill.active,
-html.dark-mode.cb-mode .btn-dex-equip:hover:not(:disabled),
-html.dark-mode.cb-mode .guide-pill.active,
-html.dark-mode.cb-mode .tag-you,
-html.dark-mode.cb-mode .trail-num-badge,
-html.dark-mode.cb-mode .track-lap-pill.is-you,
-html.dark-mode.cb-mode .race-wrap-beach .race-lane-label.is-you,
-html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you,
-html.dark-mode.cb-mode .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm,
-html.dark-mode.cb-mode .badge-card-state.is-equipped,
-html.dark-mode.cb-mode .cat-card.selected::after,
-html.dark-mode.cb-mode .cat-chip.selected::after,
-html.dark-mode.cb-mode #btn-house-edit.active {
-  color: #10131a;
+html.dark-mode.cb-mode .nav-play-btn.active {
+  color: var(--accent-ink);
 }
 
 html.dark-mode.cb-mode .landing-topbar,
@@ -308,13 +280,13 @@ body.is-landing .offline-banner {
 .app-icon-btn[data-app-icon="paw"] img,
 .app-icon-btn[data-app-icon="paw-dark"] img {
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 /* Consistent high-contrast keyboard focus ring */
 button:focus-visible,
 a:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -511,7 +483,6 @@ body.is-typing .topbar {
 
 .ui-icon-pixel {
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .ui-icon-inline.ui-icon-pixel {
@@ -546,7 +517,7 @@ body.is-typing .topbar {
   border-radius: 10px;
   border: 2px solid var(--border);
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
   box-shadow: 2px 2px 0 var(--border);
   cursor: pointer;
   transition: transform 100ms ease, box-shadow 100ms ease, filter 120ms ease;
@@ -601,7 +572,7 @@ body.is-typing .topbar {
 
 .mode-pill.active {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 /* Pixel-art training & battle tracks */
@@ -628,16 +599,11 @@ body.is-typing .topbar {
   width: 100%;
 }
 
-.race-stage[hidden] {
-  display: none;
-}
-
 .track-canvas,
 .race-canvas {
   display: block;
   width: 100%;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .track-canvas {
@@ -693,7 +659,7 @@ body.is-typing .topbar {
 .race-wrap-beach .race-lane-label.is-you {
   background: var(--accent);
   border-color: #2b1e16;
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .race-wrap-beach .race-lane-wpm {
@@ -701,7 +667,7 @@ body.is-typing .topbar {
 }
 
 .race-wrap-beach .race-lane-label.is-you .race-lane-wpm {
-  color: #ffe8c8;
+  color: var(--accent-ink);
 }
 
 .race-wrap-city {
@@ -741,7 +707,7 @@ body.is-typing .topbar {
 .race-wrap-mountain .race-lane-label.is-you {
   background: var(--accent);
   border-color: #182433;
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .race-wrap-mountain .race-lane-wpm {
@@ -749,7 +715,7 @@ body.is-typing .topbar {
 }
 
 .race-wrap-mountain .race-lane-label.is-you .race-lane-wpm {
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .race-wrap-duel {
@@ -973,10 +939,6 @@ body.is-typing .topbar {
   transform: translateX(-50%) scale(1.06);
 }
 
-.duel-banner[hidden] {
-  display: none;
-}
-
 .track-laps-strip {
   position: absolute;
   bottom: 7px;
@@ -1001,7 +963,7 @@ body.is-typing .topbar {
 
 .track-lap-pill.is-you {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .race-labels {
@@ -1026,10 +988,6 @@ body.is-typing .topbar {
   color: #e4e7f7;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.race-lane-label[hidden] {
-  display: none;
 }
 
 .race-lane-label.is-you {
@@ -1059,10 +1017,6 @@ body.is-typing .topbar {
 .race-countdown.go {
   color: #b7f5a3;
   background: rgba(43, 30, 22, 0.22);
-}
-
-.race-countdown[hidden] {
-  display: none;
 }
 
 /* Cozy Milk-Tea Typing Notebook Card */
@@ -1098,10 +1052,6 @@ body.is-typing .topbar {
 
 .typing-card::after {
   left: 44px;
-}
-
-.typing-card[hidden] {
-  display: none;
 }
 
 .hud-row {
@@ -1161,7 +1111,6 @@ body.is-typing .topbar {
   width: 76px;
   height: 48px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .typing-stage {
@@ -1276,10 +1225,6 @@ body.is-typing .topbar {
   font-weight: 700;
 }
 
-.focus-overlay[hidden] {
-  display: none;
-}
-
 .controls-row {
   display: flex;
   align-items: center;
@@ -1293,10 +1238,6 @@ body.is-typing .controls-row {
   opacity: 0.35;
 }
 
-.controls-row[hidden] {
-  display: none;
-}
-
 .shortcut-hint {
   font-size: 0.74rem;
   color: var(--subtle);
@@ -1307,28 +1248,6 @@ body.is-typing .controls-row {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.battle-root[hidden],
-.battle-panel[hidden],
-.share-card[hidden],
-.host-controls[hidden],
-.style-picker-row[hidden],
-.style-picker-section[hidden],
-.duel-mode-card[hidden],
-.battle-inline-field[hidden],
-.track-wrap[hidden] {
-  display: none;
-}
-
-.battle-mode-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.battle-mode-bar {
-  width: fit-content;
 }
 
 .duel-mode-card {
@@ -1417,7 +1336,6 @@ body.is-typing .controls-row {
   border-radius: 6px;
   border: 1.5px solid var(--border);
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .style-card-compact .style-preview-canvas {
@@ -1446,8 +1364,7 @@ body.is-typing .controls-row {
   gap: 16px;
 }
 
-.battle-profile-row,
-.style-picker-row {
+.battle-profile-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1542,7 +1459,7 @@ body.is-typing .controls-row {
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
   font-size: 0.6rem;
   font-weight: 800;
   line-height: 1.25;
@@ -1564,7 +1481,7 @@ body.is-typing .controls-row {
   padding: 0 4px;
   border-radius: 4px;
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
   font-size: 0.66rem;
   font-weight: 800;
   line-height: 1.3;
@@ -1581,7 +1498,6 @@ body.is-typing .controls-row {
   width: 48px;
   height: 36px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .cat-chip {
@@ -1597,7 +1513,6 @@ body.is-typing .controls-row {
   width: 32px;
   height: 24px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   flex-shrink: 0;
 }
 
@@ -1778,7 +1693,7 @@ body.is-typing .controls-row {
 
 .tag-you {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .tag-host {
@@ -1868,7 +1783,6 @@ body.is-typing .controls-row {
   height: 32px;
   display: block;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .weapon-card-name {
@@ -2101,8 +2015,7 @@ body.is-typing .controls-row {
   gap: 12px;
 }
 
-.error-row:empty,
-.error-banner[hidden] + .btn-secondary[hidden] {
+.error-row:not(:has(> :not([hidden]))) {
   display: none;
 }
 
@@ -2150,7 +2063,7 @@ body.is-typing .controls-row {
 
 .btn-primary {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
   border: 2px solid var(--border);
   box-shadow: 2px 2px 0 var(--border);
   padding: 9px 18px;
@@ -2205,10 +2118,6 @@ body.is-typing .controls-row {
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-
-.results-card[hidden] {
-  display: none;
 }
 
 .results-hero {
@@ -2381,15 +2290,6 @@ body.is-typing .controls-row {
   gap: 14px;
 }
 
-.gacha-root[hidden],
-.house-root[hidden],
-.sync-panel[hidden],
-.gacha-reveal[hidden],
-.house-subpanel[hidden],
-.house-edit-hint[hidden] {
-  display: none;
-}
-
 .sync-panel {
   display: flex;
   flex-direction: column;
@@ -2403,10 +2303,6 @@ body.is-typing .controls-row {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.sync-row[hidden] {
-  display: none;
 }
 
 .backup-link {
@@ -2432,10 +2328,6 @@ body.is-typing .controls-row {
   border: 1.5px solid var(--points);
   padding: 2px 8px;
   border-radius: 999px;
-}
-
-.synced-badge[hidden] {
-  display: none;
 }
 
 .sync-code {
@@ -2492,7 +2384,6 @@ body.is-typing .controls-row {
   width: 144px;
   height: 174px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .gacha-actions-row {
@@ -2972,7 +2863,7 @@ body.is-typing .controls-row {
 
 .btn-dex-equip:hover:not(:disabled) {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .btn-dex-equip:disabled {
@@ -2993,7 +2884,6 @@ body.is-typing .controls-row {
   width: 100%;
   aspect-ratio: 360 / 160;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   cursor: pointer;
 }
 
@@ -3005,8 +2895,8 @@ body.is-typing .controls-row {
   top: auto;
   bottom: 8px;
   left: 10px;
-  background: rgba(217, 119, 54, 0.94);
-  color: #fffaf2;
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .house-header {
@@ -3023,7 +2913,7 @@ body.is-typing .controls-row {
 
 #btn-house-edit.active {
   background: var(--points);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 #btn-house-share.active {
@@ -3074,11 +2964,7 @@ body.is-typing .controls-row {
 
 .house-cat-card:hover:not(:disabled) .btn-dex-equip {
   background: var(--accent);
-  color: #fffaf2;
-}
-
-html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
-  color: #10131a;
+  color: var(--accent-ink);
 }
 
 .house-cat-card:hover:not(:disabled) .btn-dex-equipped {
@@ -3140,7 +3026,6 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
   width: 36px;
   height: 30px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   flex-shrink: 0;
 }
 
@@ -3167,7 +3052,6 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
   height: 18px;
   box-sizing: content-box;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   border-radius: 4px;
   border: 1.5px solid var(--border);
   flex-shrink: 0;
@@ -3183,15 +3067,9 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
   width: 72px;
   height: 60px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 @media (max-width: 560px) {
-  .cat-dex-grid,
-  .shop-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .landing-cards,
   .stats-kpi-grid {
     grid-template-columns: 1fr 1fr;
   }
@@ -3204,7 +3082,7 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
 
 .guide-pill.active {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .landing-root,
@@ -3217,11 +3095,6 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
 .landing-root {
   width: 100%;
   gap: 0;
-}
-
-.landing-root[hidden],
-.stats-root[hidden] {
-  display: none;
 }
 
 .landing-hero-stage {
@@ -3242,7 +3115,6 @@ html.dark-mode.cb-mode .house-cat-card:hover:not(:disabled) .btn-dex-equip {
   height: 100%;
   object-fit: cover;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   display: block;
 }
 
@@ -3425,7 +3297,6 @@ html.cb-mode .landing-topbar {
   width: 64px;
   height: 48px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   display: block;
 }
 
@@ -3442,10 +3313,6 @@ html.cb-mode .landing-topbar {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.profile-active-badge[hidden] {
-  display: none;
 }
 
 .profile-badges-strip {
@@ -3560,7 +3427,7 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
 
 .badge-card-state.is-equipped {
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
 }
 
 .badge-card-desc {
@@ -3572,7 +3439,7 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
 .badge-card-progress {
   font-size: 0.68rem;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--subtle);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3605,7 +3472,6 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
   width: 16px;
   height: 16px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .badge-pill.has-label {
@@ -3630,7 +3496,6 @@ html.dark-mode.cb-mode .badge-card:not(.is-locked).badge-architect { border-colo
   width: 16px;
   height: 16px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .badge-pill.badge-cat_master { background: #efe2d1; color: #5c3d22; border-color: #b38867; }
@@ -3676,7 +3541,6 @@ html.dark-mode.cb-mode .badge-pill.badge-architect { background: #133138; color:
   width: 32px;
   height: 32px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .badge-medallion.badge-cat_master { background: #b88c68; --badge-ring: #f5e6d3; border-color: var(--border); }
@@ -3761,7 +3625,6 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   border-radius: 8px;
   border: 2px solid var(--border);
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .landing-card-head {
@@ -4068,7 +3931,6 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   border-radius: 8px;
   border: 2px solid var(--border);
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .mode-hub-title {
@@ -4326,7 +4188,6 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   width: 96px;
   height: 72px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   display: block;
 }
 
@@ -4392,7 +4253,6 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   width: 48px;
   height: 36px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   display: block;
 }
 
@@ -4543,7 +4403,7 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fffaf2;
+  color: var(--accent-ink);
   border: 2px solid var(--border);
   font-size: 0.64rem;
   font-weight: 800;
@@ -4567,7 +4427,6 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   width: 36px;
   height: 36px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   display: block;
 }
 
@@ -4576,7 +4435,6 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   width: 44px;
   height: 33px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   display: block;
 }
 
@@ -4967,10 +4825,6 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
 }
 
 /* Events: dismissible top & landing banners, leaderboard winner panel, race-loss modal */
-.event-banner[hidden],
-.event-winner-panel[hidden] {
-  display: none;
-}
 
 .event-banner {
   position: relative;
@@ -5005,7 +4859,6 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   height: 48px;
   flex-shrink: 0;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .event-banner-copy {
@@ -5081,7 +4934,6 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
 }
 
 .event-winner-panel {
-  --event-card-bg: var(--surface);
   position: relative;
   overflow: hidden;
   display: flex;
@@ -5170,7 +5022,6 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   height: 48px;
   flex-shrink: 0;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .event-winner-info {
@@ -5224,7 +5075,6 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   width: 80px;
   height: 60px;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .event-race-modal h3 {
@@ -5463,15 +5313,6 @@ html.dark-mode.cb-mode .mode-pill.active .nav-badge {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .social-mail-body {
-    transition: none;
-  }
-  .social-mail-body.is-entering {
-    animation: none;
-  }
-}
-
 .social-row {
   display: flex;
   align-items: center;
@@ -5554,12 +5395,6 @@ html.dark-mode.cb-mode .mode-pill.active .nav-badge {
   background: var(--accent-soft);
 }
 
-html.dark-mode .mail-card.is-unread,
-html.dark-mode.cb-mode .mail-card.is-unread {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .mail-card-head {
   display: flex;
   align-items: center;
@@ -5621,7 +5456,6 @@ html.dark-mode.cb-mode .mail-card.is-unread {
   padding: 2px;
   box-sizing: content-box;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   flex-shrink: 0;
   background: var(--surface);
   border: 1.5px solid var(--border-soft);
@@ -5639,7 +5473,6 @@ html.dark-mode.cb-mode .mail-card.is-unread {
   height: 24px;
   box-sizing: content-box;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   flex-shrink: 0;
   border: 1.5px solid var(--border);
   border-radius: 6px;
@@ -5751,7 +5584,6 @@ html.dark-mode.cb-mode .mail-card.is-unread {
   height: 28px;
   box-sizing: content-box;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
   border-radius: 6px;
   border: 2px solid var(--border);
   flex-shrink: 0;

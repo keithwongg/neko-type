@@ -69,10 +69,6 @@ html[data-stealth="obsidian"], html[data-stealth="obsidian"] body { background-c
   -webkit-font-smoothing: antialiased;
 }
 
-#stealth-shell[hidden] {
-  display: none !important;
-}
-
 :where(#stealth-shell button) {
   font-family: inherit;
   color: inherit;

@@ -71,13 +71,17 @@ test('styles.css dark-mode and dark-mode.cb-mode meet WCAG AA and keep QR white'
     ['--points', '--surface'],
   ];
 
+  const root = extractVars(extractRuleBody(css, ':root'));
+  const cb = extractVars(extractRuleBody(css, 'html.cb-mode'));
   const dark = extractVars(extractRuleBody(css, 'html.dark-mode'));
   for (const [fg, bg] of pairs) assertAA(`dark ${fg}/${bg}`, dark[fg], dark[bg]);
-  assertAA('dark btn ink', '#19130f', dark['--accent']);
+  assertAA('light --accent-ink/--accent', root['--accent-ink'], root['--accent']);
+  assertAA('cb --accent-ink/--accent', root['--accent-ink'], cb['--accent']);
+  assertAA('dark --accent-ink/--accent', dark['--accent-ink'], dark['--accent']);
 
   const darkCb = extractVars(extractRuleBody(css, 'html.dark-mode.cb-mode'));
   for (const [fg, bg] of pairs) assertAA(`dark-cb ${fg}/${bg}`, darkCb[fg], darkCb[bg]);
-  assertAA('dark-cb btn ink', '#10131a', darkCb['--accent']);
+  assertAA('dark-cb --accent-ink/--accent', darkCb['--accent-ink'], darkCb['--accent']);
   assertAA('dark-cb cb-pill active ink', '#10131a', darkCb['--error']);
 
   const qrBody = extractRuleBody(css, 'html.dark-mode .qr-box');
@@ -87,8 +91,9 @@ test('styles.css dark-mode and dark-mode.cb-mode meet WCAG AA and keep QR white'
   const cbPillBody = extractRuleBody(css, 'html.dark-mode.cb-mode .cb-pill.active');
   assert.match(cbPillBody, /color:\s*(#10131a|var\(--error-extra\))/i);
 
-  assert.match(css, /html\.dark-mode \.btn-primary[\s\S]*?color:\s*#19130f/i);
-  assert.match(css, /html\.dark-mode\.cb-mode \.btn-primary[\s\S]*?color:\s*#10131a/i);
+  assert.match(extractRuleBody(css, '.btn-primary'), /color:\s*var\(--accent-ink\)/);
+  assert.equal(dark['--accent-ink'], '#19130f');
+  assert.equal(darkCb['--accent-ink'], '#10131a');
 
   for (const [lvl, hex] of [
     ['hm-0', '#1f2937'],
@@ -695,15 +700,17 @@ test('styles.css overrides translucent light surfaces and all filled accent/poin
   assert.match(css, /html\.dark-mode \.landing-topbar[\s\S]*?rgba\(\s*37\s*,\s*29\s*,\s*23/i);
   assert.match(css, /html\.dark-mode\.cb-mode \.landing-topbar[\s\S]*?rgba\(\s*24\s*,\s*28\s*,\s*36/i);
 
-  // Critical 2: .nav-play-btn must not clobber .active in html.dark-mode, and all filled badges get dark ink
-  assert.ok(css.includes('html.dark-mode .nav-play-btn:not(.active)'), 'dark .nav-play-btn must exclude .active');
-  assert.ok(!/html\.dark-mode \.nav-play-btn[,\s\{]/.test(css), 'dark .nav-play-btn must not match .active without :not(.active)');
+  // Critical 2: .nav-play-btn uses --accent-ink without clobbering .active in dark mode, and all filled badges use --accent-ink
+  assert.match(extractRuleBody(css, '.nav-play-btn'), /color:\s*var\(--accent-ink\)/);
+  assert.match(extractRuleBody(css, '.nav-play-btn.active'), /color:\s*#ffe08a/i);
+  assert.match(extractRuleBody(css, 'html.dark-mode.cb-mode .nav-play-btn.active'), /color:\s*var\(--accent-ink\)/);
+  assert.ok(!/html\.dark-mode \.nav-play-btn[,\s\{]/.test(css), 'dark .nav-play-btn must not clobber .active');
   const dark = extractVars(extractRuleBody(css, 'html.dark-mode'));
   const darkCb = extractVars(extractRuleBody(css, 'html.dark-mode.cb-mode'));
   assertAA('dark .nav-play-btn.active ink on --border', '#ffe08a', dark['--border']);
-  assertAA('dark-cb .nav-play-btn.active ink on --border', '#10131a', darkCb['--border']);
-  assertAA('dark #btn-house-edit.active ink on --points', '#19130f', dark['--points']);
-  assertAA('dark-cb #btn-house-edit.active ink on --points', '#10131a', darkCb['--points']);
+  assertAA('dark-cb .nav-play-btn.active ink on --border', darkCb['--accent-ink'], darkCb['--border']);
+  assertAA('dark #btn-house-edit.active ink on --points', dark['--accent-ink'], dark['--points']);
+  assertAA('dark-cb #btn-house-edit.active ink on --points', darkCb['--accent-ink'], darkCb['--points']);
 
   for (const badge of [
     '.guide-pill.active',
@@ -711,10 +718,12 @@ test('styles.css overrides translucent light surfaces and all filled accent/poin
     '.trail-num-badge',
     '.track-lap-pill.is-you',
     '.race-wrap-beach .race-lane-label.is-you',
+    '.race-wrap-beach .race-lane-label.is-you .race-lane-wpm',
+    '.house-edit-hint',
+    '.house-cat-card:hover:not(:disabled) .btn-dex-equip',
     '#btn-house-edit.active',
   ]) {
-    assert.ok(css.includes(`html.dark-mode ${badge}`), `missing html.dark-mode ink override for ${badge}`);
-    assert.ok(css.includes(`html.dark-mode.cb-mode ${badge}`), `missing html.dark-mode.cb-mode ink override for ${badge}`);
+    assert.match(extractRuleBody(css, badge), /color:\s*var\(--accent-ink\)/, `missing var(--accent-ink) on ${badge}`);
   }
 });
 

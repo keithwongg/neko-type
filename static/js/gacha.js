@@ -1,4 +1,5 @@
 import { compareCatsByRarity, getCat, RARITY_RANK, renderCatPreview, renderCatSilhouette } from './cat-sprites.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
 const MACHINE_W = 48;
@@ -808,22 +809,43 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     }
   }
 
+  let refreshedDuringPull = false;
+
+  function updatePullButtons() {
+    if (!catalog || !profile) return;
+    const c1 = catalog.gacha.cost_single;
+    const c5 = catalog.gacha.cost_five;
+    const c100 = catalog.gacha.cost_hundred;
+    pull1Btn.disabled = rolling || profile.points < c1;
+    pull5Btn.disabled = rolling || profile.points < c5;
+    if (pull100Btn && c100 != null) {
+      pull100Btn.disabled = rolling || profile.points < c100;
+    }
+  }
+
   async function doPull(count) {
     if (rolling) return;
     cancelPendingSyncPrompt();
     rolling = true;
+    refreshedDuringPull = false;
     lastDropRarity = null;
     showError('');
     revealEl.hidden = true;
     machineEl.classList.remove('fx-rare', 'fx-epic', 'fx-legendary', 'fx-god', 'fx-event');
     machineEl.classList.add('shaking');
-    render();
+    updatePullButtons();
+    drawMachine();
     sfx.playTick();
 
     const activeUnclaimed = catalog?.events?.find((e) => e.active && !e.claimed_by) ?? null;
     const hadActiveEvent = Boolean(catalog?.events?.some((e) => e.active));
 
     rollTimerId = setInterval(() => {
+      if (rootEl.hidden) {
+        clearInterval(rollTimerId);
+        rollTimerId = null;
+        return;
+      }
       crankPhase = (crankPhase + 1) % 4;
       rollTick++;
       drawMachine();
@@ -831,8 +853,8 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
     }, 90);
 
     try {
-      const [res] = await Promise.all([
-        fetch('/api/gacha/pull', {
+      const [{ res, data }] = await Promise.all([
+        fetchJson('/api/gacha/pull', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -842,7 +864,6 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
         }),
         new Promise((r) => setTimeout(r, 540)),
       ]);
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'pull failed');
 
       const hasAwarded = data.pulls.some((item) => !item.event_race_lost);
@@ -852,27 +873,29 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
       clearInterval(rollTimerId);
       rollTimerId = null;
       machineEl.classList.remove('shaking');
-      rolling = false;
 
       if (hadActiveEvent || data.event_race_loss) {
         await Promise.all([onProfileRefresh(), onCatalogRefresh ? onCatalogRefresh() : Promise.resolve()]);
       } else {
         await onProfileRefresh();
       }
+      rolling = false;
       renderReveal(data);
-      if (bestRarity) {
-        sfx.playReveal(bestRarity);
-        if (bestRarity !== 'common') {
-          void machineEl.offsetWidth;
-          machineEl.classList.add(`fx-${bestRarity}`);
-          launchRarityBurst(machineCanvas, bestRarity);
+      if (!rootEl.hidden) {
+        if (bestRarity) {
+          sfx.playReveal(bestRarity);
+          if (bestRarity !== 'common') {
+            void machineEl.offsetWidth;
+            machineEl.classList.add(`fx-${bestRarity}`);
+            launchRarityBurst(machineCanvas, bestRarity);
+          }
         }
-      }
-      if (data.event_race_loss && raceModalEl) {
-        showRaceLossModal(data.event_race_loss);
-        pendingSyncAfterRace = shouldPromptGachaSync(profile, syncPromptDismissed);
-      } else {
-        scheduleSyncPrompt();
+        if (data.event_race_loss && raceModalEl) {
+          showRaceLossModal(data.event_race_loss);
+          pendingSyncAfterRace = shouldPromptGachaSync(profile, syncPromptDismissed);
+        } else {
+          scheduleSyncPrompt();
+        }
       }
     } catch (err) {
       showError(err.message || 'Gacha pull failed.');
@@ -881,7 +904,12 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
       rollTimerId = null;
       machineEl.classList.remove('shaking');
       rolling = false;
-      render();
+      if (refreshedDuringPull) {
+        updatePullButtons();
+        drawMachine();
+      } else {
+        render();
+      }
     }
   }
 
@@ -960,6 +988,7 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
   function setData(catData, profData) {
     catalog = catData;
     profile = profData;
+    if (rolling) refreshedDuringPull = true;
     if (!rootEl.hidden) render();
   }
 
@@ -970,6 +999,9 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
   }
 
   function hide() {
+    clearInterval(rollTimerId);
+    rollTimerId = null;
+    machineEl.classList.remove('shaking');
     cancelPendingSyncPrompt();
     closeSyncPrompt();
     rootEl.hidden = true;

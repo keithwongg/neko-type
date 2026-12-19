@@ -72,7 +72,7 @@ test('event rarity applies chromatic glow, santa_hat pixels, and valid CSS rules
   const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
   assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
   for (const needle of [
-    '.event-banner[hidden]',
+    '[hidden]',
     '.rarity-pill.rarity-event',
     '.cat-glow-event',
     '.event-race-modal',

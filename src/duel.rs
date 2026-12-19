@@ -40,16 +40,6 @@ impl Weapon {
             _ => Self::Hammer,
         }
     }
-
-    #[allow(dead_code)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Sword => "sword",
-            Self::Bow => "bow",
-            Self::Katana => "katana",
-            Self::Hammer => "hammer",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,7 +365,7 @@ mod tests {
         assert_eq!(Weapon::from_opt(Some("BOOK")), Weapon::Bow);
         assert_eq!(Weapon::from_opt(Some("unknown")), Weapon::Sword);
         assert_eq!(Weapon::from_opt(None), Weapon::Sword);
-        assert_eq!(Weapon::Bow.as_str(), "bow");
+        assert_eq!(serde_json::to_string(&Weapon::Bow).unwrap(), "\"bow\"");
         let mut wrng = StdRng::seed_from_u64(1);
         let _ = Weapon::random(&mut wrng);
 

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, X_CONTENT_TYPE_OPTIONS};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog;
 use crate::db::{unix_secs_now, Db, Placement};
-use crate::profile::{api_err, extract_session_token};
+use crate::profile::{api_err, client_ip_from_ext, extract_session_token, too_many_requests, OkResponse};
 use crate::AppState;
 
 pub const PAW_MAIL_TTL_SECS: i64 = 3 * 86_400;
@@ -23,11 +23,35 @@ pub const GIFT_MIN_RUNS: u32 = 5;
 pub const MAX_MAIL_MESSAGE_CHARS: usize = 240;
 pub const MAX_SOCIAL_BODY_BYTES: usize = 4 * 1024;
 pub const MAX_OUTGOING_PENDING: u32 = 50;
+pub const MAX_FRIENDS: u32 = 200;
+pub const MAX_PENDING_REQUESTS: u32 = 200;
 pub const DISCOVER_DEFAULT_LIMIT: i64 = 10;
 pub const DISCOVER_SEARCH_LIMIT: i64 = 20;
 pub const MAIL_LIST_LIMIT: i64 = 100;
 pub const SOCIAL_RATE_WINDOW: Duration = Duration::from_secs(60);
 pub const SOCIAL_RATE_MAX_HITS: usize = 30;
+pub const SOCIAL_READ_MAX_PER_MIN: usize = 120;
+pub const SOCIAL_WRITE_MAX_PER_MIN: usize = 40;
+
+pub async fn rate_limit_social(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let ip = client_ip_from_ext(req.headers(), req.extensions());
+    let limiter = if matches!(*req.method(), Method::GET | Method::HEAD) {
+        &state.social_read_limiter
+    } else {
+        &state.social_write_limiter
+    };
+    if let Err(retry) = limiter.check_and_record_with_retry(&ip, Instant::now()) {
+        let mut res = too_many_requests(retry, "too many social requests — slow down");
+        res.headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
+        return res;
+    }
+    next.run(req).await
+}
 
 const NO_STORE: &str = "private, no-store";
 
@@ -62,11 +86,6 @@ struct PlayersResponse {
 #[derive(Serialize)]
 struct FriendStatusResponse {
     status: &'static str,
-}
-
-#[derive(Serialize)]
-struct OkResponse {
-    ok: bool,
 }
 
 #[derive(Deserialize)]
@@ -191,14 +210,6 @@ fn escape_like(raw: &str) -> String {
         out.push(ch);
     }
     out
-}
-
-pub async fn security_headers(req: Request, next: Next) -> Response {
-    let mut res = next.run(req).await;
-    let hdrs = res.headers_mut();
-    hdrs.insert(CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
-    hdrs.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    res
 }
 
 fn no_store_json<T: Serialize>(body: T) -> Response {
@@ -348,9 +359,9 @@ impl Db {
             Ok(rows.filter_map(Result::ok).collect())
         };
 
-        let friends = query_group("AND f.status = 'accepted' ORDER BY LOWER(p.nickname) ASC, p.id ASC")?;
-        let incoming = query_group("AND f.status = 'pending' AND f.requester_id != ?1 ORDER BY f.created_at DESC, p.id ASC")?;
-        let outgoing = query_group("AND f.status = 'pending' AND f.requester_id = ?1 ORDER BY f.created_at DESC, p.id ASC")?;
+        let friends = query_group("AND f.status = 'accepted' ORDER BY LOWER(p.nickname) ASC, p.id ASC LIMIT 200")?;
+        let incoming = query_group("AND f.status = 'pending' AND f.requester_id != ?1 ORDER BY f.created_at DESC, p.id ASC LIMIT 200")?;
+        let outgoing = query_group("AND f.status = 'pending' AND f.requester_id = ?1 ORDER BY f.created_at DESC, p.id ASC LIMIT 200")?;
         let unread_mail = count_unread_mail_on_conn(&conn, me, now);
         let social_unread = (incoming.len() as u32).saturating_add(unread_mail);
         Ok(SocialOverview {
@@ -459,12 +470,25 @@ impl Db {
             .optional()
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))?;
 
+        let count_accepted = |pid: &str| -> Result<u32, SocialErr> {
+            tx.query_row(
+                "SELECT COUNT(*) FROM friendships
+                 WHERE (player_a = ?1 OR player_b = ?1) AND status = 'accepted'",
+                params![pid],
+                |r| r.get(0),
+            )
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))
+        };
+
         let outcome = match existing {
             Some((ref st, _)) if st == "accepted" => {
                 return Err((StatusCode::CONFLICT, "already friends"));
             }
             Some((_, ref req)) if req == me => "pending",
             Some(_) => {
+                if count_accepted(me)? >= MAX_FRIENDS || count_accepted(target)? >= MAX_FRIENDS {
+                    return Err((StatusCode::BAD_REQUEST, "friend list is full"));
+                }
                 tx.execute(
                     "UPDATE friendships SET status = 'accepted', updated_at = ?1
                      WHERE player_a = ?2 AND player_b = ?3",
@@ -474,6 +498,9 @@ impl Db {
                 "accepted"
             }
             None => {
+                if count_accepted(me)? >= MAX_FRIENDS {
+                    return Err((StatusCode::BAD_REQUEST, "friend list is full"));
+                }
                 let outgoing: u32 = tx
                     .query_row(
                         "SELECT COUNT(*) FROM friendships
@@ -486,6 +513,19 @@ impl Db {
                     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))?;
                 if outgoing >= MAX_OUTGOING_PENDING {
                     return Err((StatusCode::BAD_REQUEST, "too many pending friend requests"));
+                }
+                let target_incoming: u32 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM friendships
+                         WHERE (player_a = ?1 OR player_b = ?1)
+                           AND status = 'pending'
+                           AND requester_id != ?1",
+                        params![target],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))?;
+                if target_incoming >= MAX_PENDING_REQUESTS {
+                    return Err((StatusCode::BAD_REQUEST, "player has too many pending friend requests"));
                 }
                 tx.execute(
                     "INSERT INTO friendships (player_a, player_b, requester_id, status, created_at, updated_at)
@@ -508,17 +548,44 @@ impl Db {
             return Err((StatusCode::NOT_FOUND, "friend request not found"));
         }
         let (pa, pb) = canonical_pair(me, target);
-        let conn = self.lock_write();
-        let changed = conn
-            .execute(
-                "UPDATE friendships SET status = 'accepted', updated_at = ?1
-                 WHERE player_a = ?2 AND player_b = ?3 AND status = 'pending' AND requester_id = ?4",
-                params![now, pa, pb, target],
+        let mut conn = self.lock_write();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db transaction failed"))?;
+        let exists: bool = tx
+            .query_row(
+                "SELECT 1 FROM friendships
+                 WHERE player_a = ?1 AND player_b = ?2 AND status = 'pending' AND requester_id = ?3",
+                params![pa, pb, target],
+                |_| Ok(true),
             )
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db update failed"))?;
-        if changed == 0 {
+            .optional()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))?
+            .unwrap_or(false);
+        if !exists {
             return Err((StatusCode::NOT_FOUND, "friend request not found"));
         }
+        for pid in [me, target] {
+            let cnt: u32 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM friendships
+                     WHERE (player_a = ?1 OR player_b = ?1) AND status = 'accepted'",
+                    params![pid],
+                    |r| r.get(0),
+                )
+                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))?;
+            if cnt >= MAX_FRIENDS {
+                return Err((StatusCode::BAD_REQUEST, "friend list is full"));
+            }
+        }
+        tx.execute(
+            "UPDATE friendships SET status = 'accepted', updated_at = ?1
+             WHERE player_a = ?2 AND player_b = ?3 AND status = 'pending' AND requester_id = ?4",
+            params![now, pa, pb, target],
+        )
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db update failed"))?;
+        tx.commit()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db commit failed"))?;
         Ok("accepted")
     }
 
@@ -899,7 +966,6 @@ impl Db {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db transaction failed"))?;
-        let _ = tx.execute("DELETE FROM paw_mail WHERE expires_at <= ?1", params![now]);
 
         if !is_accepted_friend(&tx, sender_id, friend_id)? {
             return Err((StatusCode::FORBIDDEN, "you can only visit accepted friends"));
@@ -1098,19 +1164,6 @@ impl Db {
     }
 
     pub fn list_paw_mail_at(&self, player_id: &str, is_sent: bool, now: i64) -> Result<MailListResponse, SocialErr> {
-        let has_expired = {
-            let conn = self.lock_read();
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM paw_mail WHERE expires_at <= ?1 LIMIT 1)",
-                params![now],
-                |r| Ok(r.get::<_, i64>(0)? != 0),
-            )
-            .unwrap_or(false)
-        };
-        if has_expired {
-            self.purge_expired_mail(now);
-        }
-
         let conn = self.lock_read();
         let db_err = || (StatusCode::INTERNAL_SERVER_ERROR, "mail query failed");
         let sql = if is_sent {
@@ -1329,7 +1382,7 @@ mod tests {
         let (pid, tok) = db.create_guest().unwrap();
         db.update_profile(&pid, Some(nick), None).unwrap();
         if synced {
-            db.generate_sync_code(&pid).unwrap();
+            db.generate_sync_code(&pid, Some(&tok)).unwrap();
         }
         (pid, tok)
     }
@@ -1718,15 +1771,21 @@ mod tests {
         assert_eq!(inbox_after_rm.items.len(), 1);
         assert!(!inbox_after_rm.items[0].is_friend);
 
-        // At exact expiry, lazy purge drops read lock (no deadlock on in-memory DB) and hard-deletes row
+        // At exact expiry, GET hides expired rows on read-only path without taking write lock;
+        // hourly sweeper (purge_expired_mail) performs the physical hard delete.
         let inbox_exp = db.list_paw_mail_at(&b, false, t0 + 259_200).unwrap();
         assert_eq!(inbox_exp.items.len(), 0);
         let outbox_exp = db.list_paw_mail_at(&a, true, t0 + 259_200).unwrap();
         assert_eq!(outbox_exp.items.len(), 0);
-        let row_count: i64 = db.lock_read()
+        let row_count_before: i64 = db.lock_read()
             .query_row("SELECT COUNT(*) FROM paw_mail", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(row_count, 0);
+        assert_eq!(row_count_before, 1);
+        assert_eq!(db.purge_expired_mail(t0 + 259_200), 1);
+        let row_count_after: i64 = db.lock_read()
+            .query_row("SELECT COUNT(*) FROM paw_mail", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(row_count_after, 0);
     }
 
     #[tokio::test]
@@ -1898,5 +1957,70 @@ mod tests {
         // Table still exists with 1 row
         let cnt: i64 = db.lock_read().query_row("SELECT COUNT(*) FROM paw_mail", [], |r| r.get(0)).unwrap();
         assert_eq!(cnt, 1);
+    }
+
+    #[tokio::test]
+    async fn social_ip_rate_limits_and_friend_caps() {
+        let (db, app) = test_app();
+        // Unauthenticated GETs still hit social_read_limiter (120/min) before SQLite
+        for i in 0..=SOCIAL_READ_MAX_PER_MIN {
+            let (st, hdrs, _) = req_json(&app, "GET", "/api/social/overview", None, None).await;
+            if i < SOCIAL_READ_MAX_PER_MIN {
+                assert_eq!(st, StatusCode::UNAUTHORIZED);
+            } else {
+                assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+                assert!(hdrs.get(CACHE_CONTROL).and_then(|v| v.to_str().ok()).unwrap_or("").contains("no-store"));
+            }
+        }
+        assert_eq!(player_count(&db), 0);
+
+        // Friend cap (200) and incoming pending cap (200)
+        let (me, _) = make_player(&db, "Popular", true);
+        let (other, _) = make_player(&db, "Extra", true);
+        {
+            let conn = db.lock_write();
+            for i in 0..MAX_FRIENDS {
+                let fid = format!("f-{i:03}");
+                conn.execute(
+                    "INSERT INTO players (id, sync_hash, nickname, created_at) VALUES (?1, ?2, ?3, 100)",
+                    params![fid, format!("h-{i:03}"), format!("F{i}")],
+                )
+                .unwrap();
+                let (pa, pb) = canonical_pair(&me, &fid);
+                conn.execute(
+                    "INSERT INTO friendships (player_a, player_b, requester_id, status, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'accepted', 100, 100)",
+                    params![pa, pb, me],
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(db.request_friend(&me, &other, 200).unwrap_err(), (StatusCode::BAD_REQUEST, "friend list is full"));
+
+        // Incoming pending cap on target
+        let (target, _) = make_player(&db, "InboxFull", true);
+        let (sender, _) = make_player(&db, "LateSender", true);
+        {
+            let conn = db.lock_write();
+            for i in 0..MAX_PENDING_REQUESTS {
+                let sid = format!("p-{i:03}");
+                conn.execute(
+                    "INSERT INTO players (id, sync_hash, nickname, created_at) VALUES (?1, ?2, ?3, 100)",
+                    params![sid, format!("ph-{i:03}"), format!("P{i}")],
+                )
+                .unwrap();
+                let (pa, pb) = canonical_pair(&sid, &target);
+                conn.execute(
+                    "INSERT INTO friendships (player_a, player_b, requester_id, status, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'pending', 100, 100)",
+                    params![pa, pb, sid],
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(
+            db.request_friend(&sender, &target, 200).unwrap_err(),
+            (StatusCode::BAD_REQUEST, "player has too many pending friend requests")
+        );
     }
 }

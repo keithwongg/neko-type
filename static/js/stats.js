@@ -1,6 +1,8 @@
 import { BADGES, createBadgeMedallion, createBadgePill } from './badges.js';
 import { getCat, renderCatPreview } from './cat-sprites.js';
+import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
+import { wireSyncControls } from './sync-ui.js';
 
 function formatRunDate(unixSecs) {
   const d = new Date(unixSecs * 1000);
@@ -84,7 +86,6 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   let profile = null;
   let durFilter = 'all';
   let srcFilter = 'all';
-  let latestStats = null;
   let savingBadge = false;
 
   function showError(msg) {
@@ -111,12 +112,11 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     profile = { ...profile, active_badge_id: nextBadgeId };
     renderBadges();
     try {
-      const res = await fetch('/api/profile/update', {
+      const { res, data } = await fetchJson('/api/profile/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ active_badge_id: nextBadgeId }),
       });
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'could not update badge');
       if (!data?.player_id || data.player_id === startPlayerId) {
         await onProfileRefresh(data);
@@ -430,7 +430,6 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   }
 
   function renderStats(data) {
-    latestStats = data;
     const s = data.summary;
     kpiRunsEl.textContent = String(s.total_runs);
     kpiBestEl.textContent = String(s.best_wpm);
@@ -461,16 +460,21 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     }
   }
 
+  let statsReqSeq = 0;
+  let syncActionBusy = false;
+
   async function fetchStats() {
+    const seq = ++statsReqSeq;
     showError('');
     renderFilterPills();
     try {
       const qs = new URLSearchParams({ duration: durFilter, source: srcFilter });
-      const res = await fetch(`/api/stats?${qs.toString()}`);
-      const data = await res.json();
+      const { res, data } = await fetchJson(`/api/stats?${qs.toString()}`);
+      if (seq !== statsReqSeq) return;
       if (!res.ok) throw new Error(data.error || 'could not load stats');
       renderStats(data);
     } catch (err) {
+      if (seq !== statsReqSeq) return;
       showError(err.message);
     }
   }
@@ -483,12 +487,11 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     }
     setNameMsg('');
     try {
-      const res = await fetch('/api/profile/update', {
+      const { res, data } = await fetchJson('/api/profile/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ nickname: clean }),
       });
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'could not update name');
       setNameMsg(`Saved as ${data.nickname}!`);
       await onProfileRefresh();
@@ -502,96 +505,59 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     if (e.key === 'Enter') saveDisplayName();
   });
 
-  genSyncBtn.addEventListener('click', async () => {
-    syncMsgEl.textContent = '';
-    try {
-      const res = await fetch('/api/profile/sync-code', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'failed');
-      syncCodeEl.textContent = data.sync_code;
-      codeRowEl.hidden = false;
-      syncMsgEl.textContent = 'Save this code — enter it on another device to sync your cats, house & stats.';
+  wireSyncControls({
+    genBtn: genSyncBtn,
+    copyBtn: copySyncBtn,
+    codeEl: syncCodeEl,
+    codeRowEl: codeRowEl,
+    genMsgEl: syncMsgEl,
+    linkInput,
+    linkBtn,
+    backupBtn: restoreBackupBtn,
+    backupInput: restoreBackupInput,
+    linkMsgEl: syncMsgEl,
+    isBusy: () => syncActionBusy,
+    setBusy: (v) => { syncActionBusy = v; },
+    async onGenerated() {
       await onProfileRefresh();
-    } catch (err) {
-      syncMsgEl.textContent = err.message;
-    }
-  });
-
-  logoutBtn.addEventListener('click', async () => {
-    syncMsgEl.textContent = '';
-    try {
-      const res = await fetch('/api/profile/logout', { method: 'POST' });
-      if (!res.ok) throw new Error('logout failed');
-      codeRowEl.hidden = true;
-      await onProfileRefresh();
-      await fetchStats();
-      syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
-      if (onLogout) onLogout();
-    } catch (err) {
-      syncMsgEl.textContent = err.message;
-    }
-  });
-
-  copySyncBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(syncCodeEl.textContent);
-      copySyncBtn.textContent = 'copied!';
-      setTimeout(() => { copySyncBtn.textContent = 'copy'; }, 1400);
-    } catch { /* ignore */ }
-  });
-
-  linkBtn.addEventListener('click', async () => {
-    const code = linkInput.value.trim().toUpperCase();
-    if (!code) return;
-    syncMsgEl.textContent = '';
-    try {
-      const res = await fetch('/api/profile/link', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sync_code: code }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'invalid sync code');
-      linkInput.value = '';
+    },
+    async onLinked(data) {
       syncMsgEl.textContent = `Linked! Welcome back, ${data.nickname}.`;
       await onProfileRefresh();
       await fetchStats();
-    } catch (err) {
-      syncMsgEl.textContent = err.message;
-    }
-  });
-
-  restoreBackupBtn.addEventListener('click', () => {
-    restoreBackupInput.value = '';
-    restoreBackupInput.click();
-  });
-
-  restoreBackupInput.addEventListener('change', async () => {
-    const file = restoreBackupInput.files?.[0];
-    restoreBackupInput.value = '';
-    if (!file) return;
-    syncMsgEl.textContent = '';
-    if (file.size > 540 * 1024) {
-      syncMsgEl.textContent = 'Backup file is too large.';
-      return;
-    }
-    try {
-      const text = await file.text();
-      const res = await fetch('/api/profile/backup/restore', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: text,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'could not restore backup');
+    },
+    async onRestored(data) {
       const nick = data.profile?.nickname || 'Neko';
       syncMsgEl.textContent = data.mode === 'relinked'
         ? `Linked back to ${nick}'s live account!`
         : `Restored ${nick}'s signed backup!`;
       await onProfileRefresh();
       await fetchStats();
+    },
+  });
+
+  logoutBtn.addEventListener('click', async () => {
+    if (syncActionBusy) return;
+    syncActionBusy = true;
+    logoutBtn.disabled = true;
+    syncMsgEl.textContent = '';
+    try {
+      const res = await fetch('/api/profile/logout', { method: 'POST' });
+      if (!res.ok) throw new Error('logout failed');
+      statsReqSeq += 1;
+      codeRowEl.hidden = true;
+      await onProfileRefresh();
+      syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
+      if (onLogout) {
+        onLogout();
+      } else {
+        await fetchStats();
+      }
     } catch (err) {
       syncMsgEl.textContent = err.message;
+    } finally {
+      syncActionBusy = false;
+      logoutBtn.disabled = false;
     }
   });
 
@@ -625,5 +591,5 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     rootEl.hidden = true;
   }
 
-  return { setProfile, show, hide, getLatest: () => latestStats };
+  return { setProfile, show, hide };
 }
