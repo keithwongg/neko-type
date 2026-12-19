@@ -19,7 +19,7 @@ use crate::duel::{
 };
 use crate::profile;
 use crate::quotes::{self, QuoteDef};
-use crate::runs::{self, FinishRunRequest, Keystrokes, LAP_CHARS};
+use crate::runs::{self, FinishRunRequest, Keystrokes};
 use crate::words;
 
 const CODE_LEN: usize = 6;
@@ -44,10 +44,12 @@ const MAX_WS_CONNECTIONS: usize = 1_200;
 const MAX_WS_PER_IP: usize = 15;
 const MAX_WS_MSGS_PER_SEC: u32 = 30;
 const CREATE_PRIVATE_MAX_PER_MIN: usize = 5;
+const JOIN_PRIVATE_MAX_PER_MIN: usize = 30;
 const START_PRACTICE_MAX_PER_MIN: usize = 15;
 const JOIN_PUBLIC_MAX_PER_MIN: usize = 20;
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SUBMIT_ELAPSED_GRACE_MS: u64 = 2_500;
+const SUBMIT_ELAPSED_UNDER_GRACE_MS: u64 = 1_500;
 const BROADCAST_CAPACITY: usize = 32;
 const MAX_WS_MSG_BYTES: usize = 64 * 1024;
 const EMPTY_GRACE_SECS: u64 = 15;
@@ -88,6 +90,7 @@ enum Phase {
     },
     Collecting {
         started_at: Instant,
+        race_started_at: Instant,
     },
     DuelParryQte {
         started_at: Instant,
@@ -214,6 +217,7 @@ pub struct RoomHub {
     active_ws: AtomicUsize,
     active_ws_per_ip: Mutex<HashMap<String, usize>>,
     create_private_limiter: profile::LinkRateLimiter,
+    join_private_limiter: profile::LinkRateLimiter,
     practice_limiter: profile::LinkRateLimiter,
     public_join_limiter: profile::LinkRateLimiter,
     public_wait_secs: u64,
@@ -775,7 +779,6 @@ async fn commit_finalization_async(room: &Room, db: &Arc<Db>, pending: PendingFi
 }
 
 fn finalize_race_plan(inner: &mut RoomInner, now: Instant) -> PendingFinalization {
-    let minutes = f64::from(inner.duration_secs) / 60.0;
     let mut standings: Vec<Standing> = inner
         .racers
         .iter()
@@ -821,8 +824,7 @@ fn finalize_race_plan(inner: &mut RoomInner, now: Instant) -> PendingFinalizatio
                     rounds_won: 0,
                 }
             } else {
-                let net_wpm = ((f64::from(r.chars) / 5.0) / minutes).round() as u32;
-                let laps = ((f64::from(r.chars) / LAP_CHARS) * 100.0).round() / 100.0;
+                // Never score unsubmitted human racers from unverified client Progress ticks
                 Standing {
                     rank: 0,
                     id: r.id.clone(),
@@ -832,10 +834,10 @@ fn finalize_race_plan(inner: &mut RoomInner, now: Instant) -> PendingFinalizatio
                     necklace_id: r.necklace_id.clone(),
                     badge_id: r.badge_id.clone(),
                     is_bot: false,
-                    net_wpm: net_wpm.min(350),
-                    raw_wpm: r.wpm.min(350),
+                    net_wpm: 0,
+                    raw_wpm: 0,
                     accuracy: 0.0,
-                    laps,
+                    laps: 0.0,
                     points_preview: 0,
                     connected: r.connected,
                     hp: 0,
@@ -940,10 +942,9 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 finished_prompt: finished,
             }
         } else {
-            let mins = round_elapsed_secs.max(1.0) / 60.0;
-            let est = ((f64::from(r.chars) / 5.0) / mins).round() as u32;
+            // Unsubmitted human racers cannot win duel rounds off forged Progress ticks
             DuelRoundScore {
-                wpm: est.min(350),
+                wpm: 0,
                 accuracy: 0.0,
                 points_preview: 0,
                 clean_chars: false,
@@ -1465,7 +1466,10 @@ impl Room {
                         elapsed_secs,
                     ));
                 } else if elapsed_ms >= dur_ms {
-                    inner.phase = Phase::Collecting { started_at: now };
+                    inner.phase = Phase::Collecting {
+                        started_at: now,
+                        race_started_at: started_at,
+                    };
                     action.broadcasts.push(to_json(&ServerMsg::RaceEnding));
                 } else {
                     inner.phase = Phase::Racing {
@@ -1488,7 +1492,7 @@ impl Room {
                     action.broadcasts.push(tick_msg);
                 }
             }
-            Phase::Collecting { started_at } => {
+            Phase::Collecting { started_at, .. } => {
                 let all_submitted = inner
                     .racers
                     .iter()
@@ -1570,6 +1574,10 @@ impl RoomHub {
                 Duration::from_secs(60),
                 CREATE_PRIVATE_MAX_PER_MIN,
             ),
+            join_private_limiter: profile::LinkRateLimiter::with_limits(
+                Duration::from_secs(60),
+                JOIN_PRIVATE_MAX_PER_MIN,
+            ),
             practice_limiter: profile::LinkRateLimiter::with_limits(
                 Duration::from_secs(60),
                 START_PRACTICE_MAX_PER_MIN,
@@ -1618,6 +1626,10 @@ impl RoomHub {
 
     fn allow_create_private(&self, ip: &str, now: Instant) -> bool {
         self.create_private_limiter.check_and_record(ip, now)
+    }
+
+    fn allow_join_private(&self, ip: &str, now: Instant) -> bool {
+        self.join_private_limiter.check_and_record(ip, now)
     }
 
     fn allow_start_practice(&self, ip: &str, now: Instant) -> bool {
@@ -2579,13 +2591,21 @@ impl RoomHub {
                 keystrokes,
             } => {
                 if matches!(inner.phase, Phase::Racing { .. } | Phase::Collecting { .. }) {
-                    let racing_elapsed_exceeded = match inner.phase {
+                    let dur_ms = u64::from(inner.duration_secs) * 1000;
+                    let server_ms_opt = match inner.phase {
                         Phase::Racing { started_at, .. } if now >= started_at => {
-                            let server_ms = now.saturating_duration_since(started_at).as_millis() as u64;
-                            elapsed_ms > server_ms.saturating_add(SUBMIT_ELAPSED_GRACE_MS)
+                            Some(now.saturating_duration_since(started_at).as_millis() as u64)
                         }
-                        _ => false,
+                        Phase::Collecting { race_started_at, .. } if now >= race_started_at => {
+                            Some(
+                                (now.saturating_duration_since(race_started_at).as_millis() as u64)
+                                    .min(dur_ms),
+                            )
+                        }
+                        _ => None,
                     };
+                    let racing_elapsed_exceeded = server_ms_opt
+                        .is_some_and(|server_ms| elapsed_ms > server_ms.saturating_add(SUBMIT_ELAPSED_GRACE_MS));
                     let can_submit = inner
                         .racers
                         .iter()
@@ -2593,11 +2613,25 @@ impl RoomHub {
                     if can_submit && racing_elapsed_exceeded {
                         direct_err = Some("elapsed_ms exceeds server elapsed time".into());
                     } else if can_submit {
+                        // Floor early-finish elapsed_ms to server elapsed time minus network jitter
+                        // so players cannot under-report elapsed_ms after stalling to inflate WPM.
+                        let finished_early = completed_words.len() == inner.words.len();
+                        let effective_elapsed_ms = if finished_early {
+                            if let Some(server_ms) = server_ms_opt {
+                                elapsed_ms
+                                    .max(server_ms.saturating_sub(SUBMIT_ELAPSED_UNDER_GRACE_MS))
+                                    .min(dur_ms.max(elapsed_ms))
+                            } else {
+                                elapsed_ms
+                            }
+                        } else {
+                            elapsed_ms
+                        };
                         let req = FinishRunRequest {
                             run_id: String::new(),
                             completed_words,
                             current_word,
-                            elapsed_ms,
+                            elapsed_ms: effective_elapsed_ms,
                             keystrokes,
                         };
                         match runs::score_run(&inner.words, inner.duration_secs, &req) {
@@ -2859,9 +2893,16 @@ async fn handle_text_msg(
             }
         }
         ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
-            leave_if_active(hub, current).await;
-            let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-            hub.join_private_with_cat(&code, player_id.clone(), &name, resolved, weapon.as_deref())
+            let norm_code = code.trim().to_ascii_uppercase();
+            if !hub.allow_join_private(ip, now) {
+                Err("too many room join attempts — wait a moment")
+            } else if !hub.is_active_private_room(&norm_code) {
+                Err("room not found")
+            } else {
+                leave_if_active(hub, current).await;
+                let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
+                hub.join_private_with_cat(&norm_code, player_id.clone(), &name, resolved, weapon.as_deref())
+            }
         }
         ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
             if !hub.allow_start_practice(ip, now) {
@@ -3626,7 +3667,10 @@ mod tests {
         // Simulate 10s expiry into Collecting while temp_bot had not finished early
         {
             let mut inner = room.inner.lock().unwrap();
-            inner.phase = Phase::Collecting { started_at: t_go + Duration::from_secs(10) };
+            inner.phase = Phase::Collecting {
+                started_at: t_go + Duration::from_secs(10),
+                race_started_at: t_go,
+            };
         }
         while rx.try_recv().is_ok() {}
         hub.leave_room(&room, &spec);
@@ -3641,7 +3685,11 @@ mod tests {
         let code2 = room2.inner.lock().unwrap().code.clone();
         let (_, spec2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi", None).unwrap();
         assert!(hub.handle_room_action(&room2, &h2, ClientMsg::StartRace).is_none());
-        room2.inner.lock().unwrap().phase = Phase::Collecting { started_at: Instant::now() };
+        let now_collect = Instant::now();
+        room2.inner.lock().unwrap().phase = Phase::Collecting {
+            started_at: now_collect,
+            race_started_at: now_collect,
+        };
         while rx2.try_recv().is_ok() {}
         hub.leave_room(&room2, &spec2);
         let msg2 = rx2.try_recv().expect("must broadcast room_state when !all_submitted");
@@ -3710,6 +3758,7 @@ mod tests {
 
         // First valid submission sticks
         let bad_words: Vec<String> = sw.iter().map(|_| "zzz".to_string()).collect();
+        let bad_err_ks = (sw.len() as u32) * 3;
         assert!(hub
             .handle_room_action(
                 &room,
@@ -3718,7 +3767,7 @@ mod tests {
                     completed_words: bad_words,
                     current_word: String::new(),
                     elapsed_ms: 8_000,
-                    keystrokes: Keystrokes { correct: 100, incorrect: 400 },
+                    keystrokes: Keystrokes { correct: 5, incorrect: bad_err_ks },
                 }
             )
             .is_none());
@@ -4470,5 +4519,84 @@ mod tests {
             .join_private(&priv_code, None, "Joiner", "mochi", None)
             .unwrap();
         assert!(!RoomHub::room_has_no_connected_humans(&priv_room));
+    }
+
+    #[test]
+    fn unsubmitted_progress_scores_zero_and_under_reported_elapsed_is_floored() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+
+        // 1) Race: forged Progress without Submit cannot take Rank #1 over honest submitter
+        let (race, p1, _, _) = hub
+            .create_private(30, None, "Honest", "mochi", Some("space"), None, false)
+            .unwrap();
+        let code = race.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Forger", "mochi", None).unwrap();
+        assert!(hub.handle_room_action(&race, &p2, ClientMsg::SetReady { ready: true }).is_none());
+        assert!(hub.handle_room_action(&race, &p1, ClientMsg::StartRace).is_none());
+        let t_go = Instant::now() + Duration::from_secs(4);
+        race.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        // p2 sends forged Progress but never submits; p1 submits a modest honest run
+        hub.handle_room_action(&race, &p2, ClientMsg::Progress { chars: 9999, wpm: 350 });
+        let words_snap = race.inner.lock().unwrap().words.clone();
+        let ks: u32 = words_snap[0..5].iter().map(|w| w.len() as u32 + 1).sum();
+        assert!(hub
+            .handle_room_action(
+                &race,
+                &p1,
+                ClientMsg::Submit {
+                    completed_words: words_snap[0..5].to_vec(),
+                    current_word: String::new(),
+                    elapsed_ms: 30_000,
+                    keystrokes: Keystrokes { correct: ks, incorrect: 0 },
+                }
+            )
+            .is_none());
+        let t_end = t_go + Duration::from_secs(31);
+        race.tick(t_end, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        race.tick(t_end + Duration::from_secs(4), &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        let standings = race.inner.lock().unwrap().last_results.clone().unwrap();
+        assert_eq!(standings[0].id, p1, "honest submitter must outrank forged Progress");
+        let forger = standings.iter().find(|s| s.id == p2).unwrap();
+        assert_eq!(forger.net_wpm, 0);
+        assert_eq!(forger.laps, 0.0);
+
+        // 2) Duel: early-finish Submit after 9s with forged elapsed_ms: 2000 is floored by server_ms
+        let (duel, d1, _, _) = hub
+            .create_private(10, None, "Staller", "mochi", Some("duel"), Some("sword"), false)
+            .unwrap();
+        let dcode = duel.inner.lock().unwrap().code.clone();
+        let (_, d2, _, _) = hub.join_private(&dcode, None, "Fair", "mochi", Some("sword")).unwrap();
+        assert!(hub.handle_room_action(&duel, &d2, ClientMsg::SetReady { ready: true }).is_none());
+        assert!(hub.handle_room_action(&duel, &d1, ClientMsg::StartRace).is_none());
+        let real_start = Instant::now() - Duration::from_secs(9);
+        let qw = {
+            let mut inner = duel.inner.lock().unwrap();
+            inner.phase = Phase::Racing {
+                started_at: real_start,
+                last_tick_at: real_start,
+            };
+            inner.words.clone()
+        };
+        let qc: u32 = qw.iter().map(|w| w.len() as u32).sum::<u32>() + (qw.len() as u32 - 1);
+        assert!(hub
+            .handle_room_action(
+                &duel,
+                &d1,
+                ClientMsg::Submit {
+                    completed_words: qw.clone(),
+                    current_word: String::new(),
+                    elapsed_ms: 2_000,
+                    keystrokes: Keystrokes { correct: qc, incorrect: 0 },
+                }
+            )
+            .is_none());
+        let sub_wpm = duel.inner.lock().unwrap().racers[0].submitted.as_ref().unwrap().net_wpm;
+        let expected_max_wpm =
+            ((f64::from(qc + 1) / 5.0) / ((9_000 - SUBMIT_ELAPSED_UNDER_GRACE_MS) as f64 / 60_000.0)).round() as u32 + 2;
+        assert!(
+            sub_wpm <= expected_max_wpm,
+            "floored wpm {sub_wpm} should not exceed ~{expected_max_wpm} (9s server elapsed - grace)"
+        );
     }
 }

@@ -1266,7 +1266,15 @@ export function createHouseController({ onProfileRefresh }) {
     });
   }
 
+  let lastPlayerId = '';
+
   function setData(catData, profData) {
+    const nextPlayerId = profData?.player_id || '';
+    if (lastPlayerId && nextPlayerId !== lastPlayerId) {
+      selectedItemId = null;
+      editMode = false;
+    }
+    lastPlayerId = nextPlayerId;
     catalog = catData;
     profile = profData;
     syncScene();

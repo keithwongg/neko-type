@@ -664,7 +664,7 @@ test('app.js wires stealth controller, Alt+Shift+S, scene guards, reload restora
       `${fn} must be guarded by if (!stealth.isActive())`,
     );
   }
-  assert.ok(src.includes('getLocalResult().accuracy'), 'stealth status must read accuracy from getLocalResult()');
+  assert.ok(src.includes('.liveAccuracy'), 'stealth status must read O(1) liveAccuracy from engine snapshot');
   assert.ok(/requestAnimationFrame\(\(\)\s*=>\s*view\.syncLayout\(\)\)/.test(src), 'must call view.syncLayout inside rAF');
 
   const bootIdx = src.indexOf('await bootstrapCatalogAndProfile();');

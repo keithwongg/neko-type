@@ -84,6 +84,8 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   const logEmptyEl = document.getElementById('stats-log-empty');
 
   let profile = null;
+  let lastPlayerId = null;
+  let revealedSyncCode = '';
   let durFilter = 'all';
   let srcFilter = 'all';
   let savingBadge = false;
@@ -217,14 +219,15 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     linkRowEl.hidden = synced;
     genSyncBtn.textContent = synced ? 'new sync code' : 'generate sync code';
 
-    if (profile.sync_code) {
-      syncCodeEl.textContent = profile.sync_code;
+    const visibleCode = revealedSyncCode || profile.sync_code || '';
+    if (visibleCode) {
+      syncCodeEl.textContent = visibleCode;
       codeRowEl.hidden = false;
     } else {
       syncCodeEl.textContent = '';
       codeRowEl.hidden = true;
       if (synced && !syncMsgEl.textContent) {
-        syncMsgEl.textContent = 'Generate a new sync code once if you want to copy your active code anytime.';
+        syncMsgEl.textContent = 'Account synced. Save your sync code when generated, or generate a new code to rotate it.';
       }
     }
   }
@@ -518,15 +521,18 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     linkMsgEl: syncMsgEl,
     isBusy: () => syncActionBusy,
     setBusy: (v) => { syncActionBusy = v; },
-    async onGenerated() {
+    async onGenerated(data) {
+      revealedSyncCode = data?.sync_code || '';
       await onProfileRefresh();
     },
     async onLinked(data) {
+      revealedSyncCode = '';
       syncMsgEl.textContent = `Linked! Welcome back, ${data.nickname}.`;
       await onProfileRefresh();
       await fetchStats();
     },
     async onRestored(data) {
+      revealedSyncCode = '';
       const nick = data.profile?.nickname || 'Neko';
       syncMsgEl.textContent = data.mode === 'relinked'
         ? `Linked back to ${nick}'s live account!`
@@ -545,6 +551,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       const res = await fetch('/api/profile/logout', { method: 'POST' });
       if (!res.ok) throw new Error('logout failed');
       statsReqSeq += 1;
+      revealedSyncCode = '';
       codeRowEl.hidden = true;
       await onProfileRefresh();
       syncMsgEl.textContent = 'Logged out on this browser. Enter your Sync Code anytime to return.';
@@ -575,6 +582,11 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   }
 
   function setProfile(prof) {
+    const nextId = prof?.player_id || null;
+    if (lastPlayerId && nextId !== lastPlayerId) {
+      revealedSyncCode = '';
+    }
+    lastPlayerId = nextId;
     profile = prof;
     if (!rootEl.hidden) renderProfileHeader();
   }
@@ -588,6 +600,7 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   }
 
   function hide() {
+    revealedSyncCode = '';
     rootEl.hidden = true;
   }
 

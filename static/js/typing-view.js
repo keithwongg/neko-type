@@ -247,12 +247,33 @@ export function createTypingView(els) {
     updateHud(snap);
   }
 
+  let lastHudLabel = null;
+  let lastHudTimer = null;
+  let lastHudWpm = null;
+  let lastHudTyping = null;
+
   function updateHud(snap) {
     const untimed = snap.durationSecs === 0;
-    if (timerLabelEl) timerLabelEl.textContent = untimed ? 'elapsed' : 'time';
-    timerEl.textContent = untimed ? `${snap.elapsedSecs}s` : String(snap.remainingSecs);
-    liveWpmEl.textContent = snap.status === 'running' && snap.liveWpm > 0 ? `${snap.liveWpm} wpm` : '';
-    document.body.classList.toggle('is-typing', snap.status === 'running');
+    const label = untimed ? 'elapsed' : 'time';
+    if (timerLabelEl && label !== lastHudLabel) {
+      timerLabelEl.textContent = label;
+      lastHudLabel = label;
+    }
+    const timerText = untimed ? `${snap.elapsedSecs}s` : String(snap.remainingSecs);
+    if (timerText !== lastHudTimer) {
+      timerEl.textContent = timerText;
+      lastHudTimer = timerText;
+    }
+    const wpmText = snap.status === 'running' && snap.liveWpm > 0 ? `${snap.liveWpm} wpm` : '';
+    if (wpmText !== lastHudWpm) {
+      liveWpmEl.textContent = wpmText;
+      lastHudWpm = wpmText;
+    }
+    const isTyping = snap.status === 'running';
+    if (isTyping !== lastHudTyping) {
+      document.body.classList.toggle('is-typing', isTyping);
+      lastHudTyping = isTyping;
+    }
   }
 
   function setFocused(focused) {

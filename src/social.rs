@@ -19,6 +19,7 @@ use crate::AppState;
 pub const PAW_MAIL_TTL_SECS: i64 = 3 * 86_400;
 pub const PAW_MAIL_SWEEP_SECS: u64 = 3_600;
 pub const GIFT_POINTS_DAILY_LIMIT: u32 = catalog::GACHA_COST_FIVE;
+pub const GIFT_POINTS_RECIPIENT_DAILY_LIMIT: u32 = catalog::GACHA_COST_FIVE * 2;
 pub const GIFT_MIN_RUNS: u32 = 5;
 pub const MAX_MAIL_MESSAGE_CHARS: usize = 240;
 pub const MAX_SOCIAL_BODY_BYTES: usize = 4 * 1024;
@@ -757,6 +758,22 @@ fn points_gifted_today_on_conn(
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))
 }
 
+fn points_received_today_on_conn(
+    conn: &Connection,
+    recipient_id: &str,
+    now: i64,
+) -> Result<u32, SocialErr> {
+    let utc_day = now.div_euclid(86_400);
+    conn.query_row(
+        "SELECT COALESCE(SUM(amount), 0) FROM point_gift_ledger
+         WHERE recipient_id = ?1 AND utc_day = ?2",
+        params![recipient_id, utc_day],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|sum| u32::try_from(sum.max(0)).unwrap_or(u32::MAX))
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))
+}
+
 enum ParsedGift<'a> {
     None,
     Catalog { kind: &'static str, id: &'a str },
@@ -1107,6 +1124,10 @@ impl Db {
             ParsedGift::Points(pts) => {
                 if points_gifted_today.saturating_add(pts) > GIFT_POINTS_DAILY_LIMIT {
                     return Err((StatusCode::BAD_REQUEST, "exceeds daily 675 pt gift limit for this friend"));
+                }
+                let received_today = points_received_today_on_conn(&tx, friend_id, now)?;
+                if received_today.saturating_add(pts) > GIFT_POINTS_RECIPIENT_DAILY_LIMIT {
+                    return Err((StatusCode::BAD_REQUEST, "friend has reached their daily incoming gift limit"));
                 }
                 if sender_points < pts {
                     return Err((StatusCode::BAD_REQUEST, "not enough Neko Points"));
@@ -2022,5 +2043,37 @@ mod tests {
             db.request_friend(&sender, &target, 200).unwrap_err(),
             (StatusCode::BAD_REQUEST, "player has too many pending friend requests")
         );
+
+        // Per-recipient incoming daily point-gift cap blocks N-burner farming across distinct senders
+        let (whale, _) = make_player(&db, "Whale", true);
+        let day = 1_700_000_000i64;
+        for idx in 0..3 {
+            let (burner, _) = make_player(&db, &format!("Burn{idx}"), true);
+            {
+                let conn = db.lock_write();
+                conn.execute(
+                    "UPDATE players SET points = 1000, total_runs = 5 WHERE id = ?1",
+                    params![burner],
+                )
+                .unwrap();
+            }
+            db.request_friend(&burner, &whale, day).unwrap();
+            db.accept_friend(&whale, &burner, day).unwrap();
+            let req = SendMailRequest {
+                message: None,
+                gift_kind: Some("points".into()),
+                gift_id: None,
+                gift_points: Some(GIFT_POINTS_DAILY_LIMIT),
+            };
+            let res = db.send_visit_mail_at(&burner, &whale, &req, day);
+            if idx < 2 {
+                assert!(res.is_ok(), "first two distinct senders up to 2x cap should succeed");
+            } else {
+                assert_eq!(
+                    res.unwrap_err(),
+                    (StatusCode::BAD_REQUEST, "friend has reached their daily incoming gift limit")
+                );
+            }
+        }
     }
 }

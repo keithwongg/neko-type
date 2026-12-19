@@ -985,7 +985,18 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
   drawMachine();
 
+  let lastPlayerId = '';
+
   function setData(catData, profData) {
+    const nextPlayerId = profData?.player_id || '';
+    if (lastPlayerId && nextPlayerId !== lastPlayerId) {
+      revealEl.replaceChildren();
+      revealEl.hidden = true;
+      lastDropRarity = null;
+      cancelPendingSyncPrompt();
+      closeSyncPrompt();
+    }
+    lastPlayerId = nextPlayerId;
     catalog = catData;
     profile = profData;
     if (rolling) refreshedDuringPull = true;

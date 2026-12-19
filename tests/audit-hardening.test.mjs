@@ -49,6 +49,9 @@ function createFakeElement(tag = 'div', id = '') {
     click() {
       for (const fn of listeners.get('click') || []) fn({ target: this, currentTarget: this, preventDefault() {} });
     },
+    dispatchEvent(ev) {
+      for (const fn of listeners.get(ev.type) || []) fn({ target: this, currentTarget: this, preventDefault() {}, ...ev });
+    },
     focus() {},
     showModal() { this.open = true; },
     close() {
@@ -413,6 +416,129 @@ test('E4: hydrateProfileOutfits preserves spriteCache, training-track starts pau
     battle.enter({ durationSecs: 30 });
     assert.equal(env.getEl('cat-picker-grid').children.length, 3, 'battle.enter() flushes deferred cat picker rebuild');
     battle.exit();
+  } finally {
+    env.restore();
+  }
+});
+
+test('Pass 2 High: typing-engine caps untimed tab-idle wpmSamples and tracks O(1) liveAccuracy & wpmChars across step-back', async () => {
+  const { createEngine } = await import(`../static/js/typing-engine.js?p2=${Date.now()}`);
+  const eng = createEngine(['cat', 'dog', 'sun', 'moon'], 0);
+  // Type 'cax ' (error), 'dog ' (exact), then step back across 'dog' to fix 'cax'
+  for (const ch of 'cax') eng.handleChar(ch, 1000);
+  eng.handleSpace(1200);
+  for (const ch of 'dog') eng.handleChar(ch, 1400);
+  eng.handleSpace(1600);
+  assert.equal(eng.getSnapshot(1600).wpmChars, 4, 'dog exact = 4 chars');
+  assert.equal(eng.getSnapshot(1600).liveAccuracy, eng.getLocalResult().accuracy);
+
+  // Step back into 'dog', then clear it -> wpmChars drops back to 0 cleanly
+  assert.equal(eng.handleBackspace().steppedBack, true);
+  assert.equal(eng.getActiveIndex(), 1);
+  assert.equal(eng.getSnapshot(1700).wpmChars, 3, 'dog is now active currentWord prefix = 3');
+  assert.equal(eng.handleDeleteWord().changed, true);
+  assert.equal(eng.getSnapshot(1800).wpmChars, 0);
+
+  // Simulate 5-hour tab suspension on untimed run -> wpmSamples must stay bounded at 600
+  eng.tick(1000 + 5 * 60 * 60 * 1000);
+  assert.equal(eng.getSnapshot(1000 + 5 * 60 * 60 * 1000).wpmSamples.length, 600);
+});
+
+test('Pass 2 High: gacha clears reveal on account switch and battle recovers from guest WS re-entry race', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const env = installDomEnv();
+  try {
+    // 1) Gacha reveal persists on cookieless -> guest assignment, clears on account switch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        pulls: [{ cat_id: 'mochi', name: 'Mochi', rarity: 'common', is_new: false, refund_points: 15, event_race_lost: false }],
+        total_points: 1000,
+        total_refund: 15,
+      }),
+    });
+    const { createGachaController } = await import(`../static/js/gacha.js?p2=${Date.now()}`);
+    const gacha = createGachaController({
+      onProfileRefresh: async () => {},
+      onCatalogRefresh: async () => {},
+      onEquipCat: async () => {},
+    });
+    const catalog = {
+      gacha: { cost_single: 150, cost_five: 675, cost_hundred: 13500, rates: { common: 60, rare: 25, epic: 10, legendary: 4.99, god: 0.01 } },
+      cats: [{ id: 'mochi', name: 'Mochi', rarity: 'common', house_bonus_pct: 1, palette: { f: '#fff' }, trail: ['#fff'] }],
+      events: [],
+    };
+    gacha.setData(catalog, { player_id: '', is_synced: false, points: 500, cats: [] });
+    gacha.show();
+    env.getEl('btn-pull-1', 'button').click();
+    t.mock.timers.tick(600);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    // Guest id assigned right after first pull -> reveal remains visible
+    gacha.setData(catalog, { player_id: 'g1', is_synced: false, points: 365, cats: [] });
+    assert.equal(env.getEl('gacha-reveal').hidden, false);
+    // Switch to another account -> reveal clears immediately
+    gacha.setData(catalog, { player_id: 'p2', is_synced: true, points: 999, cats: [] });
+    assert.equal(env.getEl('gacha-reveal').hidden, true);
+    assert.equal(env.getEl('gacha-reveal').children.length, 0);
+    gacha.hide();
+
+    // 2) Battle guest session re-entry race & nickname timer cancel on account switch
+    let resolveSession;
+    const sockets = [];
+    const nicknameSaves = [];
+    const origWS = globalThis.WebSocket;
+    globalThis.WebSocket = class FakeWS {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      constructor(url) {
+        this.url = url;
+        this.readyState = 0;
+        this.sent = [];
+        sockets.push(this);
+      }
+      addEventListener() {}
+      send(m) { this.sent.push(m); }
+      close() { this.readyState = 3; }
+    };
+    globalThis.fetch = async (url, opts) => {
+      if (String(url) === '/api/profile/update' && opts?.body === '{}') {
+        await new Promise((r) => { resolveSession = r; });
+        return { ok: true, json: async () => ({ player_id: 'guest1', nickname: 'Guest', active_cat_id: 'mochi', cats: [{ cat_id: 'mochi' }] }) };
+      }
+      nicknameSaves.push(opts?.body);
+      return { ok: true, json: async () => ({}) };
+    };
+    try {
+      const { createBattleController } = await import(`../static/js/battle.js?p2=${Date.now()}`);
+      const battle = createBattleController({
+        typingHost: { clearBattleTyping() {}, lockBattleTyping() {}, prepareBattleWords() {}, startBattleTyping() {} },
+        onDurationLock() {},
+        onCatChange() {},
+        onProfileRefresh() {},
+        onBackToPlay() {},
+      });
+      battle.syncFromProfile({ player_id: '', nickname: 'Guest', active_cat_id: 'mochi', cats: [{ cat_id: 'mochi' }] });
+      battle.enter({ durationSecs: 30 });
+      env.getEl('btn-quick-battle', 'button').click();
+      // Exit and re-enter while guest session init is still in flight
+      battle.exit();
+      battle.enter({ durationSecs: 30 });
+      env.getEl('btn-quick-battle', 'button').click();
+      resolveSession();
+      for (let i = 0; i < 16; i++) await Promise.resolve();
+      assert.equal(sockets.length, 1, 're-entering battle during guest session init must still open WebSocket');
+
+      // Debounced nickname save cancels on account switch
+      const nameInput = env.getEl('battle-name-input', 'input');
+      nameInput.value = 'OldGuestName';
+      nameInput.dispatchEvent({ type: 'input', target: nameInput });
+      battle.syncFromProfile({ player_id: 'acct2', nickname: 'RealAccount', active_cat_id: 'mochi', cats: [{ cat_id: 'mochi' }] });
+      t.mock.timers.tick(600);
+      assert.equal(nicknameSaves.length, 0, 'switching accounts must cancel stale debounced nickname save');
+      battle.exit();
+    } finally {
+      globalThis.WebSocket = origWS;
+    }
   } finally {
     env.restore();
   }

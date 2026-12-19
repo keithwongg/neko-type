@@ -147,13 +147,13 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
         } else {
             let (kind, dmg) = match atk.weapon {
                 Weapon::Sword => {
-                    crit = atk.accuracy >= 100.0 && atk.wpm > 0;
+                    crit = atk.accuracy >= 100.0 && atk.clean_chars && atk.wpm > 0;
                     (AttackKind::Slash, if crit { 2 } else { 1 })
                 }
                 Weapon::Bow => {
                     if def.marked {
                         marked_hit = true;
-                        crit = atk.accuracy >= 100.0 && atk.wpm > 0;
+                        crit = atk.accuracy >= 100.0 && atk.clean_chars && atk.wpm > 0;
                         (AttackKind::Arrow, if crit { 3 } else { 2 })
                     } else {
                         fighters[li].marked = true;
@@ -161,7 +161,7 @@ pub fn resolve_exchange(a: &FighterState, b: &FighterState) -> ExchangeOutcome {
                     }
                 }
                 Weapon::Katana => {
-                    let is_iai = atk.iai_armed && atk.accuracy >= 100.0 && atk.wpm > 0;
+                    let is_iai = atk.iai_armed && atk.accuracy >= 100.0 && atk.clean_chars && atk.wpm > 0;
                     if is_iai {
                         (AttackKind::Iai, DUEL_MAX_HP)
                     } else {

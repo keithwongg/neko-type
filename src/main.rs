@@ -41,6 +41,8 @@ pub struct AppState {
     pub runs: Arc<RunStore>,
     pub rooms: Arc<RoomHub>,
     pub db: Arc<Db>,
+    pub api_read_limiter: Arc<LinkRateLimiter>,
+    pub api_write_limiter: Arc<LinkRateLimiter>,
     pub link_limiter: Arc<LinkRateLimiter>,
     pub guest_limiter: Arc<LinkRateLimiter>,
     pub gacha_limiter: Arc<LinkRateLimiter>,
@@ -216,6 +218,14 @@ pub fn build_app_with_secret(
         runs,
         rooms,
         db,
+        api_read_limiter: Arc::new(LinkRateLimiter::with_limits(
+            Duration::from_secs(60),
+            profile::API_READ_MAX_PER_MIN,
+        )),
+        api_write_limiter: Arc::new(LinkRateLimiter::with_limits(
+            Duration::from_secs(60),
+            profile::API_WRITE_MAX_PER_MIN,
+        )),
         link_limiter: Arc::new(LinkRateLimiter::new()),
         guest_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 10)),
         gacha_limiter: Arc::new(LinkRateLimiter::with_limits(Duration::from_secs(60), 60)),
@@ -250,8 +260,7 @@ pub fn build_app_with_secret(
         .layer(DefaultBodyLimit::max(social::MAX_SOCIAL_BODY_BYTES))
         .layer(middleware::from_fn_with_state(state.clone(), social::rate_limit_social));
 
-    Router::new()
-        .route("/api/health", get(runs::health))
+    let api_routes = Router::new()
         .route("/api/catalog", get(profile::get_catalog))
         .route("/api/profile", get(profile::get_profile))
         .route("/api/profile/update", post(profile::post_profile_update))
@@ -259,11 +268,6 @@ pub fn build_app_with_secret(
         .route("/api/profile/link", post(profile::post_link))
         .route("/api/profile/logout", post(profile::post_logout))
         .route("/api/profile/backup", get(profile::get_profile_backup))
-        .route(
-            "/api/profile/backup/restore",
-            post(profile::post_restore_backup)
-                .layer(DefaultBodyLimit::max(db::MAX_BACKUP_PAYLOAD_BYTES + 8192)),
-        )
         .route("/api/stats", get(profile::get_stats))
         .route("/api/leaderboard", get(profile::get_leaderboard))
         .route("/api/gacha/pull", post(profile::post_gacha_pull))
@@ -274,10 +278,24 @@ pub fn build_app_with_secret(
         .route("/api/house/cats", post(profile::post_house_cats))
         .route("/api/house/buy-decor", post(profile::post_house_buy_decor))
         .route("/api/house/layout", put(profile::put_house_layout))
-        .merge(social_routes)
         .route("/api/runs/start", post(runs::start_run))
         .route("/api/runs/finish", post(runs::finish_run))
         .route("/api/rooms/{code}/qr.svg", get(qr::room_qr_svg))
+        .layer(middleware::from_fn_with_state(state.clone(), profile::rate_limit_api));
+
+    Router::new()
+        .route("/api/health", get(runs::health))
+        .route(
+            "/api/profile/backup/restore",
+            post(profile::post_restore_backup)
+                .layer(DefaultBodyLimit::max(db::MAX_BACKUP_PAYLOAD_BYTES + 8192))
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    profile::guard_backup_restore,
+                )),
+        )
+        .merge(api_routes)
+        .merge(social_routes)
         .route("/ws/rooms", get(rooms::ws_rooms))
         .route("/manifest.webmanifest", get(get_manifest))
         .route_service("/room/{code}", ServeFile::new(index_path))

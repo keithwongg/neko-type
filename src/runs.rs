@@ -21,6 +21,7 @@ const MAX_ACTIVE_RUNS: usize = 2_000;
 const ELAPSED_GRACE_MS: u64 = 2_500;
 const MAX_EXTRA_CHARS: usize = 10;
 const MAX_NET_WPM: u32 = 350;
+const MAX_RAW_WPM: u32 = 700;
 pub(crate) const LAP_CHARS: f64 = 150.0;
 
 struct RunRecord {
@@ -164,6 +165,13 @@ fn evict_stale_and_overflow(guard: &mut RunMap, now: Instant, ttl: Duration, max
         } else {
             break;
         }
+    }
+    // Compact interior tombstones when a long-lived unfinished run pins order.front().
+    if guard.order.len() >= max_entries.saturating_mul(2) {
+        let map = &guard.map;
+        guard
+            .order
+            .retain(|(id, ts)| now.saturating_duration_since(*ts) <= ttl && map.contains_key(id));
     }
 }
 
@@ -616,7 +624,13 @@ pub fn score_run(
         }
     }
 
+    let max_correct_ks = chars
+        .correct
+        .saturating_add(req.completed_words.len() as u32)
+        .saturating_mul(2)
+        .saturating_add(20);
     if req.keystrokes.correct < chars.correct
+        || req.keystrokes.correct > max_correct_ks
         || req.keystrokes.incorrect < chars.incorrect.saturating_add(chars.extra)
     {
         return Err("keystrokes inconsistent with typed text");
@@ -633,11 +647,19 @@ pub fn score_run(
         return Err("net_wpm exceeds sanity ceiling");
     }
     let raw_wpm = ((f64::from(total_ks) / 5.0) / minutes).round() as u32;
-    let accuracy = if total_ks == 0 {
+    if raw_wpm > MAX_RAW_WPM {
+        return Err("raw_wpm exceeds sanity ceiling");
+    }
+    let has_errors = chars.incorrect > 0
+        || chars.extra > 0
+        || chars.missed > 0
+        || req.keystrokes.incorrect > 0;
+    let raw_acc = if total_ks == 0 {
         0.0
     } else {
         ((f64::from(req.keystrokes.correct) / f64::from(total_ks)) * 1000.0).round() / 10.0
     };
+    let accuracy = if has_errors { raw_acc.min(99.9) } else { raw_acc };
     let laps = ((f64::from(wpm_correct_chars) / LAP_CHARS) * 100.0).round() / 100.0;
     let points_preview = compute_base_points(wpm_correct_chars, net_wpm, accuracy);
 
@@ -1115,5 +1137,56 @@ mod tests {
         assert_eq!(done.quote, Some(qmeta));
         assert!(done.net_wpm > 0);
         assert!(done.points_awarded > 0);
+    }
+
+    #[test]
+    fn keystroke_padding_blocked_errors_never_hit_100_acc_and_order_compacts_tombstones() {
+        let target = words(&["cat", "dog", "sun"]);
+        // Padded keystrokes.correct far above visible typed chars is rejected
+        assert!(score_run(
+            &target,
+            30,
+            &FinishRunRequest {
+                run_id: "r".into(),
+                completed_words: words(&["cxx"]),
+                current_word: String::new(),
+                elapsed_ms: 30_000,
+                keystrokes: Keystrokes { correct: 500, incorrect: 2 },
+            }
+        )
+        .is_err());
+
+        // Even a tiny typo cannot round to 100.0% accuracy
+        let long_target = words(&["cat"; 200]);
+        let mut long_typed = words(&["cat"; 199]);
+        long_typed.push("cax".into());
+        let res = score_run(
+            &long_target,
+            60,
+            &FinishRunRequest {
+                run_id: "r".into(),
+                completed_words: long_typed,
+                current_word: String::new(),
+                elapsed_ms: 60_000,
+                keystrokes: Keystrokes { correct: 798, incorrect: 1 },
+            },
+        )
+        .unwrap();
+        assert!(res.accuracy < 100.0, "typo must never round to 100.0%");
+
+        // RunStore::order compacts completed tombstones even when order.front() stays unfinished
+        let store = RunStore::with_limits(4, Duration::from_secs(3600));
+        let t0 = Instant::now();
+        let (_pinned, _) = store.create_run(30, t0).unwrap();
+        for i in 0..20u64 {
+            let (id, _) = store.create_run(30, t0 + Duration::from_secs(i + 1)).unwrap();
+            assert!(store.take_run(&id, t0 + Duration::from_secs(i + 1)).is_some());
+        }
+        let guard = store.runs.lock().unwrap();
+        assert!(
+            guard.order.len() <= 8,
+            "tombstones should be compacted when pinned at front, got {}",
+            guard.order.len()
+        );
     }
 }

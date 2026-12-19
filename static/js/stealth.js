@@ -878,6 +878,8 @@ export function createStealthController(opts) {
     }
     refs?.cleanup?.();
     shellEl.replaceChildren();
+    lastRenderedStatus = null;
+    lastRenderedFx = null;
     if (skin === 'vscode') refs = renderVscodeSkin(shellEl, handlers);
     else if (skin === 'excel') refs = renderExcelSkin(shellEl, handlers);
     else if (skin === 'chatgpt') refs = renderChatSkin(shellEl, handlers, 'chatgpt', 'Workspace 4o', chatTopic, onSelectTopic);
@@ -937,14 +939,29 @@ export function createStealthController(opts) {
     applyCloak();
   }
 
+  let lastRenderedStatus = null;
+  let lastRenderedFx = null;
+
   function updateStatus(statusState, activeLine) {
     if (!active || !refs) return;
-    refs.statusEl.textContent = formatStealthStatus(skin, statusState);
-    if (refs.fxEl) refs.fxEl.textContent = activeLine || 'Q4 notes';
+    const nextStatus = formatStealthStatus(skin, statusState);
+    if (nextStatus !== lastRenderedStatus) {
+      refs.statusEl.textContent = nextStatus;
+      lastRenderedStatus = nextStatus;
+    }
+    if (refs.fxEl) {
+      const nextFx = activeLine || 'Q4 notes';
+      if (nextFx !== lastRenderedFx) {
+        refs.fxEl.textContent = nextFx;
+        lastRenderedFx = nextFx;
+      }
+    }
   }
 
   function setLocked(next) {
-    locked = Boolean(next);
+    const val = Boolean(next);
+    if (val === locked) return;
+    locked = val;
     applyLockState();
   }
 
@@ -962,6 +979,8 @@ export function createStealthController(opts) {
     if (icon) icon.setAttribute('href', '/favicon.svg');
     refs = null;
     active = false;
+    lastRenderedStatus = null;
+    lastRenderedFx = null;
   }
 
   document.addEventListener('keydown', (e) => {

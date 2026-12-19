@@ -171,6 +171,8 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   let needsGuestSession = false;
   let sessionInitPromise = null;
   let connectGen = 0;
+  let pendingConnectGen = -1;
+  let lastPlayerId = null;
   let youId = null;
   let roomState = null;
   let waitTimerId = null;
@@ -397,6 +399,11 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
   function syncFromProfile(serverProfile) {
     if (!serverProfile) return;
+    const nextPlayerId = serverProfile.player_id || null;
+    if (lastPlayerId && nextPlayerId !== lastPlayerId) {
+      clearNameSaveTimer();
+    }
+    lastPlayerId = nextPlayerId;
     needsGuestSession = !serverProfile.player_id;
     ownedCatIds = serverProfile.cats.map((c) => c.cat_id);
     if (serverProfile.nickname) {
@@ -461,11 +468,18 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   }
 
   let nameSaveTimer = null;
+  function clearNameSaveTimer() {
+    if (nameSaveTimer !== null) {
+      clearTimeout(nameSaveTimer);
+      nameSaveTimer = null;
+    }
+  }
   nameInput.addEventListener('input', () => {
     profile.name = nameInput.value.trim().slice(0, 16) || 'Neko';
     persistProfile();
-    clearTimeout(nameSaveTimer);
+    clearNameSaveTimer();
     nameSaveTimer = setTimeout(() => {
+      nameSaveTimer = null;
       fetch('/api/profile/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -612,7 +626,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
     };
 
     if (needsGuestSession) {
-      const gen = connectGen;
+      pendingConnectGen = connectGen;
       if (!sessionInitPromise) {
         sessionInitPromise = fetchJson('/api/profile/update', {
           method: 'POST',
@@ -623,7 +637,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
           .catch(() => {})
           .finally(() => {
             sessionInitPromise = null;
-            if (gen === connectGen) openSocketNow();
+            if (active && pendingSend && pendingConnectGen === connectGen) openSocketNow();
           });
       }
       return;
@@ -1264,7 +1278,9 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
   function exit() {
     active = false;
     connectGen += 1;
+    pendingSend = null;
     practiceConfig = null;
+    clearNameSaveTimer();
     clearWaitTimer();
     clearProgressTimer();
     clearPingCooldowns();

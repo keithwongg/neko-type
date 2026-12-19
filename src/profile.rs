@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 use std::env;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, ORIGIN, RETRY_AFTER, SET_COOKIE,
 };
-use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -21,14 +22,28 @@ use crate::AppState;
 const SESSION_COOKIE: &str = "neko_session";
 const LINK_WINDOW: Duration = Duration::from_secs(300);
 const LINK_MAX_FAILURES: usize = 5;
-const LINK_MAX_TRACKED_IPS: usize = 10_000;
+const LINK_MAX_TRACKED_IPS: usize = 4_096;
+const SWEEP_COOLDOWN: Duration = Duration::from_secs(5);
+pub(crate) const API_READ_MAX_PER_MIN: usize = 240;
+pub(crate) const API_WRITE_MAX_PER_MIN: usize = 90;
 
-// ponytail: in-memory per-IP rate limiter for /api/profile/link & CreatePrivate; move to Redis/edge WAF only if multi-instance
+#[derive(Clone, Copy)]
+struct FixedWindowBucket {
+    window_start: Instant,
+    count: u32,
+}
+
+struct LimiterState {
+    buckets: HashMap<String, FixedWindowBucket>,
+    last_sweep: Option<Instant>,
+}
+
+// ponytail: in-memory fixed-window per-IP rate limiter; move to Redis/edge WAF only if multi-instance
 pub struct LinkRateLimiter {
     window: Duration,
     max_hits: usize,
     max_tracked: usize,
-    buckets: Mutex<HashMap<String, Vec<Instant>>>,
+    state: Mutex<LimiterState>,
 }
 
 impl LinkRateLimiter {
@@ -45,34 +60,64 @@ impl LinkRateLimiter {
             window,
             max_hits,
             max_tracked,
-            buckets: Mutex::new(HashMap::new()),
+            state: Mutex::new(LimiterState {
+                buckets: HashMap::new(),
+                last_sweep: None,
+            }),
         }
     }
 
     pub(crate) fn check_and_record_with_retry(&self, ip: &str, now: Instant) -> Result<(), u64> {
-        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() >= self.max_tracked && !map.contains_key(ip) {
-            map.retain(|_, v| {
-                v.retain(|t| now.saturating_duration_since(*t) < self.window);
-                !v.is_empty()
-            });
-            if map.len() >= self.max_tracked {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.buckets.len() >= self.max_tracked && !guard.buckets.contains_key(ip) {
+            let may_sweep = guard
+                .last_sweep
+                .is_none_or(|t| now.saturating_duration_since(t) >= SWEEP_COOLDOWN);
+            if may_sweep {
+                guard.last_sweep = Some(now);
+                let window = self.window;
+                guard
+                    .buckets
+                    .retain(|_, b| now.saturating_duration_since(b.window_start) < window);
+            }
+            if guard.buckets.len() >= self.max_tracked {
                 return Err(self.window.as_secs().max(1));
             }
         }
-        let entries = map.entry(ip.to_string()).or_default();
-        entries.retain(|t| now.saturating_duration_since(*t) < self.window);
-        if entries.len() >= self.max_hits {
-            let oldest = entries.first().copied().unwrap_or(now);
-            let rem = self.window.saturating_sub(now.saturating_duration_since(oldest));
+        let bucket = guard.buckets.entry(ip.to_string()).or_insert(FixedWindowBucket {
+            window_start: now,
+            count: 0,
+        });
+        if now.saturating_duration_since(bucket.window_start) >= self.window {
+            bucket.window_start = now;
+            bucket.count = 0;
+        }
+        if (bucket.count as usize) >= self.max_hits {
+            let rem = self
+                .window
+                .saturating_sub(now.saturating_duration_since(bucket.window_start));
             return Err(rem.as_secs().max(1));
         }
-        entries.push(now);
+        bucket.count = bucket.count.saturating_add(1);
         Ok(())
     }
 
     pub(crate) fn check_and_record(&self, ip: &str, now: Instant) -> bool {
         self.check_and_record_with_retry(ip, now).is_ok()
+    }
+}
+
+fn normalize_ip_key(raw: &str) -> String {
+    match raw.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Ok(IpAddr::V6(v6)) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return v4.to_string();
+            }
+            let segs = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", segs[0], segs[1], segs[2], segs[3])
+        }
+        Err(_) => raw.to_string(),
     }
 }
 
@@ -85,12 +130,61 @@ pub(crate) fn client_ip_with_proxy(
         if let Some(fly_ip) = headers.get("fly-client-ip").and_then(|v| v.to_str().ok()) {
             let trimmed = fly_ip.trim();
             if !trimmed.is_empty() && trimmed.len() <= 64 {
-                return trimmed.to_string();
+                return normalize_ip_key(trimmed);
             }
         }
     }
-    peer.map(|a| a.ip().to_string())
+    peer.map(|a| normalize_ip_key(&a.ip().to_string()))
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+pub async fn rate_limit_api(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let ip = client_ip_from_ext(req.headers(), req.extensions());
+    let limiter = if matches!(*req.method(), Method::GET | Method::HEAD) {
+        &state.api_read_limiter
+    } else {
+        &state.api_write_limiter
+    };
+    if let Err(retry) = limiter.check_and_record_with_retry(&ip, Instant::now()) {
+        return too_many_requests(retry, "too many requests — slow down");
+    }
+    next.run(req).await
+}
+
+pub async fn guard_backup_restore(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let is_json = req
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .map(str::trim)
+                .is_some_and(|m| m.eq_ignore_ascii_case("application/json"))
+        });
+    if !is_json {
+        return api_err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected application/json")
+            .into_response();
+    }
+    let ip = client_ip_from_ext(req.headers(), req.extensions());
+    if let Err(retry_secs) = state
+        .link_limiter
+        .check_and_record_with_retry(&ip, Instant::now())
+    {
+        return too_many_requests(
+            retry_secs,
+            "too many backup restore attempts — try again in a few minutes",
+        );
+    }
+    next.run(req).await
 }
 
 pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
@@ -408,7 +502,12 @@ pub fn build_clear_session_cookie(headers: &HeaderMap) -> HeaderValue {
 
 pub async fn post_logout(State(db): State<Arc<Db>>, headers: HeaderMap) -> Response {
     if let Some(tok) = extract_session_token(&headers) {
-        db.run(move |db| db.delete_session(&tok)).await;
+        db.run(move |db| {
+            if db.resolve_session(&tok).is_some() {
+                db.delete_session(&tok);
+            }
+        })
+        .await;
     }
     with_optional_cookie(OkResponse { ok: true }, Some(build_clear_session_cookie(&headers)))
 }
@@ -757,33 +856,9 @@ struct RestoreBackupResponse {
 pub async fn post_restore_backup(
     State(db): State<Arc<Db>>,
     State(secret): State<BackupSecret>,
-    State(limiter): State<Arc<LinkRateLimiter>>,
-    extensions: Extensions,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Response> {
-    let is_json = headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| {
-            ct.split(';')
-                .next()
-                .map(str::trim)
-                .is_some_and(|m| m.eq_ignore_ascii_case("application/json"))
-        });
-    if !is_json {
-        return Err(api_err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected application/json").into_response());
-    }
-
-    let now = Instant::now();
-    let ip = client_ip_from_ext(&headers, &extensions);
-    if let Err(retry_secs) = limiter.check_and_record_with_retry(&ip, now) {
-        return Err(too_many_requests(
-            retry_secs,
-            "too many backup restore attempts — try again in a few minutes",
-        ));
-    }
-
     if body.len() > db::MAX_BACKUP_PAYLOAD_BYTES + 4096 {
         return Err(api_err(StatusCode::PAYLOAD_TOO_LARGE, "backup file is too large").into_response());
     }
@@ -1237,6 +1312,16 @@ mod tests {
         assert_eq!(client_ip_with_proxy(&h, Some(peer), true), "203.0.113.77");
         h.remove("fly-client-ip");
         assert_eq!(client_ip_with_proxy(&h, Some(peer), true), "10.0.0.5");
+
+        // IPv6 /128 addresses within the same /64 collapse to one limiter bucket; IPv4-mapped maps to IPv4
+        h.insert("fly-client-ip", HeaderValue::from_static("2001:db8:abcd:1234::1"));
+        let k1 = client_ip_with_proxy(&h, Some(peer), true);
+        h.insert("fly-client-ip", HeaderValue::from_static("2001:db8:abcd:1234:ffff::dead:beef"));
+        let k2 = client_ip_with_proxy(&h, Some(peer), true);
+        assert_eq!(k1, "2001:db8:abcd:1234::/64");
+        assert_eq!(k1, k2);
+        h.insert("fly-client-ip", HeaderValue::from_static("::ffff:198.51.100.9"));
+        assert_eq!(client_ip_with_proxy(&h, Some(peer), true), "198.51.100.9");
     }
 
     #[test]

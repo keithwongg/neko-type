@@ -996,10 +996,9 @@ function startTickLoop() {
     const justFinished = engine.tick(now);
     const snap = engine.getSnapshot(now);
     view.updateHud(snap);
-    // ponytail: 5 Hz tick keeps getLocalResult() cheap while typing; drop throttle if engine tracks live accuracy
     if (stealth.isActive() && now - lastStealthTickMs >= 200) {
       lastStealthTickMs = now;
-      syncStealthStatus();
+      syncStealthStatus(snap);
     }
 
     if (isJourneyRun()) {
@@ -1498,10 +1497,10 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   const snap = engine.getSnapshot(now);
   view.syncSnapshot(snap, touchedIndices);
   bongoCat.hit();
-  syncStealthLock();
+  syncStealthLock(snap);
   if (stealth.isActive()) {
     lastStealthTickMs = now;
-    syncStealthStatus();
+    syncStealthStatus(snap);
   }
 
   if (isJourneyRun()) {
@@ -1559,12 +1558,12 @@ inputEl.addEventListener('keydown', (e) => {
 
   if (e.key === 'Backspace') {
     e.preventDefault();
-    const prevIdx = engine.getSnapshot(performance.now()).activeIndex;
+    const prevIdx = engine.getActiveIndex();
     const res = (e.altKey || e.ctrlKey || e.metaKey)
       ? engine.handleDeleteWord()
       : engine.handleBackspace();
     if (res.changed) {
-      const nextIdx = engine.getSnapshot(performance.now()).activeIndex;
+      const nextIdx = engine.getActiveIndex();
       handleAfterMutation([prevIdx, nextIdx], false);
     }
     return;
@@ -1572,7 +1571,7 @@ inputEl.addEventListener('keydown', (e) => {
 
   if (e.key === ' ') {
     e.preventDefault();
-    const prevIdx = engine.getSnapshot(performance.now()).activeIndex;
+    const prevIdx = engine.getActiveIndex();
     const res = engine.handleSpace(performance.now());
     if (res.advanced) {
       handleAfterMutation([prevIdx, prevIdx + 1], res.error, res.finished);
@@ -1595,7 +1594,7 @@ inputEl.addEventListener('input', () => {
   let finishedNow = false;
 
   for (const ch of text) {
-    const curIdx = engine.getSnapshot(now).activeIndex;
+    const curIdx = engine.getActiveIndex();
     if (ch === ' ') {
       const res = engine.handleSpace(now);
       if (res.advanced) {
@@ -1756,25 +1755,26 @@ function currentStealthModeId() {
   return durationSecs === 60 ? 'speed-60' : 'speed-30';
 }
 
-function isStealthBlocked() {
+function isStealthBlocked(snap = null) {
+  const s = snap || (engine ? engine.getSnapshot(performance.now()) : null);
   return isStealthBlockedState({
     finishing,
-    engineStatus: engine ? engine.getSnapshot(performance.now()).status : null,
+    engineStatus: s ? s.status : null,
     isBattleTyping: isBattleTypingMode(),
     battleTypingLocked,
   });
 }
 
-function buildStealthStatus() {
-  const snap = engine ? engine.getSnapshot(performance.now()) : null;
-  const phase = snap?.status || 'idle';
+function buildStealthStatus(snap = null) {
+  const s = snap || (engine ? engine.getSnapshot(performance.now()) : null);
+  const phase = s?.status || 'idle';
   return {
     phase,
-    seconds: snap ? snap.remainingSecs : (soloSubMode === 'free' ? durationSecs : 0),
-    wpm: phase === 'finished' && lastStealthWpm != null ? lastStealthWpm : (snap?.liveWpm ?? 0),
+    seconds: s ? s.remainingSecs : (soloSubMode === 'free' ? durationSecs : 0),
+    wpm: phase === 'finished' && lastStealthWpm != null ? lastStealthWpm : (s?.liveWpm ?? 0),
     acc: phase === 'finished' && lastStealthAcc != null
       ? lastStealthAcc
-      : (engine && phase !== 'idle' ? engine.getLocalResult().accuracy : 0),
+      : (s && phase !== 'idle' ? s.liveAccuracy : 0),
     totalPoints: profileData?.points ?? 0,
     lastDelta: lastStealthDelta,
     story: lastStealthStory,
@@ -1782,9 +1782,9 @@ function buildStealthStatus() {
   };
 }
 
-function currentActiveLine() {
+function currentActiveLine(snap = null) {
   if (currentRun?.words && engine) {
-    const idx = engine.getSnapshot(performance.now()).activeIndex;
+    const idx = snap ? snap.activeIndex : engine.getActiveIndex();
     const slice = currentRun.words.slice(idx, idx + 8).join(' ');
     if (slice) return slice;
   }
@@ -1792,13 +1792,14 @@ function currentActiveLine() {
 }
 
 function navOpts() {
+  const snap = engine ? engine.getSnapshot(performance.now()) : null;
   return {
     modeId: currentStealthModeId(),
     unlockedChapters: getUnlockedChapterSet(),
     quoteLength,
     cbMode: document.documentElement.classList.contains('cb-mode'),
-    status: buildStealthStatus(),
-    activeLine: currentActiveLine(),
+    status: buildStealthStatus(snap),
+    activeLine: currentActiveLine(snap),
   };
 }
 
@@ -1811,9 +1812,10 @@ function resetStealthRunMeta() {
   syncStealthLock();
 }
 
-function syncStealthStatus() {
+function syncStealthStatus(snap = null) {
   if (!stealth.isActive()) return;
-  stealth.updateStatus(buildStealthStatus(), currentActiveLine());
+  const s = snap || (engine ? engine.getSnapshot(performance.now()) : null);
+  stealth.updateStatus(buildStealthStatus(s), currentActiveLine(s));
 }
 
 function afterSoloRunLoaded() {
@@ -1893,8 +1895,8 @@ const stealth = createStealthController({
   },
 });
 
-function syncStealthLock() {
-  const blocked = isStealthBlocked();
+function syncStealthLock(snap = null) {
+  const blocked = isStealthBlocked(snap);
   if (stealthMenuBtn) stealthMenuBtn.disabled = blocked;
   if (blocked) closeStealthMenu();
   stealth.setLocked(blocked);
