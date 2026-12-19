@@ -2,10 +2,14 @@ FROM rust:1-bookworm AS builder
 WORKDIR /build
 
 COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo "fn main() {}" > src/main.rs \
+    && cargo build --release \
+    && rm -rf src target/release/deps/neko_type* target/release/neko-type*
+
 COPY src ./src
 COPY data/words.txt ./data/words.txt
 COPY data/quotes.json ./data/quotes.json
-RUN cargo build --release
+RUN touch src/main.rs && cargo build --release
 
 FROM debian:bookworm-slim
 WORKDIR /app

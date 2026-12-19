@@ -1,9 +1,11 @@
 target
 .git
 .github
+.env
+.env.*
+.worktrees
+.superpowers
 docs
 tests
-data/*.db
-data/*.db-wal
-data/*.db-shm
-.DS_Store
+data/*.db*
+**/.DS_Store

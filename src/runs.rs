@@ -1,40 +1,47 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
-use axum::http::header::SET_COOKIE;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog;
-use crate::db::{self, Db};
-use crate::profile;
+use crate::db::{self};
+use crate::profile::{self, ApiError};
 use crate::quotes::{self, QuoteDef, QuoteMeta};
 use crate::words;
+use crate::AppState;
 
 const RUN_TTL: Duration = Duration::from_secs(2 * 60 * 60);
-const MAX_ACTIVE_RUNS: usize = 10_000;
+const MAX_ACTIVE_RUNS: usize = 2_000;
+const ELAPSED_GRACE_MS: u64 = 2_500;
 const MAX_EXTRA_CHARS: usize = 10;
 const MAX_NET_WPM: u32 = 350;
-const LAP_CHARS: f64 = 150.0;
+pub(crate) const LAP_CHARS: f64 = 150.0;
 
 struct RunRecord {
-    words: Vec<String>,
+    words: Arc<Vec<String>>,
     duration_secs: u16,
     story_chapter: Option<u8>,
+    player_id: Option<String>,
     quote: Option<QuoteMeta>,
     created_at: Instant,
 }
 
-// ponytail: global Mutex<HashMap> for Phase 1 in-memory runs; replace with SQLite in Phase 3
+struct RunMap {
+    map: HashMap<String, RunRecord>,
+    order: VecDeque<(String, Instant)>,
+}
+
+// ponytail: global Mutex<RunMap> for in-memory solo runs; replace with SQLite only if multi-instance
 pub struct RunStore {
     word_pool: Vec<&'static str>,
     quote_pool: Vec<QuoteDef>,
-    runs: Mutex<HashMap<String, RunRecord>>,
+    runs: Mutex<RunMap>,
     max_entries: usize,
     ttl: Duration,
 }
@@ -48,54 +55,62 @@ impl RunStore {
         Self {
             word_pool: words::load_words(),
             quote_pool: quotes::load_quotes(),
-            runs: Mutex::new(HashMap::new()),
+            runs: Mutex::new(RunMap {
+                map: HashMap::new(),
+                order: VecDeque::new(),
+            }),
             max_entries,
             ttl,
         }
     }
 
-    pub fn create_run(&self, duration_secs: u16, now: Instant) -> Result<(String, Vec<String>), &'static str> {
-        let count = words::batch_size(duration_secs).ok_or("duration_secs must be 30 or 60")?;
-        let mut rng = rand::thread_rng();
-        let batch = words::generate_batch(&self.word_pool, count, &mut rng);
+    fn insert_run(
+        &self,
+        words: Arc<Vec<String>>,
+        duration_secs: u16,
+        story_chapter: Option<u8>,
+        player_id: Option<String>,
+        quote: Option<QuoteMeta>,
+        now: Instant,
+    ) -> String {
         let mut id_bytes = [0u8; 16];
-        rng.fill_bytes(&mut id_bytes);
-        let run_id = hex_lower(&id_bytes);
+        rand::thread_rng().fill_bytes(&mut id_bytes);
+        let run_id = db::hex_lower(&id_bytes);
 
-        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        evict_stale_and_overflow(&mut map, now, self.ttl, self.max_entries);
-        map.insert(
+        let mut guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        evict_stale_and_overflow(&mut guard, now, self.ttl, self.max_entries);
+        guard.map.insert(
             run_id.clone(),
             RunRecord {
-                words: batch.clone(),
+                words,
                 duration_secs,
-                story_chapter: None,
-                quote: None,
+                story_chapter,
+                player_id,
+                quote,
                 created_at: now,
             },
         );
+        guard.order.push_back((run_id.clone(), now));
+        run_id
+    }
+
+    pub fn create_run(&self, duration_secs: u16, now: Instant) -> Result<(String, Arc<Vec<String>>), &'static str> {
+        let count = words::batch_size(duration_secs).ok_or("duration_secs must be 30 or 60")?;
+        let mut rng = rand::thread_rng();
+        let batch = Arc::new(words::generate_batch(&self.word_pool, count, &mut rng));
+        let run_id = self.insert_run(Arc::clone(&batch), duration_secs, None, None, None, now);
         Ok((run_id, batch))
     }
 
-    pub fn create_story_run(&self, chapter_id: u8, passage: &str, now: Instant) -> (String, Vec<String>) {
-        let batch: Vec<String> = passage.split_whitespace().map(str::to_string).collect();
-        let mut rng = rand::thread_rng();
-        let mut id_bytes = [0u8; 16];
-        rng.fill_bytes(&mut id_bytes);
-        let run_id = hex_lower(&id_bytes);
-
-        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        evict_stale_and_overflow(&mut map, now, self.ttl, self.max_entries);
-        map.insert(
-            run_id.clone(),
-            RunRecord {
-                words: batch.clone(),
-                duration_secs: 0,
-                story_chapter: Some(chapter_id),
-                quote: None,
-                created_at: now,
-            },
-        );
+    pub fn create_story_run(
+        &self,
+        chapter_id: u8,
+        passage: &str,
+        player_id: Option<String>,
+        now: Instant,
+    ) -> (String, Arc<Vec<String>>) {
+        let batch = Arc::new(passage.split_whitespace().map(str::to_string).collect());
+        let run_id = self.insert_run(Arc::clone(&batch), 0, Some(chapter_id), player_id, None, now);
         (run_id, batch)
     }
 
@@ -104,70 +119,63 @@ impl RunStore {
         length: &str,
         exclude_id: Option<u32>,
         now: Instant,
-    ) -> Result<(String, Vec<String>, QuoteMeta), &'static str> {
+    ) -> Result<(String, Arc<Vec<String>>, QuoteMeta), &'static str> {
         let mut rng = rand::thread_rng();
         let quote = quotes::pick_quote(&self.quote_pool, length, exclude_id, &mut rng)?;
-        let batch: Vec<String> = quote.text.split_whitespace().map(str::to_string).collect();
+        let batch = Arc::new(quote.text.split_whitespace().map(str::to_string).collect());
         let meta = quote.meta();
-        let mut id_bytes = [0u8; 16];
-        rng.fill_bytes(&mut id_bytes);
-        let run_id = hex_lower(&id_bytes);
-
-        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        evict_stale_and_overflow(&mut map, now, self.ttl, self.max_entries);
-        map.insert(
-            run_id.clone(),
-            RunRecord {
-                words: batch.clone(),
-                duration_secs: 0,
-                story_chapter: None,
-                quote: Some(meta.clone()),
-                created_at: now,
-            },
-        );
+        let run_id = self.insert_run(Arc::clone(&batch), 0, None, None, Some(meta.clone()), now);
         Ok((run_id, batch, meta))
     }
 
     fn take_run(&self, run_id: &str, now: Instant) -> Option<RunRecord> {
-        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        let record = map.remove(run_id)?;
+        let mut guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        let record = guard.map.remove(run_id)?;
         if now.saturating_duration_since(record.created_at) > self.ttl {
             return None;
         }
         Some(record)
     }
+
+    #[cfg(test)]
+    pub(crate) fn backdate_run(&self, run_id: &str, age: Duration) {
+        let mut guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(rec) = guard.map.get_mut(run_id) {
+            if let Some(earlier) = rec.created_at.checked_sub(age) {
+                rec.created_at = earlier;
+            }
+        }
+    }
 }
 
-fn evict_stale_and_overflow(
-    map: &mut HashMap<String, RunRecord>,
-    now: Instant,
-    ttl: Duration,
-    max_entries: usize,
-) {
-    map.retain(|_, rec| now.saturating_duration_since(rec.created_at) <= ttl);
-    if map.len() < max_entries {
+fn evict_stale_and_overflow(guard: &mut RunMap, now: Instant, ttl: Duration, max_entries: usize) {
+    // Only sweep when approaching capacity; pops stale/completed entries lazily from VecDeque
+    if guard.map.len() < max_entries && guard.order.len() < max_entries.saturating_mul(2) {
         return;
     }
-    // ponytail: O(n log n) oldest-eviction only triggers at 10k active runs; swap to VecDeque/SQLite if cap is routinely hit
-    let mut keys_by_age: Vec<(Instant, String)> = map
-        .iter()
-        .map(|(k, v)| (v.created_at, k.clone()))
-        .collect();
-    keys_by_age.sort_by_key(|(ts, _)| *ts);
-    let to_remove = map.len() - max_entries + 1;
-    for (_, key) in keys_by_age.into_iter().take(to_remove) {
-        map.remove(&key);
+    while let Some((front_id, inserted_at)) = guard.order.front() {
+        let expired = now.saturating_duration_since(*inserted_at) > ttl;
+        let missing = !guard.map.contains_key(front_id);
+        let over_cap = guard.map.len() >= max_entries;
+        if expired || missing || over_cap {
+            if let Some((id, _)) = guard.order.pop_front() {
+                guard.map.remove(&id);
+            }
+        } else {
+            break;
+        }
     }
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+#[derive(Serialize)]
+struct StartRunBody<'a> {
+    run_id: String,
+    duration_secs: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    story_chapter: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<QuoteMeta>,
+    words: &'a [String],
 }
 
 #[derive(Serialize)]
@@ -187,6 +195,7 @@ pub struct StartRunRequest {
     exclude_quote_id: Option<u32>,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 pub struct StartRunResponse {
     pub run_id: String,
@@ -258,103 +267,126 @@ pub struct FinishRunResponse {
     pub quote: Option<QuoteMeta>,
 }
 
-#[derive(Serialize)]
-pub struct ErrorResponse {
-    error: &'static str,
-}
-
-fn api_error(status: StatusCode, error: &'static str) -> (StatusCode, Json<ErrorResponse>) {
-    (status, Json(ErrorResponse { error }))
-}
-
 pub async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
 }
 
 pub async fn start_run(
-    State(store): State<Arc<RunStore>>,
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<StartRunRequest>,
-) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
+) -> Result<Response, Response> {
+    let now = Instant::now();
+    let ip = profile::client_ip_from_ext(&headers, &extensions);
+    if let Err(retry) = state.runs_limiter.check_and_record_with_retry(&ip, now) {
+        return Err(profile::too_many_requests(retry, "too many typing tests started — slow down"));
+    }
+
     if let Some(ch_id) = req.story_chapter {
         let chapter = catalog::find_story_chapter(ch_id)
-            .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "unknown story chapter"))?;
-        let (unlocked, cookie) = db
-            .run(move |db| {
-                let (pid, cookie) = profile::ensure_player(db, &headers)
-                    .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
-                Ok((db.is_chapter_unlocked(&pid, ch_id), cookie))
-            })
-            .await?;
-        if !unlocked {
-            return Err(api_error(
-                StatusCode::BAD_REQUEST,
-                "complete the previous chapter to unlock this one",
-            ));
-        }
-        let (run_id, words) = store.create_story_run(ch_id, chapter.passage, Instant::now());
-        let mut res = (
-            StatusCode::OK,
-            Json(StartRunResponse {
+            .ok_or_else(|| profile::api_err(StatusCode::BAD_REQUEST, "unknown story chapter").into_response())?;
+        let tok = profile::extract_session_token(&headers);
+        let owner_pid = match tok {
+            Some(t) => state
+                .db
+                .run(move |db| {
+                    let Some(pid) = db.resolve_session(&t) else {
+                        return if ch_id > 1 { Err(false) } else { Ok(None) };
+                    };
+                    if db.is_chapter_unlocked(&pid, ch_id) {
+                        Ok(Some(pid))
+                    } else {
+                        Err(false)
+                    }
+                })
+                .await
+                .map_err(|_| {
+                    profile::api_err(
+                        StatusCode::BAD_REQUEST,
+                        "complete the previous chapter to unlock this one",
+                    )
+                    .into_response()
+                })?,
+            None => {
+                if ch_id > 1 {
+                    return Err(profile::api_err(
+                        StatusCode::BAD_REQUEST,
+                        "complete the previous chapter to unlock this one",
+                    )
+                    .into_response());
+                }
+                None
+            }
+        };
+        let (run_id, words) = state
+            .runs
+            .create_story_run(ch_id, chapter.passage, owner_pid, now);
+        return Ok(profile::with_optional_cookie(
+            StartRunBody {
                 run_id,
                 duration_secs: 0,
                 story_chapter: Some(ch_id),
                 quote: None,
-                words,
-            }),
-        )
-            .into_response();
-        if let Some(c) = cookie {
-            res.headers_mut().insert(SET_COOKIE, c);
-        }
-        return Ok(res);
+                words: &words,
+            },
+            None,
+        ));
     }
 
     if let Some(ref qlen) = req.quote_length {
-        let (run_id, words, quote) = store
-            .create_quote_run(qlen, req.exclude_quote_id, Instant::now())
-            .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
-        return Ok((
-            StatusCode::OK,
-            Json(StartRunResponse {
+        let (run_id, words, quote) = state
+            .runs
+            .create_quote_run(qlen, req.exclude_quote_id, now)
+            .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg).into_response())?;
+        return Ok(profile::with_optional_cookie(
+            StartRunBody {
                 run_id,
                 duration_secs: 0,
                 story_chapter: None,
                 quote: Some(quote),
-                words,
-            }),
-        )
-            .into_response());
+                words: &words,
+            },
+            None,
+        ));
     }
 
-    let (run_id, words) = store
-        .create_run(req.duration_secs, Instant::now())
-        .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
-    Ok((
-        StatusCode::OK,
-        Json(StartRunResponse {
+    let (run_id, words) = state
+        .runs
+        .create_run(req.duration_secs, now)
+        .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg).into_response())?;
+    Ok(profile::with_optional_cookie(
+        StartRunBody {
             run_id,
             duration_secs: req.duration_secs,
             story_chapter: None,
             quote: None,
-            words,
-        }),
-    )
-        .into_response())
+            words: &words,
+        },
+        None,
+    ))
 }
 
 pub async fn finish_run(
-    State(store): State<Arc<RunStore>>,
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<FinishRunRequest>,
-) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
-    let record = store
-        .take_run(&req.run_id, Instant::now())
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "run not found or expired"))?;
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let now = Instant::now();
+    let record = state
+        .runs
+        .take_run(&req.run_id, now)
+        .ok_or_else(|| profile::api_err(StatusCode::NOT_FOUND, "run not found or expired"))?;
+    let server_elapsed_ms = now.saturating_duration_since(record.created_at).as_millis() as u64;
+    if req.elapsed_ms > server_elapsed_ms.saturating_add(ELAPSED_GRACE_MS) {
+        return Err(profile::api_err(
+            StatusCode::BAD_REQUEST,
+            "elapsed_ms exceeds server elapsed time",
+        ));
+    }
     let mut scored = score_run(&record.words, record.duration_secs, &req)
-        .map_err(|msg| api_error(StatusCode::BAD_REQUEST, msg))?;
+        .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
 
     let run_mode: Option<&'static str> = if record.story_chapter.is_some() {
         Some("story")
@@ -366,13 +398,24 @@ pub async fn finish_run(
 
     let duration_secs = record.duration_secs;
     let story_chapter = record.story_chapter;
+    let expected_owner = record.player_id;
     let all_done = req.completed_words.len() == record.words.len();
     scored.quote = record.quote;
 
-    let (scored, cookie) = db
+    let ip = profile::client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (scored, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = profile::ensure_player(db, &headers)
-                .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "session error"))?;
+            let (pid, cookie) = profile::ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
+            if let Some(ref owner) = expected_owner {
+                if owner != &pid {
+                    return Err(profile::api_err(
+                        StatusCode::FORBIDDEN,
+                        "run belongs to another player",
+                    ));
+                }
+            }
             if let Ok(outcome) = db.credit_run_reward(
                 &pid,
                 scored.points_preview,
@@ -397,6 +440,12 @@ pub async fn finish_run(
             }
 
             if let Some(ch_id) = story_chapter {
+                if !db.is_chapter_unlocked(&pid, ch_id) {
+                    return Err(profile::api_err(
+                        StatusCode::BAD_REQUEST,
+                        "complete the previous chapter to unlock this one",
+                    ));
+                }
                 if let Some(chapter) = catalog::find_story_chapter(ch_id) {
                     let stars: u8 = if !all_done || scored.accuracy < 75.0 || scored.net_wpm == 0 {
                         0
@@ -452,11 +501,7 @@ pub async fn finish_run(
         })
         .await?;
 
-    let mut res = (StatusCode::OK, Json(scored)).into_response();
-    if let Some(c) = cookie {
-        res.headers_mut().insert(SET_COOKIE, c);
-    }
-    Ok(res)
+    Ok(profile::with_optional_cookie(scored, cookie))
 }
 
 fn is_valid_typed_word(word: &str, target_len: usize) -> bool {
@@ -571,6 +616,12 @@ pub fn score_run(
         }
     }
 
+    if req.keystrokes.correct < chars.correct
+        || req.keystrokes.incorrect < chars.incorrect.saturating_add(chars.extra)
+    {
+        return Err("keystrokes inconsistent with typed text");
+    }
+
     let minutes = if duration_secs == 0 || finished_early {
         req.elapsed_ms as f64 / 60_000.0
     } else {
@@ -611,6 +662,7 @@ pub fn score_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Db;
     use axum::body::{to_bytes, Body};
     use axum::http::Request;
     use tower::ServiceExt;
@@ -674,8 +726,8 @@ mod tests {
             current_word: String::new(),
             elapsed_ms: 30_000,
             keystrokes: Keystrokes {
-                correct: 10,
-                incorrect: 15,
+                correct: 20,
+                incorrect: 30,
             },
         };
         assert_eq!(score_run(&target, 30, &low_acc).unwrap().points_preview, 0);
@@ -752,8 +804,9 @@ mod tests {
     #[tokio::test]
     async fn api_start_finish_and_replay_rejection() {
         let db = Arc::new(Db::open_in_memory().unwrap());
+        let store = Arc::new(RunStore::new());
         let app = crate::build_app(
-            Arc::new(RunStore::new()),
+            Arc::clone(&store),
             Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
             db,
             "static",
@@ -775,6 +828,7 @@ mod tests {
         let bytes = to_bytes(start_res.into_body(), usize::MAX).await.unwrap();
         let started: StartRunResponse = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(started.words.len(), 180);
+        store.backdate_run(&started.run_id, Duration::from_secs(30));
 
         let finish_payload = serde_json::json!({
             "run_id": started.run_id,
@@ -817,14 +871,15 @@ mod tests {
     #[tokio::test]
     async fn api_story_chapter_unlock_and_clear_flow() {
         let db = Arc::new(Db::open_in_memory().unwrap());
+        let store = Arc::new(RunStore::new());
         let app = crate::build_app(
-            Arc::new(RunStore::new()),
+            Arc::clone(&store),
             Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
-            db,
+            Arc::clone(&db),
             "static",
         );
 
-        // Ch. 2 is locked initially
+        // Ch. 2 is locked initially and does not create an orphan guest row
         let locked = app
             .clone()
             .oneshot(
@@ -838,8 +893,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(locked.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(db.player_count(), 0);
 
-        // Start Ch. 1 -> receives passage words + guest cookie
+        // Start Ch. 1 -> receives passage words without creating guest row yet
         let start = app
             .clone()
             .oneshot(
@@ -853,21 +909,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(start.status(), StatusCode::OK);
-        let cookie_hdr = start
-            .headers()
-            .get(SET_COOKIE)
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_string();
+        assert_eq!(db.player_count(), 0);
         let started: StartRunResponse =
             serde_json::from_slice(&to_bytes(start.into_body(), usize::MAX).await.unwrap())
                 .unwrap();
         assert_eq!(started.story_chapter, Some(1));
         assert_eq!(started.duration_secs, 0);
+        store.backdate_run(&started.run_id, Duration::from_secs(50));
 
         let total_chars: u32 = started.words.iter().map(|w| w.len() as u32 + 1).sum();
         let finish_payload = serde_json::json!({
@@ -886,13 +934,22 @@ mod tests {
                     .method("POST")
                     .uri("/api/runs/finish")
                     .header("content-type", "application/json")
-                    .header(axum::http::header::COOKIE, &cookie_hdr)
                     .body(Body::from(finish_payload))
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(fin.status(), StatusCode::OK);
+        let cookie_hdr = fin
+            .headers()
+            .get(axum::http::header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
         let done: FinishRunResponse =
             serde_json::from_slice(&to_bytes(fin.into_body(), usize::MAX).await.unwrap()).unwrap();
         let story = done.story.expect("story summary present");
@@ -902,8 +959,9 @@ mod tests {
         assert_eq!(story.bonus_points, 80);
         assert_eq!(story.next_chapter_id, Some(2));
 
-        // Now Ch. 2 is unlocked!
+        // Now Ch. 2 is unlocked for this player, and its run_id cannot be hijacked by another player
         let ch2 = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -916,13 +974,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ch2.status(), StatusCode::OK);
+        let ch2_started: StartRunResponse =
+            serde_json::from_slice(&to_bytes(ch2.into_body(), usize::MAX).await.unwrap()).unwrap();
+        store.backdate_run(&ch2_started.run_id, Duration::from_secs(50));
+
+        let (_, other_tok) = db.create_guest().unwrap();
+        let ch2_chars: u32 = ch2_started.words.iter().map(|w| w.len() as u32 + 1).sum();
+        let hijack = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header(axum::http::header::COOKIE, format!("neko_session={other_tok}"))
+                    .body(Body::from(
+                        serde_json::json!({
+                            "run_id": ch2_started.run_id,
+                            "completed_words": ch2_started.words,
+                            "current_word": "",
+                            "elapsed_ms": 50000,
+                            "keystrokes": { "correct": ch2_chars, "incorrect": 0 }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hijack.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
     async fn api_quote_run_start_finish_and_stats_mode_work() {
         let db = Arc::new(Db::open_in_memory().unwrap());
+        let store = Arc::new(RunStore::new());
         let app = crate::build_app(
-            Arc::new(RunStore::new()),
+            Arc::clone(&store),
             Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
             Arc::clone(&db),
             "static",
@@ -947,6 +1034,59 @@ mod tests {
         let qmeta = started.quote.clone().expect("quote meta returned");
         assert_eq!(qmeta.tier, "short");
 
+        // Rejects forged elapsed_ms > server elapsed + grace
+        let fast_start = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"quote_length":"short"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let fast_started: StartRunResponse =
+            serde_json::from_slice(&to_bytes(fast_start.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let fast_fin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "run_id": fast_started.run_id,
+                            "completed_words": fast_started.words,
+                            "current_word": "",
+                            "elapsed_ms": 15000,
+                            "keystrokes": { "correct": 500, "incorrect": 0 }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fast_fin.status(), StatusCode::BAD_REQUEST);
+
+        // Rejects keystrokes < visible correct chars
+        assert!(score_run(
+            &started.words,
+            0,
+            &FinishRunRequest {
+                run_id: "x".into(),
+                completed_words: started.words.clone(),
+                current_word: String::new(),
+                elapsed_ms: 15_000,
+                keystrokes: Keystrokes { correct: 1, incorrect: 0 },
+            }
+        )
+        .is_err());
+
+        store.backdate_run(&started.run_id, Duration::from_secs(15));
         let total_chars: u32 = started.words.iter().map(|w| w.len() as u32).sum::<u32>()
             + (started.words.len() as u32 - 1);
         let fin_body = serde_json::json!({

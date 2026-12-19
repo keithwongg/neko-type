@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-fly
   cancel-in-progress: false
@@ -21,15 +24,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run JS typing engine tests
-        run: node --test tests/typing-engine.test.mjs
+      - name: Run JS tests
+        run: node --test tests/*.test.mjs
 
   deploy:
     needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
       - name: Deploy to Fly.io
         run: flyctl deploy --remote-only --ha=false
         env:

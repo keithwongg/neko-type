@@ -1,5 +1,6 @@
 app = "neko-type"
 primary_region = "sin"
+swap_size_mb = 256
 
 [build]
   dockerfile = "Dockerfile"

@@ -1,11 +1,14 @@
 use std::collections::HashMap;
+use std::env;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Query, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, RETRY_AFTER, SET_COOKIE};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, ORIGIN, RETRY_AFTER, SET_COOKIE,
+};
 use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -13,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog;
 use crate::db::{self, BackupSecret, Db, Placement, ProfilePayload, RestoreMode, SignedBackupEnvelope};
+use crate::AppState;
 
 const SESSION_COOKIE: &str = "neko_session";
 const LINK_WINDOW: Duration = Duration::from_secs(300);
@@ -23,6 +27,7 @@ const LINK_MAX_TRACKED_IPS: usize = 10_000;
 pub struct LinkRateLimiter {
     window: Duration,
     max_hits: usize,
+    max_tracked: usize,
     buckets: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
@@ -32,72 +37,88 @@ impl LinkRateLimiter {
     }
 
     pub(crate) fn with_limits(window: Duration, max_hits: usize) -> Self {
+        Self::with_capacity(window, max_hits, LINK_MAX_TRACKED_IPS)
+    }
+
+    pub(crate) fn with_capacity(window: Duration, max_hits: usize, max_tracked: usize) -> Self {
         Self {
             window,
             max_hits,
+            max_tracked,
             buckets: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn retry_after_secs(&self, ip: &str, now: Instant) -> Option<u64> {
+    pub(crate) fn check_and_record_with_retry(&self, ip: &str, now: Instant) -> Result<(), u64> {
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        let entries = map.get_mut(ip)?;
-        entries.retain(|t| now.saturating_duration_since(*t) < self.window);
-        if entries.len() >= self.max_hits {
-            let oldest = entries[0];
-            let rem = self.window.saturating_sub(now.saturating_duration_since(oldest));
-            return Some(rem.as_secs().max(1));
-        }
-        None
-    }
-
-    pub fn record_failure(&self, ip: &str, now: Instant) {
-        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() >= LINK_MAX_TRACKED_IPS {
+        if map.len() >= self.max_tracked && !map.contains_key(ip) {
             map.retain(|_, v| {
                 v.retain(|t| now.saturating_duration_since(*t) < self.window);
                 !v.is_empty()
             });
+            if map.len() >= self.max_tracked {
+                return Err(self.window.as_secs().max(1));
+            }
         }
         let entries = map.entry(ip.to_string()).or_default();
         entries.retain(|t| now.saturating_duration_since(*t) < self.window);
+        if entries.len() >= self.max_hits {
+            let oldest = entries.first().copied().unwrap_or(now);
+            let rem = self.window.saturating_sub(now.saturating_duration_since(oldest));
+            return Err(rem.as_secs().max(1));
+        }
         entries.push(now);
+        Ok(())
     }
 
     pub(crate) fn check_and_record(&self, ip: &str, now: Instant) -> bool {
-        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() >= LINK_MAX_TRACKED_IPS {
-            map.retain(|_, v| {
-                v.retain(|t| now.saturating_duration_since(*t) < self.window);
-                !v.is_empty()
-            });
-        }
-        let entries = map.entry(ip.to_string()).or_default();
-        entries.retain(|t| now.saturating_duration_since(*t) < self.window);
-        if entries.len() >= self.max_hits {
-            return false;
-        }
-        entries.push(now);
-        true
+        self.check_and_record_with_retry(ip, now).is_ok()
     }
 }
 
-pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
-    if let Some(fly_ip) = headers.get("fly-client-ip").and_then(|v| v.to_str().ok()) {
-        let trimmed = fly_ip.trim();
-        if !trimmed.is_empty() && trimmed.len() <= 64 {
-            return trimmed.to_string();
-        }
-    }
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = xff.split(',').next().map(str::trim) {
-            if !first.is_empty() && first.len() <= 64 {
-                return first.to_string();
+pub(crate) fn client_ip_with_proxy(
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    trust_fly_header: bool,
+) -> String {
+    if trust_fly_header {
+        if let Some(fly_ip) = headers.get("fly-client-ip").and_then(|v| v.to_str().ok()) {
+            let trimmed = fly_ip.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 64 {
+                return trimmed.to_string();
             }
         }
     }
     peer.map(|a| a.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+    client_ip_with_proxy(headers, peer, env::var_os("FLY_APP_NAME").is_some())
+}
+
+pub(crate) fn client_ip_from_ext(headers: &HeaderMap, extensions: &Extensions) -> String {
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    client_ip(headers, peer)
+}
+
+pub(crate) fn same_origin_ok(headers: &HeaderMap) -> bool {
+    if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
+        let Some(host) = headers.get(HOST).and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        let host_port = origin
+            .trim()
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split('/').next())
+            .filter(|s| !s.is_empty());
+        return host_port.is_some_and(|oh| oh.eq_ignore_ascii_case(host.trim()));
+    }
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        let v = sfs.trim();
+        return v.eq_ignore_ascii_case("same-origin") || v.eq_ignore_ascii_case("none");
+    }
+    true
 }
 
 pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
@@ -128,19 +149,35 @@ pub fn build_session_cookie(token: &str, headers: &HeaderMap) -> HeaderValue {
     HeaderValue::from_str(&val).expect("valid cookie header")
 }
 
-pub fn ensure_player(
+pub(crate) fn ensure_player_limited(
     db: &Db,
     headers: &HeaderMap,
+    guest_limiter: &LinkRateLimiter,
+    ip: &str,
 ) -> Result<(String, Option<HeaderValue>), (StatusCode, Json<ApiError>)> {
     if let Some(tok) = extract_session_token(headers) {
         if let Some(pid) = db.resolve_session(&tok) {
             return Ok((pid, None));
         }
     }
+    if !guest_limiter.check_and_record(ip, Instant::now()) {
+        return Err(api_err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many new sessions from this address — try again shortly",
+        ));
+    }
     let (pid, raw_token) = db
         .create_guest()
         .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
     Ok((pid, Some(build_session_cookie(&raw_token, headers))))
+}
+
+pub(crate) fn too_many_requests(retry_secs: u64, error: &'static str) -> Response {
+    let mut res = api_err(StatusCode::TOO_MANY_REQUESTS, error).into_response();
+    if let Ok(val) = HeaderValue::from_str(&retry_secs.to_string()) {
+        res.headers_mut().insert(RETRY_AFTER, val);
+    }
+    res
 }
 
 #[derive(Serialize)]
@@ -152,7 +189,7 @@ pub(crate) fn api_err(status: StatusCode, error: &'static str) -> (StatusCode, J
     (status, Json(ApiError { error }))
 }
 
-fn with_optional_cookie<T: Serialize>(body: T, cookie: Option<HeaderValue>) -> Response {
+pub(crate) fn with_optional_cookie<T: Serialize>(body: T, cookie: Option<HeaderValue>) -> Response {
     let mut res = (StatusCode::OK, Json(body)).into_response();
     if let Some(c) = cookie {
         res.headers_mut().insert(SET_COOKIE, c);
@@ -215,13 +252,17 @@ pub struct UpdateProfileRequest {
 }
 
 pub async fn post_profile_update(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<UpdateProfileRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (profile, cookie) = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (profile, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let badge_arg = req.active_badge_id.as_ref().map(|opt| opt.as_deref());
             db.update_profile_with_badge(&pid, req.nickname.as_deref(), req.active_cat_id.as_deref(), badge_arg)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
@@ -240,18 +281,26 @@ struct SyncCodeResponse {
 }
 
 pub async fn post_sync_code(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
-) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (sync_code, cookie) = db
+) -> Result<Response, Response> {
+    let ip = client_ip_from_ext(&headers, &extensions);
+    if let Err(retry) = state.sync_code_limiter.check_and_record_with_retry(&ip, Instant::now()) {
+        return Err(too_many_requests(retry, "too many sync code requests — try again shortly"));
+    }
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (sync_code, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let sync_code = db
                 .generate_sync_code(&pid)
                 .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
-            Ok((sync_code, cookie))
+            Ok::<_, (StatusCode, Json<ApiError>)>((sync_code, cookie))
         })
-        .await?;
+        .await
+        .map_err(IntoResponse::into_response)?;
     Ok(with_optional_cookie(SyncCodeResponse { sync_code }, cookie))
 }
 
@@ -276,16 +325,19 @@ pub async fn get_stats(
         Some("battle") => Some("battle"),
         _ => None,
     };
-    let (stats, cookie) = db
+    let Some(tok) = extract_session_token(&headers) else {
+        return Ok(with_optional_cookie(db::empty_stats_payload(db::utc_days_now()), None));
+    };
+    let stats = db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
-            let stats = db
-                .get_stats(&pid, dur_filter, src_filter)
-                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
-            Ok((stats, cookie))
+            let Some(pid) = db.resolve_session(&tok) else {
+                return Ok(db::empty_stats_payload(db::utc_days_now()));
+            };
+            db.get_stats(&pid, dur_filter, src_filter)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))
         })
         .await?;
-    Ok(with_optional_cookie(stats, cookie))
+    Ok(with_optional_cookie(stats, None))
 }
 
 #[derive(Deserialize)]
@@ -301,20 +353,12 @@ pub async fn post_link(
     Json(req): Json<LinkSyncRequest>,
 ) -> Result<Response, Response> {
     let now = Instant::now();
-    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-    let ip = client_ip(&headers, peer);
-    if let Some(retry_secs) = limiter.retry_after_secs(&ip, now) {
-        let mut res = (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(ApiError {
-                error: "too many invalid sync code attempts — try again in a few minutes",
-            }),
-        )
-            .into_response();
-        if let Ok(val) = HeaderValue::from_str(&retry_secs.to_string()) {
-            res.headers_mut().insert(RETRY_AFTER, val);
-        }
-        return Err(res);
+    let ip = client_ip_from_ext(&headers, &extensions);
+    if let Err(retry_secs) = limiter.check_and_record_with_retry(&ip, now) {
+        return Err(too_many_requests(
+            retry_secs,
+            "too many sync code link attempts — try again in a few minutes",
+        ));
     }
 
     let old_token = extract_session_token(&headers);
@@ -333,7 +377,6 @@ pub async fn post_link(
     let (profile, new_token) = match outcome {
         Ok(pair) => pair,
         Err((true, msg)) => {
-            limiter.record_failure(&ip, now);
             return Err(api_err(StatusCode::NOT_FOUND, msg).into_response());
         }
         Err((false, msg)) => {
@@ -371,19 +414,27 @@ pub struct GachaPullRequest {
 }
 
 pub async fn post_gacha_pull(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<GachaPullRequest>,
-) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (res, cookie) = db
+) -> Result<Response, Response> {
+    let ip = client_ip_from_ext(&headers, &extensions);
+    if let Err(retry) = state.gacha_limiter.check_and_record_with_retry(&ip, Instant::now()) {
+        return Err(too_many_requests(retry, "slow down — too many gacha pulls"));
+    }
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (res, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let res = db
                 .pull_gacha_with_event(&pid, req.count, req.expected_event_id.as_deref())
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
-            Ok((res, cookie))
+            Ok::<_, (StatusCode, Json<ApiError>)>((res, cookie))
         })
-        .await?;
+        .await
+        .map_err(IntoResponse::into_response)?;
     Ok(with_optional_cookie(res, cookie))
 }
 
@@ -394,12 +445,16 @@ struct UpgradeHouseResponse {
 }
 
 pub async fn post_house_upgrade(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let ((house_tier, total_points), cookie) = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let ((house_tier, total_points), cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let pair = db
                 .upgrade_house(&pid)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
@@ -426,13 +481,17 @@ struct SetHouseCatsResponse {
 }
 
 pub async fn post_house_cats(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<SetHouseCatsRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (house_bonus_pct, cookie) = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (house_bonus_pct, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let pct = db
                 .set_house_cats(&pid, &req.cat_ids)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
@@ -457,13 +516,17 @@ struct BuyDecorResponse {
 }
 
 pub async fn post_house_buy_decor(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<BuyDecorRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (total_points, cookie) = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (total_points, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let pts = db
                 .buy_decor(&pid, &req.kind, &req.id)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
@@ -484,18 +547,22 @@ pub struct SaveLayoutRequest {
 }
 
 #[derive(Serialize)]
-struct OkResponse {
-    ok: bool,
+pub(crate) struct OkResponse {
+    pub(crate) ok: bool,
 }
 
 pub async fn put_house_layout(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<SaveLayoutRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let cookie = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let cookie = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             db.save_house_layout(&pid, &req.wall_theme, &req.floor_theme, &req.placements)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
             Ok(cookie)
@@ -510,13 +577,17 @@ pub struct BuyAccessoryRequest {
 }
 
 pub async fn post_buy_accessory(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<BuyAccessoryRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (total_points, cookie) = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let (total_points, cookie) = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let pts = db
                 .buy_accessory(&pid, &req.accessory_id)
                 .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
@@ -537,13 +608,17 @@ pub struct CatOutfitRequest {
 }
 
 pub async fn post_cat_outfit(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<CatOutfitRequest>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let cookie = db
+    let ip = client_ip_from_ext(&headers, &extensions);
+    let guest_limiter = Arc::clone(&state.guest_limiter);
+    let cookie = state
+        .db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
+            let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             db.set_cat_outfit(
                 &pid,
                 &req.cat_id,
@@ -564,14 +639,20 @@ pub struct LeaderboardQuery {
 }
 
 pub async fn get_leaderboard(
-    State(db): State<Arc<Db>>,
+    State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Query(q): Query<LeaderboardQuery>,
-) -> Result<Response, (StatusCode, Json<ApiError>)> {
+) -> Result<Response, Response> {
+    let ip = client_ip_from_ext(&headers, &extensions);
+    if let Err(retry) = state.leaderboard_limiter.check_and_record_with_retry(&ip, Instant::now()) {
+        return Err(too_many_requests(retry, "too many leaderboard requests — try again shortly"));
+    }
     let tok = extract_session_token(&headers);
     let metric = q.metric.unwrap_or_else(|| "wpm".to_string());
     let period = q.period.unwrap_or_else(|| "all".to_string());
-    let board = db
+    let board = state
+        .db
         .run(move |db| {
             let viewer_id = tok.and_then(|t| db.resolve_session(&t));
             db.get_leaderboard_cached(
@@ -583,7 +664,7 @@ pub async fn get_leaderboard(
             )
         })
         .await
-        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+        .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg).into_response())?;
     let mut res = (StatusCode::OK, Json(board)).into_response();
     res.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("private, max-age=15"));
@@ -594,16 +675,19 @@ pub async fn get_cat_stats(
     State(db): State<Arc<Db>>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let (stats, cookie) = db
+    let Some(tok) = extract_session_token(&headers) else {
+        return Ok(with_optional_cookie(HashMap::<String, db::CatStatsRow>::new(), None));
+    };
+    let stats = db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
-            let stats = db
-                .get_cat_stats(&pid)
-                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
-            Ok((stats, cookie))
+            let Some(pid) = db.resolve_session(&tok) else {
+                return Ok(HashMap::new());
+            };
+            db.get_cat_stats(&pid)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))
         })
         .await?;
-    Ok(with_optional_cookie(stats, cookie))
+    Ok(with_optional_cookie(stats, None))
 }
 
 fn safe_backup_filename(nickname: &str) -> String {
@@ -623,13 +707,22 @@ pub async fn get_profile_backup(
     State(secret): State<BackupSecret>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let ((envelope, nickname), cookie) = db
+    let Some(tok) = extract_session_token(&headers) else {
+        return Err(api_err(
+            StatusCode::UNAUTHORIZED,
+            "play a game or save a profile before downloading a backup",
+        ));
+    };
+    let (envelope, nickname) = db
         .run(move |db| {
-            let (pid, cookie) = ensure_player(db, &headers)?;
-            let pair = db
-                .export_signed_backup(&pid, &secret)
-                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
-            Ok((pair, cookie))
+            let Some(pid) = db.resolve_session(&tok) else {
+                return Err(api_err(
+                    StatusCode::UNAUTHORIZED,
+                    "play a game or save a profile before downloading a backup",
+                ));
+            };
+            db.export_signed_backup(&pid, &secret)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))
         })
         .await?;
     let body = serde_json::to_vec(&envelope)
@@ -644,9 +737,6 @@ pub async fn get_profile_backup(
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
         res.headers_mut().insert(CONTENT_DISPOSITION, disp);
-    }
-    if let Some(c) = cookie {
-        res.headers_mut().insert(SET_COOKIE, c);
     }
     Ok(res)
 }
@@ -665,21 +755,26 @@ pub async fn post_restore_backup(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Response> {
+    let is_json = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .map(str::trim)
+                .is_some_and(|m| m.eq_ignore_ascii_case("application/json"))
+        });
+    if !is_json {
+        return Err(api_err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected application/json").into_response());
+    }
+
     let now = Instant::now();
-    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-    let ip = client_ip(&headers, peer);
-    if let Some(retry_secs) = limiter.retry_after_secs(&ip, now) {
-        let mut res = (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(ApiError {
-                error: "too many invalid restore attempts — try again in a few minutes",
-            }),
-        )
-            .into_response();
-        if let Ok(val) = HeaderValue::from_str(&retry_secs.to_string()) {
-            res.headers_mut().insert(RETRY_AFTER, val);
-        }
-        return Err(res);
+    let ip = client_ip_from_ext(&headers, &extensions);
+    if let Err(retry_secs) = limiter.check_and_record_with_retry(&ip, now) {
+        return Err(too_many_requests(
+            retry_secs,
+            "too many backup restore attempts — try again in a few minutes",
+        ));
     }
 
     if body.len() > db::MAX_BACKUP_PAYLOAD_BYTES + 4096 {
@@ -689,7 +784,6 @@ pub async fn post_restore_backup(
     let envelope: SignedBackupEnvelope = match serde_json::from_slice(&body) {
         Ok(env) => env,
         Err(_) => {
-            limiter.record_failure(&ip, now);
             return Err(api_err(StatusCode::BAD_REQUEST, "invalid backup file format").into_response());
         }
     };
@@ -709,7 +803,6 @@ pub async fn post_restore_backup(
     let (profile, new_token, mode) = match outcome {
         Ok(triple) => triple,
         Err((true, msg)) => {
-            limiter.record_failure(&ip, now);
             return Err(api_err(StatusCode::BAD_REQUEST, msg).into_response());
         }
         Err((false, msg)) => {
@@ -817,7 +910,11 @@ mod tests {
             "static",
         );
 
-        // 5 invalid guesses from same IP -> 404, 6th -> 429 Too Many Requests
+        let ip_a = ConnectInfo(SocketAddr::from(([203, 0, 113, 42], 1234)));
+        let ip_b = ConnectInfo(SocketAddr::from(([203, 0, 113, 99], 1234)));
+
+        // 5 invalid guesses from same peer IP -> 404, 6th -> 429 Too Many Requests
+        // (spoofed x-forwarded-for headers do not bypass the per-IP limit)
         for attempt in 0..6 {
             let res = app
                 .clone()
@@ -825,8 +922,9 @@ mod tests {
                     Request::builder()
                         .method("POST")
                         .uri("/api/profile/link")
+                        .extension(ip_a)
                         .header("content-type", "application/json")
-                        .header("x-forwarded-for", "203.0.113.42")
+                        .header("x-forwarded-for", format!("198.51.100.{attempt}"))
                         .body(Body::from(r#"{"sync_code":"NEKO-AAAA-BBBB-CCCC-DDDD"}"#))
                         .unwrap(),
                 )
@@ -840,14 +938,14 @@ mod tests {
             }
         }
 
-        // Different IP is still allowed
+        // Different peer IP is still allowed
         let other = app
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/api/profile/link")
+                    .extension(ip_b)
                     .header("content-type", "application/json")
-                    .header("x-forwarded-for", "203.0.113.99")
                     .body(Body::from(r#"{"sync_code":"NEKO-AAAA-BBBB-CCCC-DDDD"}"#))
                     .unwrap(),
             )
@@ -1123,14 +1221,91 @@ mod tests {
     }
 
     #[test]
-    fn client_ip_prefers_fly_client_ip_over_xff() {
+    fn client_ip_only_trusts_fly_header_when_enabled() {
         let mut h = HeaderMap::new();
         h.insert("x-forwarded-for", HeaderValue::from_static("1.2.3.4, 5.6.7.8"));
         h.insert("fly-client-ip", HeaderValue::from_static("203.0.113.77"));
-        assert_eq!(client_ip(&h, None), "203.0.113.77");
-
+        let peer: SocketAddr = "10.0.0.5:12345".parse().unwrap();
+        assert_eq!(client_ip_with_proxy(&h, Some(peer), false), "10.0.0.5");
+        assert_eq!(client_ip_with_proxy(&h, Some(peer), true), "203.0.113.77");
         h.remove("fly-client-ip");
-        assert_eq!(client_ip(&h, None), "1.2.3.4");
+        assert_eq!(client_ip_with_proxy(&h, Some(peer), true), "10.0.0.5");
+    }
+
+    #[test]
+    fn rate_limiter_fails_closed_at_max_tracked_capacity() {
+        let lim = LinkRateLimiter::with_capacity(Duration::from_secs(60), 2, 2);
+        let now = Instant::now();
+        assert!(lim.check_and_record("ip1", now));
+        assert!(lim.check_and_record("ip2", now));
+        assert!(!lim.check_and_record("ip3", now));
+        assert!(lim.check_and_record("ip1", now));
+        assert!(!lim.check_and_record("ip1", now));
+        // After window elapses, ip3 is accepted again
+        assert!(lim.check_and_record("ip3", now + Duration::from_secs(61)));
+    }
+
+    #[tokio::test]
+    async fn cookieless_stats_cat_stats_backup_and_restore_content_type() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+        let s = app.clone().oneshot(Request::builder().uri("/api/stats").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(s.status(), StatusCode::OK);
+        assert!(s.headers().get(SET_COOKIE).is_none());
+        let cs = app.clone().oneshot(Request::builder().uri("/api/cats/stats").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(cs.status(), StatusCode::OK);
+        assert!(cs.headers().get(SET_COOKIE).is_none());
+        let bk = app.clone().oneshot(Request::builder().uri("/api/profile/backup").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(bk.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(db.player_count(), 0);
+
+        let bad_ct = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/backup/restore")
+                    .header(CONTENT_TYPE, "text/plain")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        // Guest creation per-IP cap (10/min) throttles 11th cookieless sync-code
+        for i in 0..10 {
+            let r = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/profile/update")
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(Body::from(format!(r#"{{"nickname":"G{i}"}}"#)))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "i={i}");
+        }
+        let eleventh = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/update")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"nickname":"G10"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(eleventh.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]

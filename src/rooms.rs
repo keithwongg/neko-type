@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rand::Rng;
@@ -20,7 +19,7 @@ use crate::duel::{
 };
 use crate::profile;
 use crate::quotes::{self, QuoteDef};
-use crate::runs::{self, FinishRunRequest, Keystrokes};
+use crate::runs::{self, FinishRunRequest, Keystrokes, LAP_CHARS};
 use crate::words;
 
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -43,13 +42,17 @@ const PING_COOLDOWN_SECS: u64 = 5;
 // ponytail: sized for a 256mb VM; raise when upgrading RAM (and move DummyBot practice client-side if solo practice crowds it)
 const MAX_ACTIVE_ROOMS: usize = 500;
 const MAX_WS_CONNECTIONS: usize = 1_200;
+const MAX_WS_PER_IP: usize = 15;
 const MAX_WS_MSGS_PER_SEC: u32 = 30;
 const CREATE_PRIVATE_MAX_PER_MIN: usize = 5;
+const START_PRACTICE_MAX_PER_MIN: usize = 15;
+const JOIN_PUBLIC_MAX_PER_MIN: usize = 20;
+const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const SUBMIT_ELAPSED_GRACE_MS: u64 = 2_500;
 const BROADCAST_CAPACITY: usize = 32;
 const MAX_WS_MSG_BYTES: usize = 64 * 1024;
 const EMPTY_GRACE_SECS: u64 = 15;
 const TICK_INTERVAL_MS: u64 = 150;
-const LAP_CHARS: f64 = 150.0;
 
 #[derive(Clone, Debug)]
 struct DuelRoundScore {
@@ -210,17 +213,35 @@ pub struct RoomHub {
     quote_pool: Vec<QuoteDef>,
     inner: Mutex<HubInner>,
     active_ws: AtomicUsize,
+    active_ws_per_ip: Mutex<HashMap<String, usize>>,
     create_private_limiter: profile::LinkRateLimiter,
+    practice_limiter: profile::LinkRateLimiter,
+    public_join_limiter: profile::LinkRateLimiter,
     public_wait_secs: u64,
     countdown_secs: u64,
     collect_grace_ms: u64,
 }
 
-struct WsGuard(Arc<RoomHub>);
+struct WsGuard {
+    hub: Arc<RoomHub>,
+    ip: String,
+}
 
 impl Drop for WsGuard {
     fn drop(&mut self) {
-        self.0.active_ws.fetch_sub(1, Ordering::AcqRel);
+        self.hub.active_ws.fetch_sub(1, Ordering::AcqRel);
+        let mut per_ip = self
+            .hub
+            .active_ws_per_ip
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = per_ip.get_mut(&self.ip) {
+            if *count <= 1 {
+                per_ip.remove(&self.ip);
+            } else {
+                *count -= 1;
+            }
+        }
     }
 }
 
@@ -1558,9 +1579,18 @@ impl RoomHub {
                 public_waiting: HashMap::new(),
             }),
             active_ws: AtomicUsize::new(0),
+            active_ws_per_ip: Mutex::new(HashMap::new()),
             create_private_limiter: profile::LinkRateLimiter::with_limits(
                 Duration::from_secs(60),
                 CREATE_PRIVATE_MAX_PER_MIN,
+            ),
+            practice_limiter: profile::LinkRateLimiter::with_limits(
+                Duration::from_secs(60),
+                START_PRACTICE_MAX_PER_MIN,
+            ),
+            public_join_limiter: profile::LinkRateLimiter::with_limits(
+                Duration::from_secs(60),
+                JOIN_PUBLIC_MAX_PER_MIN,
             ),
             public_wait_secs,
             countdown_secs,
@@ -1568,7 +1598,15 @@ impl RoomHub {
         }
     }
 
-    fn try_acquire_ws(self: &Arc<Self>) -> Option<WsGuard> {
+    fn try_acquire_ws(self: &Arc<Self>, ip: &str) -> Option<WsGuard> {
+        let mut per_ip = self
+            .active_ws_per_ip
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ip_count = per_ip.get(ip).copied().unwrap_or(0);
+        if ip_count >= MAX_WS_PER_IP {
+            return None;
+        }
         let mut cur = self.active_ws.load(Ordering::Acquire);
         loop {
             if cur >= MAX_WS_CONNECTIONS {
@@ -1580,7 +1618,13 @@ impl RoomHub {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return Some(WsGuard(Arc::clone(self))),
+                Ok(_) => {
+                    per_ip.insert(ip.to_string(), ip_count + 1);
+                    return Some(WsGuard {
+                        hub: Arc::clone(self),
+                        ip: ip.to_string(),
+                    });
+                }
                 Err(next) => cur = next,
             }
         }
@@ -1588,6 +1632,14 @@ impl RoomHub {
 
     fn allow_create_private(&self, ip: &str, now: Instant) -> bool {
         self.create_private_limiter.check_and_record(ip, now)
+    }
+
+    fn allow_start_practice(&self, ip: &str, now: Instant) -> bool {
+        self.practice_limiter.check_and_record(ip, now)
+    }
+
+    fn allow_join_public(&self, ip: &str, now: Instant) -> bool {
+        self.public_join_limiter.check_and_record(ip, now)
     }
 
     fn resolve_human_cat(
@@ -2216,6 +2268,17 @@ impl RoomHub {
         racer_id: &str,
         msg: ClientMsg,
     ) -> Option<String> {
+        self.handle_room_action_at(room, racer_id, msg, Instant::now())
+    }
+
+    #[cfg(test)]
+    fn handle_room_action_at(
+        &self,
+        room: &Arc<Room>,
+        racer_id: &str,
+        msg: ClientMsg,
+        now: Instant,
+    ) -> Option<String> {
         if let ClientMsg::UpdateProfile { name, cat_id } = msg {
             if let Some(pid) = self.waiting_racer_player_id(room, racer_id) {
                 let resolved = self.resolve_human_cat(pid.as_deref(), &cat_id);
@@ -2223,7 +2286,7 @@ impl RoomHub {
             }
             return None;
         }
-        let (err, pending) = self.handle_room_action_step(room, racer_id, msg);
+        let (err, pending) = self.handle_room_action_step(room, racer_id, msg, now);
         if let Some(pending) = pending {
             let res_msg = commit_finalization_sync(room, &self.db, pending);
             let _ = room.tx.send(res_msg);
@@ -2244,7 +2307,7 @@ impl RoomHub {
             }
             return None;
         }
-        let (err, pending) = self.handle_room_action_step(room, racer_id, msg);
+        let (err, pending) = self.handle_room_action_step(room, racer_id, msg, Instant::now());
         if let Some(pending) = pending {
             let res_msg = commit_finalization_async(room, &self.db, pending).await;
             let _ = room.tx.send(res_msg);
@@ -2297,8 +2360,8 @@ impl RoomHub {
         room: &Arc<Room>,
         racer_id: &str,
         msg: ClientMsg,
+        now: Instant,
     ) -> (Option<String>, Option<PendingFinalization>) {
-        let now = Instant::now();
         let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut bcast: Option<String> = None;
         let mut pending_finalization: Option<PendingFinalization> = None;
@@ -2519,11 +2582,20 @@ impl RoomHub {
                 keystrokes,
             } => {
                 if matches!(inner.phase, Phase::Racing { .. } | Phase::Collecting { .. }) {
+                    let racing_elapsed_exceeded = match inner.phase {
+                        Phase::Racing { started_at, .. } if now >= started_at => {
+                            let server_ms = now.saturating_duration_since(started_at).as_millis() as u64;
+                            elapsed_ms > server_ms.saturating_add(SUBMIT_ELAPSED_GRACE_MS)
+                        }
+                        _ => false,
+                    };
                     let can_submit = inner
                         .racers
                         .iter()
                         .any(|r| r.id == racer_id && !r.spectating && r.submitted.is_none());
-                    if can_submit {
+                    if can_submit && racing_elapsed_exceeded {
+                        direct_err = Some("elapsed_ms exceeds server elapsed time".into());
+                    } else if can_submit {
                         let req = FinishRunRequest {
                             run_id: String::new(),
                             completed_words,
@@ -2716,18 +2788,167 @@ pub async fn ws_rooms(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Some(guard) = hub.try_acquire_ws() else {
+    if !profile::same_origin_ok(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin websocket rejected").into_response();
+    }
+    let ip = profile::client_ip_from_ext(&headers, &extensions);
+    let Some(guard) = hub.try_acquire_ws(&ip) else {
         return (StatusCode::SERVICE_UNAVAILABLE, "server busy, try again shortly").into_response();
     };
-    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-    let ip = profile::client_ip(&headers, peer);
     let player_id = match profile::extract_session_token(&headers) {
         Some(tok) => hub.db.run(move |db| db.resolve_session(&tok)).await,
         None => None,
     };
     ws.max_message_size(MAX_WS_MSG_BYTES)
+        .max_frame_size(MAX_WS_MSG_BYTES)
         .on_upgrade(move |socket| handle_socket(socket, hub, player_id, ip, guard))
         .into_response()
+}
+
+type ActiveRoom = (Arc<Room>, String, broadcast::Receiver<String>);
+
+async fn send_ws_err(socket: &mut WebSocket, message: &str) {
+    let _ = socket
+        .send(Message::Text(
+            to_json(&ServerMsg::Error {
+                message: message.into(),
+            })
+            .into(),
+        ))
+        .await;
+}
+
+async fn leave_if_active(hub: &Arc<RoomHub>, cur: &mut Option<ActiveRoom>) {
+    if let Some((r, id, _)) = cur.take() {
+        hub.leave_room_async(&r, &id).await;
+    }
+}
+
+/// Returns `false` if the socket should close.
+async fn handle_text_msg(
+    text: &str,
+    socket: &mut WebSocket,
+    hub: &Arc<RoomHub>,
+    player_id: &Option<String>,
+    ip: &str,
+    current: &mut Option<ActiveRoom>,
+) -> bool {
+    let Ok(msg) = serde_json::from_str::<ClientMsg>(text) else {
+        send_ws_err(socket, "invalid message").await;
+        return true;
+    };
+    let now = Instant::now();
+    let join_res = match msg {
+        ClientMsg::Leave => {
+            leave_if_active(hub, current).await;
+            return true;
+        }
+        ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style, weapon } => {
+            if !hub.allow_join_public(ip, now) {
+                Err("too many public rooms joined — wait a moment")
+            } else {
+                leave_if_active(hub, current).await;
+                let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
+                hub.join_public_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true)
+            }
+        }
+        ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style, weapon } => {
+            if !hub.allow_create_private(ip, now) {
+                Err("too many private rooms created — wait a minute")
+            } else {
+                leave_if_active(hub, current).await;
+                let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
+                hub.create_private_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true)
+            }
+        }
+        ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
+            leave_if_active(hub, current).await;
+            let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
+            hub.join_private_with_cat(&code, player_id.clone(), &name, resolved, weapon.as_deref())
+        }
+        ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
+            if !hub.allow_start_practice(ip, now) {
+                Err("too many practice rooms created — wait a minute")
+            } else {
+                leave_if_active(hub, current).await;
+                let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
+                hub.start_practice_with_cat(player_id.clone(), &name, resolved, weapon.as_deref(), dummy_wpm, true)
+            }
+        }
+        other => {
+            if let Some((ref room, ref racer_id, _)) = current {
+                if let Some(err_json) = hub.handle_room_action_async(room, racer_id, other).await {
+                    let _ = socket.send(Message::Text(err_json.into())).await;
+                }
+            } else {
+                send_ws_err(socket, "join or create a room first").await;
+            }
+            return true;
+        }
+    };
+    match join_res {
+        Ok((room, racer_id, rx, init)) => {
+            for m in init {
+                if socket.send(Message::Text(m.into())).await.is_err() {
+                    hub.leave_room_async(&room, &racer_id).await;
+                    return false;
+                }
+            }
+            *current = Some((room, racer_id, rx));
+        }
+        Err(e) => send_ws_err(socket, e).await,
+    }
+    true
+}
+
+async fn recv_next_ws(
+    socket: &mut WebSocket,
+    current: &mut Option<ActiveRoom>,
+) -> Option<Result<Option<Message>, ()>> {
+    let sleep = tokio::time::sleep(WS_IDLE_TIMEOUT);
+    tokio::pin!(sleep);
+    loop {
+        if let Some((ref room, _, ref mut rx)) = current {
+            tokio::select! {
+                _ = &mut sleep => return None,
+                incoming = socket.recv() => {
+                    return match incoming {
+                        Some(Ok(msg)) => Some(Ok(Some(msg))),
+                        _ => None,
+                    };
+                }
+                bcast = rx.recv() => {
+                    match bcast {
+                        Ok(payload) => {
+                            if socket.send(Message::Text(payload.into())).await.is_err() {
+                                return None;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            let snap = {
+                                let inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                room_state_json(&inner, Instant::now())
+                            };
+                            if socket.send(Message::Text(snap.into())).await.is_err() {
+                                return None;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    }
+                }
+            }
+        } else {
+            tokio::select! {
+                _ = &mut sleep => return None,
+                incoming = socket.recv() => {
+                    return match incoming {
+                        Some(Ok(msg)) => Some(Ok(Some(msg))),
+                        _ => None,
+                    };
+                }
+            }
+        }
+    }
 }
 
 async fn handle_socket(
@@ -2737,208 +2958,30 @@ async fn handle_socket(
     ip: String,
     _guard: WsGuard,
 ) {
-    let mut current: Option<(Arc<Room>, String, broadcast::Receiver<String>)> = None;
+    let mut current: Option<ActiveRoom> = None;
     let mut rate = MsgRateWindow::new(Instant::now());
 
-    loop {
-        if let Some((ref room, ref racer_id, ref mut rx)) = current {
-            tokio::select! {
-                incoming = socket.recv() => {
-                    match incoming {
-                        Some(Ok(Message::Text(text))) => {
-                            match rate.check(Instant::now()) {
-                                MsgRateDecision::Allow => {}
-                                MsgRateDecision::RejectNotify => {
-                                    let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: "too many messages — slow down".into() }).into())).await;
-                                    continue;
-                                }
-                                MsgRateDecision::RejectSilent => continue,
-                            }
-                            if text.len() > MAX_WS_MSG_BYTES {
-                                let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: "message too large".into() }).into())).await;
-                                continue;
-                            }
-                            let Ok(msg) = serde_json::from_str::<ClientMsg>(&text) else {
-                                let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: "invalid message".into() }).into())).await;
-                                continue;
-                            };
-                            match msg {
-                                ClientMsg::Leave => {
-                                    hub.leave_room_async(room, racer_id).await;
-                                    current = None;
-                                }
-                                ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style, weapon } => {
-                                    hub.leave_room_async(room, racer_id).await;
-                                    current = None;
-                                    let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                                    match hub.join_public_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true) {
-                                        Ok((r, id, new_rx, init)) => {
-                                            for m in init { let _ = socket.send(Message::Text(m.into())).await; }
-                                            current = Some((r, id, new_rx));
-                                        }
-                                        Err(e) => {
-                                            let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: e.into() }).into())).await;
-                                        }
-                                    }
-                                }
-                                ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style, weapon } => {
-                                    if !hub.allow_create_private(&ip, Instant::now()) {
-                                        let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: "too many private rooms created — wait a minute".into() }).into())).await;
-                                        continue;
-                                    }
-                                    hub.leave_room_async(room, racer_id).await;
-                                    current = None;
-                                    let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                                    match hub.create_private_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true) {
-                                        Ok((r, id, new_rx, init)) => {
-                                            for m in init { let _ = socket.send(Message::Text(m.into())).await; }
-                                            current = Some((r, id, new_rx));
-                                        }
-                                        Err(e) => {
-                                            let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: e.into() }).into())).await;
-                                        }
-                                    }
-                                }
-                                ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
-                                    hub.leave_room_async(room, racer_id).await;
-                                    current = None;
-                                    let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                                    match hub.join_private_with_cat(&code, player_id.clone(), &name, resolved, weapon.as_deref()) {
-                                        Ok((r, id, new_rx, init)) => {
-                                            for m in init { let _ = socket.send(Message::Text(m.into())).await; }
-                                            current = Some((r, id, new_rx));
-                                        }
-                                        Err(e) => {
-                                            let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: e.into() }).into())).await;
-                                        }
-                                    }
-                                }
-                                ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
-                                    hub.leave_room_async(room, racer_id).await;
-                                    current = None;
-                                    let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                                    match hub.start_practice_with_cat(player_id.clone(), &name, resolved, weapon.as_deref(), dummy_wpm, true) {
-                                        Ok((r, id, new_rx, init)) => {
-                                            for m in init { let _ = socket.send(Message::Text(m.into())).await; }
-                                            current = Some((r, id, new_rx));
-                                        }
-                                        Err(e) => {
-                                            let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: e.into() }).into())).await;
-                                        }
-                                    }
-                                }
-                                other => {
-                                    if let Some(err_json) = hub.handle_room_action_async(room, racer_id, other).await {
-                                        let _ = socket.send(Message::Text(err_json.into())).await;
-                                    }
-                                }
-                            }
-                        }
-                        Some(Ok(Message::Close(_))) | None => break,
-                        Some(Err(_)) => break,
-                        _ => {}
-                    }
-                }
-                bcast = rx.recv() => {
-                    match bcast {
-                        Ok(payload) => {
-                            if socket.send(Message::Text(payload.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Err(broadcast::error::RecvError::Lagged(_)) => {
-                            let snap = {
-                                let inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-                                room_state_json(&inner, Instant::now())
-                            };
-                            if socket.send(Message::Text(snap.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Err(broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            }
-        } else {
-            match socket.recv().await {
-                Some(Ok(Message::Text(text))) => {
-                    match rate.check(Instant::now()) {
-                        MsgRateDecision::Allow => {}
-                        MsgRateDecision::RejectNotify => {
-                            let _ = socket.send(Message::Text(to_json(&ServerMsg::Error { message: "too many messages — slow down".into() }).into())).await;
-                            continue;
-                        }
-                        MsgRateDecision::RejectSilent => continue,
-                    }
-                    let Ok(msg) = serde_json::from_str::<ClientMsg>(&text) else {
-                        let _ = socket
-                            .send(Message::Text(
-                                to_json(&ServerMsg::Error {
-                                    message: "invalid message".into(),
-                                })
-                                .into(),
-                            ))
-                            .await;
+    while let Some(Ok(Some(frame))) = recv_next_ws(&mut socket, &mut current).await {
+        match frame {
+            Message::Text(text) => {
+                match rate.check(Instant::now()) {
+                    MsgRateDecision::Allow => {}
+                    MsgRateDecision::RejectNotify => {
+                        send_ws_err(&mut socket, "too many messages — slow down").await;
                         continue;
-                    };
-                    let res = match msg {
-                        ClientMsg::JoinPublic {
-                            duration_secs,
-                            name,
-                            cat_id,
-                            race_style,
-                            weapon,
-                        } => {
-                            let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                            hub.join_public_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true)
-                        }
-                        ClientMsg::CreatePrivate {
-                            duration_secs,
-                            name,
-                            cat_id,
-                            race_style,
-                            weapon,
-                        } => {
-                            if !hub.allow_create_private(&ip, Instant::now()) {
-                                Err("too many private rooms created — wait a minute")
-                            } else {
-                                let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                                hub.create_private_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true)
-                            }
-                        }
-                        ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
-                            let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                            hub.join_private_with_cat(&code, player_id.clone(), &name, resolved, weapon.as_deref())
-                        }
-                        ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
-                            let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                            hub.start_practice_with_cat(player_id.clone(), &name, resolved, weapon.as_deref(), dummy_wpm, true)
-                        }
-                        ClientMsg::Leave => continue,
-                        _ => Err("join or create a room first"),
-                    };
-                    match res {
-                        Ok((room, racer_id, rx, init)) => {
-                            for m in init {
-                                if socket.send(Message::Text(m.into())).await.is_err() {
-                                    hub.leave_room_async(&room, &racer_id).await;
-                                    return;
-                                }
-                            }
-                            current = Some((room, racer_id, rx));
-                        }
-                        Err(e) => {
-                            let _ = socket
-                                .send(Message::Text(
-                                    to_json(&ServerMsg::Error { message: e.into() }).into(),
-                                ))
-                                .await;
-                        }
                     }
+                    MsgRateDecision::RejectSilent => continue,
                 }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                _ => {}
+                if !handle_text_msg(&text, &mut socket, &hub, &player_id, &ip, &mut current).await {
+                    break;
+                }
             }
+            Message::Ping(_) | Message::Pong(_) => {
+                if matches!(rate.check(Instant::now()), MsgRateDecision::RejectNotify) {
+                    send_ws_err(&mut socket, "too many messages — slow down").await;
+                }
+            }
+            Message::Binary(_) | Message::Close(_) => break,
         }
     }
 
@@ -3042,12 +3085,13 @@ mod tests {
         assert_eq!(room.inner.lock().unwrap().phase.as_str(), "racing");
 
         let words_snap = room.inner.lock().unwrap().words.clone();
+        let snap_chars: u32 = words_snap[0..10].iter().map(|w| w.len() as u32 + 1).sum();
         let submit = ClientMsg::Submit {
             completed_words: words_snap[0..10].to_vec(),
             current_word: String::new(),
             elapsed_ms: 30_000,
             keystrokes: Keystrokes {
-                correct: 50,
+                correct: snap_chars,
                 incorrect: 0,
             },
         };
@@ -3360,7 +3404,7 @@ mod tests {
         while rx.try_recv().is_ok() {}
         assert_eq!(hub.handle_room_action(&room, &p1, ClientMsg::Submit {
             completed_words: qw3.clone(), current_word: String::new(),
-            elapsed_ms: 4_000, keystrokes: Keystrokes { correct: qc3 * 9 / 10, incorrect: qc3 / 10 + 1 },
+            elapsed_ms: 4_000, keystrokes: Keystrokes { correct: qc3, incorrect: qc3 / 9 + 1 },
         }), None);
         assert_eq!(hub.handle_room_action(&room, &p2, ClientMsg::Submit {
             completed_words: qw3, current_word: String::new(),
@@ -3475,11 +3519,12 @@ mod tests {
         hub.handle_room_action(&room, &p3, ClientMsg::Progress { chars: 99, wpm: 120 });
         assert_eq!(room.inner.lock().unwrap().racers.iter().find(|r| r.id == p3).unwrap().chars, 0);
         let words_snap = room.inner.lock().unwrap().words.clone();
+        let snap_chars: u32 = words_snap[0..10].iter().map(|w| w.len() as u32 + 1).sum();
         let make_sub = || ClientMsg::Submit {
             completed_words: words_snap[0..10].to_vec(),
             current_word: String::new(),
             elapsed_ms: 30_000,
-            keystrokes: Keystrokes { correct: 50, incorrect: 0 },
+            keystrokes: Keystrokes { correct: snap_chars, incorrect: 0 },
         };
         hub.handle_room_action(&room, &p3, make_sub());
         assert!(room.inner.lock().unwrap().racers.iter().find(|r| r.id == p3).unwrap().submitted.is_none());
@@ -3676,7 +3721,7 @@ mod tests {
                     completed_words: bad_words,
                     current_word: String::new(),
                     elapsed_ms: 8_000,
-                    keystrokes: Keystrokes { correct: 10, incorrect: 30 },
+                    keystrokes: Keystrokes { correct: 100, incorrect: 400 },
                 }
             )
             .is_none());
@@ -4200,14 +4245,26 @@ mod tests {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::new(db));
 
-        // WS connection cap
-        let mut guards = Vec::new();
-        for _ in 0..MAX_WS_CONNECTIONS {
-            guards.push(hub.try_acquire_ws().expect("below cap"));
+        // Per-IP WS connection cap + release on drop
+        let mut ip_guards = Vec::new();
+        for _ in 0..MAX_WS_PER_IP {
+            ip_guards.push(hub.try_acquire_ws("198.51.100.1").expect("below per-ip cap"));
         }
-        assert!(hub.try_acquire_ws().is_none());
+        assert!(hub.try_acquire_ws("198.51.100.1").is_none());
+        assert!(hub.try_acquire_ws("198.51.100.2").is_some());
+        ip_guards.pop();
+        assert!(hub.try_acquire_ws("198.51.100.1").is_some());
+        drop(ip_guards);
+
+        // Global WS connection cap across distinct IPs
+        let mut guards = Vec::new();
+        for i in 0..MAX_WS_CONNECTIONS {
+            let ip = format!("10.{}.{}.1", i / 250, i % 250);
+            guards.push(hub.try_acquire_ws(&ip).expect("below cap"));
+        }
+        assert!(hub.try_acquire_ws("192.0.2.99").is_none());
         guards.pop();
-        assert!(hub.try_acquire_ws().is_some());
+        assert!(hub.try_acquire_ws("192.0.2.99").is_some());
         drop(guards);
 
         // CreatePrivate per-IP sliding window
@@ -4216,6 +4273,14 @@ mod tests {
             assert!(hub.allow_create_private("198.51.100.7", now));
         }
         assert!(!hub.allow_create_private("198.51.100.7", now));
+        for _ in 0..START_PRACTICE_MAX_PER_MIN {
+            assert!(hub.allow_start_practice("198.51.100.8", now));
+        }
+        assert!(!hub.allow_start_practice("198.51.100.8", now));
+        for _ in 0..JOIN_PUBLIC_MAX_PER_MIN {
+            assert!(hub.allow_join_public("198.51.100.9", now));
+        }
+        assert!(!hub.allow_join_public("198.51.100.9", now));
         assert!(hub.allow_create_private("198.51.100.8", now));
         assert!(hub.allow_create_private("198.51.100.7", now + Duration::from_secs(61)));
 
@@ -4243,6 +4308,7 @@ mod tests {
         let t_go = Instant::now() + Duration::from_secs(4);
         room.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
         let words_snap = room.inner.lock().unwrap().words.clone();
+        let snap_chars: u32 = words_snap[0..10].iter().map(|w| w.len() as u32 + 1).sum();
         hub.handle_room_action(
             &room,
             &host,
@@ -4250,7 +4316,7 @@ mod tests {
                 completed_words: words_snap[0..10].to_vec(),
                 current_word: String::new(),
                 elapsed_ms: 30_000,
-                keystrokes: Keystrokes { correct: 50, incorrect: 0 },
+                keystrokes: Keystrokes { correct: snap_chars, incorrect: 0 },
             },
         );
         let t_end = t_go + Duration::from_secs(31);
@@ -4308,6 +4374,7 @@ mod tests {
         let t_go = Instant::now() + Duration::from_secs(4);
         room.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
         let words_snap = room.inner.lock().unwrap().words.clone();
+        let snap_chars: u32 = words_snap[0..5].iter().map(|w| w.len() as u32 + 1).sum();
         hub.handle_room_action(
             &room,
             &host,
@@ -4315,7 +4382,7 @@ mod tests {
                 completed_words: words_snap[0..5].to_vec(),
                 current_word: String::new(),
                 elapsed_ms: 15_000,
-                keystrokes: Keystrokes { correct: 25, incorrect: 0 },
+                keystrokes: Keystrokes { correct: snap_chars, incorrect: 0 },
             },
         );
         let t_end = t_go + Duration::from_secs(31);
@@ -4327,5 +4394,56 @@ mod tests {
         assert_eq!(standings.iter().find(|s| s.id == host).unwrap().badge_id.as_deref(), Some("big_spender"));
         assert_eq!(standings.iter().find(|s| s.id == guest_id).unwrap().badge_id, None);
         assert_eq!(standings.iter().find(|s| s.is_bot).unwrap().badge_id, None);
+    }
+
+    #[test]
+    fn submit_rejects_elapsed_ms_ahead_of_server_clock() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
+        let (room, host, _, _) = hub.create_private(30, None, "FastCat", "mochi", None, None, false).unwrap();
+        hub.handle_room_action(&room, &host, ClientMsg::AddBot);
+        hub.handle_room_action(&room, &host, ClientMsg::StartRace);
+        let t_go = Instant::now() + Duration::from_secs(4);
+        room.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        let words = room.inner.lock().unwrap().words.clone();
+        let err = hub.handle_room_action_at(
+            &room,
+            &host,
+            ClientMsg::Submit {
+                completed_words: words[0..3].to_vec(),
+                current_word: String::new(),
+                elapsed_ms: 30_000,
+                keystrokes: Keystrokes { correct: 100, incorrect: 0 },
+            },
+            t_go + Duration::from_secs(2),
+        );
+        assert!(err.as_deref().is_some_and(|m| m.contains("elapsed_ms exceeds server elapsed time")));
+    }
+
+    #[tokio::test]
+    async fn ws_rooms_rejects_cross_origin_upgrade() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(RoomHub::new(Arc::clone(&db))),
+            db,
+            "static",
+        );
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ws/rooms")
+                    .header("host", "neko-type.fly.dev")
+                    .header("origin", "https://evil.example")
+                    .header("connection", "upgrade")
+                    .header("upgrade", "websocket")
+                    .header("sec-websocket-version", "13")
+                    .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 }

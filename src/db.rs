@@ -17,6 +17,7 @@ use crate::catalog::{
 
 const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const DEV_BACKUP_SECRET: &[u8] = b"neko-type-dev-backup-secret-change-in-prod";
+const MIN_PROD_BACKUP_SECRET_BYTES: usize = 32;
 pub const MAX_BACKUP_PAYLOAD_BYTES: usize = 512 * 1024;
 const MAX_BACKUP_RUNS: usize = 500;
 
@@ -108,18 +109,37 @@ impl BackupSecret {
         Self(Arc::new(bytes.into()))
     }
 
-    pub fn from_env() -> Self {
-        if let Ok(val) = env::var("NEKO_BACKUP_SECRET") {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Self::from_bytes(trimmed.as_bytes().to_vec());
+    pub fn load(
+        env_val: Option<&str>,
+        is_prod: bool,
+        dotenv_path: &Path,
+    ) -> Result<Self, &'static str> {
+        if let Some(val) = env_val.map(str::trim).filter(|v| !v.is_empty()) {
+            if is_prod && val.len() < MIN_PROD_BACKUP_SECRET_BYTES {
+                return Err("NEKO_BACKUP_SECRET must be at least 32 bytes in production");
             }
+            return Ok(Self::from_bytes(val.as_bytes().to_vec()));
         }
-        if let Some(val) = read_dotenv_value(Path::new(".env"), "NEKO_BACKUP_SECRET") {
-            return Self::from_bytes(val.into_bytes());
+        if is_prod {
+            return Err("NEKO_BACKUP_SECRET must be set (at least 32 bytes) in production");
+        }
+        if let Some(val) = read_dotenv_value(dotenv_path, "NEKO_BACKUP_SECRET") {
+            return Ok(Self::from_bytes(val.into_bytes()));
         }
         eprintln!("Warning: NEKO_BACKUP_SECRET is not set; using dev fallback key for signed backups.");
-        Self::from_bytes(DEV_BACKUP_SECRET.to_vec())
+        Ok(Self::from_bytes(DEV_BACKUP_SECRET.to_vec()))
+    }
+
+    pub fn from_env() -> Self {
+        let env_val = env::var("NEKO_BACKUP_SECRET").ok();
+        let is_prod = !cfg!(debug_assertions) || env::var_os("FLY_APP_NAME").is_some();
+        match Self::load(env_val.as_deref(), is_prod, Path::new(".env")) {
+            Ok(secret) => secret,
+            Err(msg) => {
+                eprintln!("Error: {msg}");
+                std::process::exit(1);
+            }
+        }
     }
 
     pub fn sign_hex(&self, msg: &[u8]) -> String {
@@ -170,7 +190,7 @@ fn sha256_hex(input: &str) -> String {
     hex_lower(&digest)
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
@@ -596,6 +616,21 @@ pub fn default_guest_profile() -> ProfilePayload {
     }
 }
 
+pub fn empty_stats_payload(today_days: i64) -> StatsPayload {
+    StatsPayload {
+        summary: StatsSummary {
+            total_runs: 0,
+            best_wpm: 0,
+            avg_wpm: 0.0,
+            avg_accuracy: 0.0,
+            recent_10_avg_wpm: 0.0,
+        },
+        runs: Vec::new(),
+        daily_activity: HashMap::new(),
+        today_utc: format_utc_date(today_days),
+    }
+}
+
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS players (
     id              TEXT PRIMARY KEY,
@@ -881,6 +916,11 @@ impl Db {
         Ok(())
     }
 
+    pub fn checkpoint_wal(&self) {
+        let conn = self.lock_write();
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
     pub fn resolve_session(&self, raw_token: &str) -> Option<String> {
         let hash = sha256_hex(raw_token);
         let conn = self.lock_read();
@@ -909,6 +949,13 @@ impl Db {
             |r| r.get(0),
         )
         .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub fn player_count(&self) -> u32 {
+        let conn = self.lock_read();
+        conn.query_row("SELECT COUNT(*) FROM players", [], |r| r.get(0))
+            .unwrap_or(0)
     }
 
     pub fn create_guest(&self) -> Result<(String, String), &'static str> {
@@ -1653,8 +1700,8 @@ impl Db {
                     if winner_id == player_id {
                         let r = cat.rarity.dupe_refund();
                         tx.execute(
-                            "UPDATE player_cats SET count = count + 1 WHERE player_id = ?1 AND cat_id = ?2",
-                            params![player_id, cat.id],
+                            "UPDATE player_cats SET count = MIN(count + 1, ?3) WHERE player_id = ?1 AND cat_id = ?2",
+                            params![player_id, cat.id, i64::from(u32::MAX)],
                         )
                         .map_err(|_| "db update failed")?;
                         total_refund = total_refund.saturating_add(r);
@@ -1726,7 +1773,7 @@ impl Db {
             });
         }
 
-        let new_points = points - cost + total_refund;
+        let new_points = (points - cost).saturating_add(total_refund);
         tx.execute(
             "UPDATE players SET points = ?1 WHERE id = ?2",
             params![new_points, player_id],
@@ -2241,8 +2288,8 @@ impl Db {
 
         if bonus_points > 0 {
             tx.execute(
-                "UPDATE players SET points = points + ?1 WHERE id = ?2",
-                params![bonus_points, player_id],
+                "UPDATE players SET points = MIN(points + ?1, ?2) WHERE id = ?3",
+                params![bonus_points, i64::from(u32::MAX), player_id],
             )
             .map_err(|_| "db update failed")?;
         }
@@ -4519,5 +4566,47 @@ mod tests {
         let mut bad_data: PlayerBackupData = serde_json::from_str(&env_cm.payload).unwrap();
         bad_data.active_badge_id = Some("bogus".to_string());
         assert_eq!(validate_backup_data(&bad_data).unwrap_err(), "unknown badge in backup");
+    }
+
+    #[test]
+    fn backup_secret_fails_closed_in_prod_and_gacha_saturates_points() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let missing = Path::new("/nonexistent-neko-dotenv");
+        assert!(BackupSecret::load(None, true, missing).is_err());
+        assert!(BackupSecret::load(Some("   "), true, missing).is_err());
+        assert!(BackupSecret::load(Some("too-short-secret"), true, missing).is_err());
+        let ok = BackupSecret::load(Some("a".repeat(32).as_str()), true, missing).unwrap();
+        assert_eq!(ok.0.len(), 32);
+
+        // Prod ignores .env file even if present
+        let tmp = env::temp_dir().join(format!("neko-dotenv-test-{}.env", std::process::id()));
+        fs::write(&tmp, format!("NEKO_BACKUP_SECRET={}\n", "b".repeat(40))).unwrap();
+        assert!(BackupSecret::load(None, true, &tmp).is_err());
+        let dev_env = BackupSecret::load(None, false, &tmp).unwrap();
+        assert_eq!(dev_env.0.len(), 40);
+        let _ = fs::remove_file(&tmp);
+
+        // Dev falls back when unset
+        let dev_fallback = BackupSecret::load(None, false, missing).unwrap();
+        assert_eq!(dev_fallback.0.as_slice(), DEV_BACKUP_SECRET);
+
+        // Points saturate at u32::MAX on event race compensation refund & story clear bonus
+        let db = Db::open_in_memory().unwrap();
+        let (p1, _) = db.create_guest().unwrap();
+        let (p2, _) = db.create_guest().unwrap();
+        {
+            let conn = db.lock_write();
+            conn.execute("UPDATE players SET points = ?1 WHERE id IN (?2, ?3)", params![u32::MAX, p1, p2]).unwrap();
+        }
+        let mut rng = StdRng::seed_from_u64(1);
+        db.pull_gacha_inner(&p1, 1, None, 1_000, Some(10_000), &mut rng, || {}).unwrap();
+        let res = db
+            .pull_gacha_inner(&p2, 1, Some("xmas-2026"), 1_001, Some(10_000), &mut rng, || {})
+            .unwrap();
+        assert!(res.event_race_loss.is_some());
+        assert_eq!(res.total_points, u32::MAX);
+        db.record_story_clear(&p2, 1, 3, 90, 500, None).unwrap();
+        assert_eq!(db.get_profile(&p2, utc_days_now()).unwrap().points, u32::MAX);
     }
 }

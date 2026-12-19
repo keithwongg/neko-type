@@ -2,10 +2,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, X_CONTENT_TYPE_OPTIONS};
+use axum::extract::{Path, Query, State};
+use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -191,14 +190,6 @@ fn escape_like(raw: &str) -> String {
         out.push(ch);
     }
     out
-}
-
-pub async fn security_headers(req: Request, next: Next) -> Response {
-    let mut res = next.run(req).await;
-    let hdrs = res.headers_mut();
-    hdrs.insert(CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
-    hdrs.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    res
 }
 
 fn no_store_json<T: Serialize>(body: T) -> Response {
