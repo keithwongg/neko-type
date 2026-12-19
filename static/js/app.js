@@ -72,6 +72,8 @@ const stealthShellEl = document.getElementById('stealth-shell');
 const stealthHintModal = document.getElementById('stealth-hint-modal');
 const stealthHintOkBtn = document.getElementById('btn-stealth-hint-ok');
 const stealthHintDismissBtn = document.getElementById('btn-stealth-hint-dismiss');
+const stealthHintTriggerRightEl = document.getElementById('stealth-hint-trigger-r');
+const stealthHintTriggerLeftEl = document.getElementById('stealth-hint-trigger-l');
 const stealthMenuWrap = document.getElementById('stealth-menu-wrap');
 const stealthMenuBtn = document.getElementById('btn-stealth-menu');
 const stealthMenuPopover = document.getElementById('stealth-menu-popover');
@@ -1695,17 +1697,26 @@ try {
   stealthHintDismissed = localStorage.getItem(STORAGE_STEALTH_HINT_DISMISSED) === '1';
 } catch { /* ignore */ }
 
-function closeStealthHint() {
+let skipNextHintPulse = false;
+
+function closeStealthHint({ skipPulse = false } = {}) {
   if (!stealthHintModal) return;
+  skipNextHintPulse = skipPulse;
   if (typeof stealthHintModal.close === 'function') {
     if (stealthHintModal.open) stealthHintModal.close();
   } else {
+    const wasOpen = stealthHintModal.hasAttribute('open');
     stealthHintModal.removeAttribute('open');
+    if (wasOpen && !skipPulse && stealth.isActive()) stealth.pulseSwitcher();
   }
 }
 
-function openStealthHint() {
+function openStealthHint(skin = stealth.getSkin()) {
   if (!stealthHintModal) return;
+  const rightTriggers = { vscode: 'code ▾', excel: 'sheet ▾', obsidian: 'note ▾' };
+  const leftTriggers = { chatgpt: 'gpt ▾', claude: 'claude ▾' };
+  if (stealthHintTriggerRightEl) stealthHintTriggerRightEl.textContent = rightTriggers[skin] || 'code ▾';
+  if (stealthHintTriggerLeftEl) stealthHintTriggerLeftEl.textContent = leftTriggers[skin] || 'claude ▾';
   if (typeof stealthHintModal.showModal === 'function') {
     if (!stealthHintModal.open) stealthHintModal.showModal();
   } else {
@@ -1713,7 +1724,7 @@ function openStealthHint() {
   }
 }
 
-stealthHintOkBtn?.addEventListener('click', closeStealthHint);
+stealthHintOkBtn?.addEventListener('click', () => closeStealthHint());
 stealthHintDismissBtn?.addEventListener('click', () => {
   stealthHintDismissed = true;
   try {
@@ -1725,6 +1736,9 @@ stealthHintModal?.addEventListener('click', (e) => {
   if (e.target === stealthHintModal) closeStealthHint();
 });
 stealthHintModal?.addEventListener('close', () => {
+  const shouldPulse = !skipNextHintPulse;
+  skipNextHintPulse = false;
+  if (shouldPulse && stealth.isActive()) stealth.pulseSwitcher();
   if (stealth.isActive() && isInputAllowed() && engine?.getSnapshot(performance.now()).status !== 'finished') {
     inputEl.focus();
   }
@@ -1932,13 +1946,13 @@ function enterStealth(rawSkin, { fromReload = false, roomCode = null } = {}) {
   syncStealthStatus();
   syncStealthLock();
   if (shouldShowStealthHint({ fromReload, dismissed: stealthHintDismissed })) {
-    openStealthHint();
+    openStealthHint(skin);
   }
 }
 
 function exitStealth() {
   if (!stealth.isActive() || isStealthBlocked()) return;
-  closeStealthHint();
+  closeStealthHint({ skipPulse: true });
   persistStealth(false, stealth.getSkin());
   const saved = stealthPrevView;
   stealthPrevView = null;

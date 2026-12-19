@@ -1329,8 +1329,55 @@
 
   <dialog id="stealth-hint-modal" class="stealth-hint-modal" aria-labelledby="stealth-hint-title" aria-describedby="stealth-hint-body">
     <div class="stealth-hint-modal-inner">
-      <h3 id="stealth-hint-title">Switching views &amp; exiting</h3>
-      <p id="stealth-hint-body">Use the corner button at the bottom-right (code ▾ / sheet ▾ / note ▾) or bottom-left (gpt ▾ / claude ▾) to switch layouts, toggle high contrast, or exit. You can also press Alt+Shift+S between runs.</p>
+      <h3 id="stealth-hint-title">How to switch views or exit</h3>
+      <p id="stealth-hint-body">Click the corner button at the bottom-right or bottom-left, then pick <strong>Exit</strong> (or switch layouts / high contrast).</p>
+
+      <div class="stealth-hint-previews" aria-hidden="true">
+        <div class="stealth-hint-card" data-hint-side="right">
+          <div class="stealth-hint-card-head">
+            <span>Bottom-right</span>
+            <span class="stealth-hint-now">current</span>
+          </div>
+          <div class="stealth-hint-stage is-right">
+            <div class="stealth-hint-pop">
+              <span class="stealth-hint-pop-row">VS Code</span>
+              <span class="stealth-hint-pop-row">Excel · Obsidian</span>
+              <span class="stealth-hint-pop-sep"></span>
+              <span class="stealth-hint-pop-row is-exit">Exit ↵</span>
+            </div>
+            <div class="stealth-hint-bar">
+              <span class="stealth-hint-bar-meta">UTF-8</span>
+              <span id="stealth-hint-trigger-r" class="stealth-hint-pill">code ▾</span>
+            </div>
+          </div>
+          <span class="stealth-hint-caption">code ▾ / sheet ▾ / note ▾</span>
+        </div>
+
+        <div class="stealth-hint-card" data-hint-side="left">
+          <div class="stealth-hint-card-head">
+            <span>Bottom-left</span>
+            <span class="stealth-hint-now">current</span>
+          </div>
+          <div class="stealth-hint-stage is-left">
+            <div class="stealth-hint-pop">
+              <span class="stealth-hint-pop-row">ChatGPT</span>
+              <span class="stealth-hint-pop-row">Claude</span>
+              <span class="stealth-hint-pop-sep"></span>
+              <span class="stealth-hint-pop-row is-exit">Exit ↵</span>
+            </div>
+            <div class="stealth-hint-bar">
+              <span id="stealth-hint-trigger-l" class="stealth-hint-pill">claude ▾</span>
+            </div>
+          </div>
+          <span class="stealth-hint-caption">gpt ▾ / claude ▾</span>
+        </div>
+      </div>
+
+      <div class="stealth-hint-shortcut">
+        <span>Keyboard shortcut (between runs):</span>
+        <span class="stealth-hint-keys"><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd></span>
+      </div>
+
       <div class="stealth-hint-modal-actions">
         <button id="btn-stealth-hint-ok" type="button" class="stealth-hint-btn-primary">got it</button>
         <button id="btn-stealth-hint-dismiss" type="button" class="stealth-hint-btn-ghost">dismiss forever</button>

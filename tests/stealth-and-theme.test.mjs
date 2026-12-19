@@ -1233,3 +1233,61 @@ test('stealth viewports show 2 lines (including Excel C6:G7) and typing-view scr
     Object.assign(globalThis, saved);
   }
 });
+
+test('stealth exit hint modal includes live corner previews, shortcut pill, and 3s corner switcher pulse', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const html = fs.readFileSync('static/index.html', 'utf8');
+  const dialogMatch = html.match(/<dialog id="stealth-hint-modal"[\s\S]*?<\/dialog>/);
+  assert.ok(dialogMatch, 'missing #stealth-hint-modal');
+  assert.ok(dialogMatch[0].includes('stealth-hint-previews'), 'hint modal must include live corner previews');
+  assert.ok(dialogMatch[0].includes('data-hint-side="right"') && dialogMatch[0].includes('data-hint-side="left"'), 'must show both bottom-right and bottom-left previews');
+  assert.ok(dialogMatch[0].includes('is-exit') && dialogMatch[0].includes('Exit'), 'must highlight Exit in menu preview');
+  assert.ok(dialogMatch[0].includes('<kbd>Alt</kbd>') && dialogMatch[0].includes('<kbd>Shift</kbd>'), 'must show prominent keyboard shortcut pills');
+  assert.ok(!/neko|wpm|point|star/i.test(dialogMatch[0]), 'hint modal must not contain game words');
+
+  const css = fs.readFileSync('static/stealth.css', 'utf8');
+  assertBalancedBraces(css, 'static/stealth.css');
+  assert.ok(css.includes('.stealth-switcher-trigger.is-hint-pulse'), 'missing corner pulse style');
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'missing reduced-motion guard for corner pulse');
+
+  const { createStealthController } = await import('../static/js/stealth.js');
+  const saved = { document: globalThis.document, window: globalThis.window };
+  const rootEl = makeMockEl('html');
+  const iconLink = makeMockEl('link');
+  const home = makeMockEl('section');
+  const stageEl = makeMockEl('div');
+  const inputEl = makeMockEl('input');
+  const shellEl = makeMockEl('section');
+  home.appendChild(stageEl);
+  globalThis.document = {
+    documentElement: rootEl,
+    body: makeMockEl('body'),
+    title: 'Neko Type',
+    activeElement: null,
+    createElement: (tag) => makeMockEl(tag),
+    createElementNS: (_ns, tag) => makeMockEl(tag),
+    querySelector: (sel) => (sel === 'link[rel="icon"]' ? iconLink : null),
+    addEventListener() {},
+  };
+  globalThis.window = { addEventListener() {} };
+  try {
+    const ctrl = createStealthController({ shellEl, stageEl, inputEl });
+    ctrl.enter('vscode', { modeId: 'speed-30', unlockedChapters: new Set([1]) });
+    const trigger = shellEl.querySelectorAll('.stealth-switcher-trigger')[0];
+    assert.ok(trigger, 'missing corner switcher trigger');
+
+    ctrl.pulseSwitcher(3200);
+    assert.equal(trigger.classList.contains('is-hint-pulse'), true, 'pulseSwitcher adds is-hint-pulse');
+    t.mock.timers.tick(3200);
+    assert.equal(trigger.classList.contains('is-hint-pulse'), false, 'is-hint-pulse clears automatically after duration');
+
+    // Clicking trigger clears pulse immediately
+    ctrl.pulseSwitcher(3200);
+    assert.equal(trigger.classList.contains('is-hint-pulse'), true);
+    trigger.click();
+    assert.equal(trigger.classList.contains('is-hint-pulse'), false, 'clicking corner trigger clears pulse immediately');
+    ctrl.exit();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

@@ -415,13 +415,14 @@ function makeCornerSwitcher(skin, alignLeft, handlers) {
   }
 
   trigger.addEventListener('click', () => {
+    trigger.classList.remove('is-hint-pulse');
     const next = menu.hidden;
     menu.hidden = !next;
     trigger.setAttribute('aria-expanded', String(next));
   });
 
   wrap.append(trigger, menu);
-  return { wrap, cbItem, close };
+  return { wrap, trigger, cbItem, close };
 }
 
 function makeNavButton(mode, className, onSelectMode) {
@@ -877,6 +878,7 @@ export function createStealthController(opts) {
       stageHomeNextSibling = stageEl.nextSibling;
     }
     refs?.cleanup?.();
+    clearPulse();
     shellEl.replaceChildren();
     lastRenderedStatus = null;
     lastRenderedFx = null;
@@ -941,6 +943,26 @@ export function createStealthController(opts) {
 
   let lastRenderedStatus = null;
   let lastRenderedFx = null;
+  let pulseTimer = null;
+
+  function clearPulse() {
+    if (pulseTimer !== null) {
+      clearTimeout(pulseTimer);
+      pulseTimer = null;
+    }
+    refs?.switcher?.trigger?.classList.remove('is-hint-pulse');
+  }
+
+  function pulseSwitcher(durationMs = 3200) {
+    clearPulse();
+    if (!active || !refs?.switcher?.trigger) return;
+    const trig = refs.switcher.trigger;
+    trig.classList.add('is-hint-pulse');
+    pulseTimer = setTimeout(() => {
+      pulseTimer = null;
+      trig.classList.remove('is-hint-pulse');
+    }, durationMs);
+  }
 
   function updateStatus(statusState, activeLine) {
     if (!active || !refs) return;
@@ -970,6 +992,7 @@ export function createStealthController(opts) {
     if (stageHomeParent) {
       stageHomeParent.insertBefore(stageEl, stageHomeNextSibling);
     }
+    clearPulse();
     refs?.cleanup?.();
     shellEl.replaceChildren();
     shellEl.hidden = true;
@@ -1023,6 +1046,7 @@ export function createStealthController(opts) {
     syncNav,
     updateStatus,
     setLocked,
+    pulseSwitcher,
     isActive: () => active,
     getSkin: () => skin,
   };
