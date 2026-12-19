@@ -102,19 +102,30 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   }
 
   async function toggleBadge(badgeId, isEquipped) {
-    if (savingBadge) return;
+    if (savingBadge || !profile) return;
     savingBadge = true;
     showError('');
+    const startPlayerId = profile.player_id;
+    const prevBadgeId = profile.active_badge_id ?? null;
+    const nextBadgeId = isEquipped ? null : badgeId;
+    profile = { ...profile, active_badge_id: nextBadgeId };
+    renderBadges();
     try {
       const res = await fetch('/api/profile/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ active_badge_id: isEquipped ? null : badgeId }),
+        body: JSON.stringify({ active_badge_id: nextBadgeId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'could not update badge');
-      await onProfileRefresh();
+      if (!data?.player_id || data.player_id === startPlayerId) {
+        await onProfileRefresh(data);
+      }
     } catch (err) {
+      if (profile?.player_id === startPlayerId) {
+        profile = { ...profile, active_badge_id: prevBadgeId };
+        renderBadges();
+      }
       showError(err.message);
     } finally {
       savingBadge = false;

@@ -275,6 +275,92 @@ test('leaderboard.js renders badge pill beside top row, pinned standing, and eve
   assert.ok(walk(env.getEl('leaderboard-event-winner')).some((n) => n.classList.contains('badge-cat_master')));
 });
 
+test('leaderboard.invalidate bypasses HTTP cache on next fetch and refreshes when visible; toggleBadge updates optimistically', async () => {
+  const fetchOpts = [];
+  let resolveSlow;
+  let callIdx = 0;
+  const boardWith = (badgeId) => ({
+    metric: 'wpm',
+    period: 'all',
+    me: { rank: 1, nickname: 'Neko', active_cat_id: 'mochi', active_badge_id: badgeId, value: 90, secondary: '99% acc', is_you: true },
+    entries: [{ rank: 1, nickname: 'Neko', active_cat_id: 'mochi', active_badge_id: badgeId, value: 90, secondary: '99% acc', is_you: true }],
+    active_event: null,
+  });
+  const env = installMockEnv(async (url, opts) => {
+    fetchOpts.push({ url, opts });
+    callIdx += 1;
+    if (callIdx === 2) {
+      await new Promise((r) => { resolveSlow = r; });
+      return { ok: true, json: async () => boardWith('stale_old') };
+    }
+    return { ok: true, json: async () => boardWith(callIdx === 1 ? 'cat_master' : 'big_spender') };
+  });
+  const { createLeaderboardController } = await import('../static/js/leaderboard.js');
+  const lb = createLeaderboardController();
+  lb.show();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchOpts[0].opts, undefined);
+
+  // Hide, invalidate, re-show (simulating quick switch after changing badge) -> must pass cache: 'reload'
+  lb.hide();
+  lb.invalidate();
+  lb.show();
+  // While call #2 is still in flight, invalidate again while visible -> call #3 supersedes call #2
+  lb.invalidate();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchOpts[1].opts?.cache, 'reload');
+  assert.equal(fetchOpts[2].opts?.cache, 'reload');
+  assert.ok(walk(env.getEl('leaderboard-list')).some((n) => n.classList.contains('badge-big_spender')));
+
+  // Resolve slow stale call #2 afterward -> must be ignored
+  resolveSlow();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(walk(env.getEl('leaderboard-list')).some((n) => n.classList.contains('badge-big_spender')));
+  lb.hide();
+
+  // Optimistic badge update + payload forwarding + rollback on error
+  let resolvePost;
+  let failPost = false;
+  const refreshedPayloads = [];
+  const env2 = installMockEnv(async (url, opts) => {
+    if (url === '/api/profile/update' && opts?.method === 'POST') {
+      await new Promise((r) => { resolvePost = r; });
+      if (failPost) return { ok: false, json: async () => ({ error: 'nope' }) };
+      return { ok: true, json: async () => ({ player_id: 'p1', active_badge_id: 'big_spender', nickname: 'Neko', active_cat_id: 'mochi', cats: [{ cat_id: 'mochi' }], badges: [] }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  });
+  const { createStatsController } = await import('../static/js/stats.js');
+  const stats = createStatsController({ onProfileRefresh: async (p) => { refreshedPayloads.push(p); }, onLogout() {} });
+  stats.setProfile({
+    player_id: 'p1', nickname: 'Neko', active_cat_id: 'mochi', active_badge_id: 'cat_master',
+    points: 0, streak_days: 0, best_streak: 0, daily_claimed_today: false, is_synced: false, sync_code: null,
+    cats: [{ cat_id: 'mochi' }],
+    badges: [
+      { id: 'cat_master', unlocked: true, current: 29, target: 29 },
+      { id: 'architect', unlocked: false, current: 0, target: 33 },
+      { id: 'completionist', unlocked: false, current: 0, target: 76 },
+      { id: 'big_spender', unlocked: true, current: 100000, target: 100000 },
+    ],
+  });
+  stats.show();
+  const clickPromise = env2.getEl('profile-badges-grid').children[3].click();
+  // Immediately reflected optimistically before POST settles
+  assert.ok(walk(env2.getEl('profile-active-badge')).some((n) => n.classList.contains('badge-big_spender')));
+  resolvePost();
+  await clickPromise;
+  assert.equal(refreshedPayloads[0]?.active_badge_id, 'big_spender');
+
+  // Rollback on failure
+  failPost = true;
+  const failPromise = env2.getEl('profile-badges-grid').children[0].click();
+  assert.ok(walk(env2.getEl('profile-active-badge')).some((n) => n.classList.contains('badge-cat_master')));
+  resolvePost();
+  await failPromise;
+  assert.ok(walk(env2.getEl('profile-active-badge')).some((n) => n.classList.contains('badge-big_spender')));
+  assert.equal(env2.getEl('stats-error').textContent, 'nope');
+});
+
 test('index.html has updated wardrobe copy and jungle/mountain battle & host style cards', () => {
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('Dress a cat and equip it to grow with you! Every 100 tests +1% to house.'));

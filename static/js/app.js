@@ -237,8 +237,18 @@ function pickCompanionCatId(activeCatId) {
 }
 
 function applyProfileEverywhere(prof, badgeEpoch = null) {
-  const accountChanged = (profileData?.player_id || '') !== (prof.player_id || '')
-    || Boolean(profileData?.is_synced) !== Boolean(prof.is_synced);
+  const prev = profileData;
+  const accountChanged = (prev?.player_id || '') !== (prof.player_id || '')
+    || Boolean(prev?.is_synced) !== Boolean(prof.is_synced);
+  const lbChanged = prev && (
+    accountChanged
+    || prev.active_badge_id !== prof.active_badge_id
+    || prev.nickname !== prof.nickname
+    || prev.active_cat_id !== prof.active_cat_id
+    || prev.total_runs !== prof.total_runs
+    || prev.best_wpm !== prof.best_wpm
+    || prev.points !== prof.points
+  );
   profileData = prof;
   hydrateProfileOutfits(prof.cats);
   renderTopEconomy();
@@ -267,6 +277,7 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
   social.setData(catalogData, prof);
   house.setData(catalogData, prof);
   stats.setProfile(prof);
+  if (lbChanged) leaderboard.invalidate();
   updateSocialBadge(prof.social_unread || 0, accountChanged || badgeEpoch === null ? ++socialUnreadEpoch : badgeEpoch);
   if (navMode === 'solo' && soloSubMode === 'journey' && !journeyMapPanel.hidden) {
     renderJourneyMap();
@@ -1335,7 +1346,7 @@ const house = createHouseController({
 });
 
 const stats = createStatsController({
-  onProfileRefresh: refreshProfile,
+  onProfileRefresh: (prof) => (prof?.player_id ? applyProfileEverywhere(prof) : refreshProfile()),
   onLogout() {
     clearWelcomeSeen();
     lastAppNav = 'house';

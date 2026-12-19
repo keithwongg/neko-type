@@ -167,7 +167,8 @@ test('custom SVG icons replace fire, gift, and point-star emojis across static/'
   try {
     for (const name of ['medal_1', 'medal_2', 'medal_3', 'trophy', 'skull', 'bell', 'lock', 'eye', 'swords', 'warn', 'heart', 'pencil', 'sun', 'moon']) {
       const svg = createIcon(name, { inline: true });
-      assert.equal(svg.attrs.viewBox, '0 0 16 16', `${name} viewBox`);
+      const expectedVb = name.startsWith('medal_') ? '0 0 20 20' : '0 0 16 16';
+      assert.equal(svg.attrs.viewBox, expectedVb, `${name} viewBox`);
       assert.equal(svg.attrs['shape-rendering'], 'crispEdges', `${name} crispEdges`);
       assert.ok(svg.children.length >= 8 && svg.children.every((c) => c.tag === 'rect'), `${name} must be crisp pixel rects`);
     }

@@ -2054,11 +2054,19 @@ body.is-typing .controls-row {
   gap: 5px;
   font-size: 0.86rem;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .standing-rank .ui-icon {
   width: 16px;
   height: 16px;
+}
+
+.standing-rank .ui-icon-medal_1,
+.standing-rank .ui-icon-medal_2,
+.standing-rank .ui-icon-medal_3 {
+  width: 20px;
+  height: 20px;
 }
 
 .standing-who {
@@ -4690,11 +4698,19 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   font-size: 0.84rem;
   font-weight: 800;
   color: var(--subtle);
+  white-space: nowrap;
 }
 
 .lb-rank .ui-icon {
   width: 16px;
   height: 16px;
+}
+
+.lb-rank .ui-icon-medal_1,
+.lb-rank .ui-icon-medal_2,
+.lb-rank .ui-icon-medal_3 {
+  width: 20px;
+  height: 20px;
 }
 
 .lb-rank.top-1,

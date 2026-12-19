@@ -166,18 +166,37 @@ export function createLeaderboardController() {
     }
   }
 
+  let cacheEpoch = 0;
+  const syncedEpoch = new Map();
+  let reqSeq = 0;
+
   async function refresh() {
+    const seq = ++reqSeq;
     showError('');
     renderPills();
+    const key = `${metric}:${period}`;
+    const targetEpoch = cacheEpoch;
+    const force = targetEpoch > 0 && syncedEpoch.get(key) !== targetEpoch;
     try {
       const qs = new URLSearchParams({ metric, period });
-      const res = await fetch(`/api/leaderboard?${qs.toString()}`);
+      const res = await fetch(
+        `/api/leaderboard?${qs.toString()}`,
+        force ? { cache: 'reload' } : undefined,
+      );
       const data = await res.json();
+      if (seq !== reqSeq) return;
       if (!res.ok) throw new Error(data.error || 'could not load leaderboard');
+      if (force) syncedEpoch.set(key, targetEpoch);
       renderBoard(data);
     } catch (err) {
+      if (seq !== reqSeq) return;
       showError(err.message);
     }
+  }
+
+  function invalidate() {
+    cacheEpoch += 1;
+    if (!rootEl.hidden) refresh();
   }
 
   for (const btn of metricButtons) {
@@ -202,5 +221,5 @@ export function createLeaderboardController() {
     rootEl.hidden = true;
   }
 
-  return { show, hide, refresh };
+  return { show, hide, refresh, invalidate };
 }
