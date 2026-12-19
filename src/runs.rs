@@ -830,12 +830,13 @@ mod tests {
         assert_eq!(started.words.len(), 180);
         store.backdate_run(&started.run_id, Duration::from_secs(30));
 
+        let correct_ks = started.words[0].len() + started.words[1].len() + 2;
         let finish_payload = serde_json::json!({
             "run_id": started.run_id,
             "completed_words": [started.words[0], started.words[1]],
             "current_word": "",
             "elapsed_ms": 30000,
-            "keystrokes": { "correct": 12, "incorrect": 0 }
+            "keystrokes": { "correct": correct_ks, "incorrect": 0 }
         })
         .to_string();
 
