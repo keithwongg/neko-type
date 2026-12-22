@@ -926,7 +926,7 @@ impl Db {
 
         let unowned_decor = catalog::DECOR_ITEMS
             .iter()
-            .filter(|d| d.cost > 0 && !owned_decor_keys.contains(d.id))
+            .filter(|d| d.cost > 0 && catalog::is_decor_available(d) && !owned_decor_keys.contains(d.id))
             .map(|d| d.id)
             .collect();
         let unowned_walls = catalog::WALL_THEMES
@@ -1013,7 +1013,7 @@ impl Db {
                 let cost = match kind {
                     "item" => {
                         let def = catalog::find_decor(id)
-                            .filter(|d| d.cost > 0)
+                            .filter(|d| d.cost > 0 && catalog::is_decor_available(d))
                             .ok_or((StatusCode::BAD_REQUEST, "unknown decor item"))?;
                         let owned: u32 = tx
                             .query_row(

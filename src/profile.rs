@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, ORIGIN, RETRY_AFTER, SET_COOKIE,
 };
@@ -675,6 +675,44 @@ pub async fn put_house_layout(
         })
         .await?;
     Ok(with_optional_cookie(OkResponse { ok: true }, cookie))
+}
+
+#[derive(Serialize)]
+struct SpecialEventClaimResponse {
+    event: &'static catalog::SpecialEventDef,
+    profile: ProfilePayload,
+}
+
+pub async fn post_claim_special_event(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+    Path(event_id): Path<String>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let Some(tok) = extract_session_token(&headers) else {
+        return Err(api_err(
+            StatusCode::UNAUTHORIZED,
+            "sync your profile to claim this gift",
+        ));
+    };
+    let body = db
+        .run(move |db| {
+            let pid = db.resolve_session(&tok).ok_or_else(|| {
+                api_err(StatusCode::UNAUTHORIZED, "sync your profile to claim this gift")
+            })?;
+            let event = db.claim_special_event(&pid, &event_id).map_err(|err| match err {
+                db::SpecialClaimErr::NotFound => api_err(StatusCode::NOT_FOUND, "unknown special event"),
+                db::SpecialClaimErr::NotActive => api_err(StatusCode::BAD_REQUEST, "special event is not active today"),
+                db::SpecialClaimErr::SyncRequired => api_err(StatusCode::FORBIDDEN, "sync code required to claim this gift"),
+                db::SpecialClaimErr::AlreadyClaimed => api_err(StatusCode::CONFLICT, "special event already claimed"),
+                db::SpecialClaimErr::Db => api_err(StatusCode::INTERNAL_SERVER_ERROR, "db error"),
+            })?;
+            let profile = db
+                .get_profile(&pid, db::utc_days_now())
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            Ok(SpecialEventClaimResponse { event, profile })
+        })
+        .await?;
+    Ok(with_optional_cookie(body, None))
 }
 
 #[derive(Deserialize)]

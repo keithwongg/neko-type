@@ -343,3 +343,155 @@ test('house decor panel renders furniture preview canvases and patterned canvas 
   }
   house.hide();
 });
+
+test('Christmas event decor renders in Event Decor sections, enforces 2-square reindeer placement, and lets cats climb and sit on reindeer', async () => {
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="house-event-decor-block"') && html.includes('id="house-event-decor-tray"'));
+  assert.ok(html.includes('id="house-event-shop-block"') && html.includes('id="house-event-shop-grid"'));
+  assert.ok(html.indexOf('id="house-decor-tray"') < html.indexOf('id="house-event-decor-block"'));
+  assert.ok(html.indexOf('id="house-event-decor-block"') < html.indexOf('id="house-wall-themes"'));
+  assert.ok(html.indexOf('id="house-shop-grid"') < html.indexOf('id="house-event-shop-block"'));
+
+  const env = installMockEnv();
+  const houseTabBtns = ['cats', 'decor', 'shop'].map((tab) => {
+    const b = makeMockEl(`tab-${tab}`, 'BUTTON');
+    b.dataset.houseTab = tab;
+    return b;
+  });
+  const origQsa = globalThis.document.querySelectorAll;
+  globalThis.document.querySelectorAll = (sel) => (sel === '[data-house-tab]' ? houseTabBtns : origQsa(sel));
+  const canvas = env.getEl('house-canvas');
+  const canvasClickHandlers = [];
+  const origAdd = canvas.addEventListener.bind(canvas);
+  canvas.addEventListener = (ev, fn) => {
+    if (ev === 'click') canvasClickHandlers.push(fn);
+    origAdd(ev, fn);
+  };
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 360, height: 160 });
+
+  const savedLayouts = [];
+  globalThis.fetch = async (url, opts) => {
+    if (url === '/api/house/layout' && opts?.method === 'PUT') {
+      savedLayouts.push(JSON.parse(opts.body));
+    }
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+
+  const { createDecorPreview, createHouseController, createHouseStage, drawFurniture } = await import('../static/js/house.js');
+  const xmasCatalog = {
+    ...BASE_CATALOG,
+    house_tiers: [{ tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 }],
+    events: [{ id: 'xmas-2026', season_label: 'Christmas 2026', title: 'Christmas Event', active: true }],
+    decor_items: [
+      { id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80, span_x: 1 },
+      { id: 'snowman', name: 'Snowman', zone: 'floor', cost: 150, span_x: 1, event_id: 'xmas-2026' },
+      { id: 'christmas_tree', name: 'Christmas Tree', zone: 'floor', cost: 250, span_x: 1, event_id: 'xmas-2026' },
+      { id: 'reindeer', name: 'Reindeer', zone: 'floor', cost: 350, span_x: 2, event_id: 'xmas-2026' },
+    ],
+  };
+
+  // All 3 Christmas items draw cleanly (including animated time steps) and build 36x30 previews
+  for (const id of ['snowman', 'christmas_tree', 'reindeer']) {
+    const pv = createDecorPreview(id, 'shop-preview-canvas');
+    assert.equal(pv.width, 36);
+    assert.equal(pv.height, 30);
+    const ctx = pv.getContext('2d');
+    drawFurniture(ctx, id, 18, 22, 0.5);
+    drawFurniture(ctx, id, 18, 22, 1.7);
+  }
+
+  const profile = makeProfile({
+    house_tier: 0,
+    points: 1000,
+    owned_decor: { plant: 1, snowman: 1, christmas_tree: 1, reindeer: 1 },
+    placements: [{ item_id: 'snowman', zone: 'floor', gx: 2, gy: 1 }],
+  });
+  const house = createHouseController({ onProfileRefresh: async () => {} });
+  house.setData(xmasCatalog, profile);
+  house.show();
+
+  // Shop tab splits regular items vs Event Decor section
+  await houseTabBtns[2].click();
+  assert.equal(env.getEl('house-shop-grid').children.length, 1);
+  assert.equal(env.getEl('house-event-shop-block').hidden, false);
+  assert.equal(env.getEl('house-event-shop-badge').textContent, 'Christmas 2026');
+  assert.equal(env.getEl('house-event-shop-grid').children.length, 3);
+
+  // Place Decor & Themes splits Owned Furniture vs Event Decor section
+  await env.getEl('btn-house-edit').click();
+  assert.equal(env.getEl('house-decor-tray').children.length, 1);
+  assert.equal(env.getEl('house-event-decor-block').hidden, false);
+  assert.equal(env.getEl('house-event-decor-tray').children.length, 3);
+  const reindeerChip = env.getEl('house-event-decor-tray').children.find((c) => c.dataset.decorId === 'reindeer');
+  assert.ok(reindeerChip, 'reindeer chip must appear in Event Decor tray');
+  assert.match(walk(reindeerChip).find((n) => n.tagName === 'SMALL')?.textContent || '', /2 sq/);
+
+  // 2-square placement checks on Tier 0 (floor_cols = 6, cw = 54px, FLOOR_X_MIN = 18, FLOOR_Y_MIN = 84, ch = 22.67px)
+  const clickFloorCell = (gx, gy) => {
+    const evt = {
+      clientX: 18 + (gx + 0.5) * (324 / 6),
+      clientY: 84 + (gy + 0.5) * (68 / 3),
+    };
+    for (const fn of canvasClickHandlers) fn(evt);
+  };
+
+  await reindeerChip.click();
+  // Right edge gx=5 cannot fit span_x=2
+  clickFloorCell(5, 1);
+  assert.equal(savedLayouts.length, 0);
+  assert.match(env.getEl('house-error').textContent, /2 open squares/);
+  // gx=1 overlaps snowman at gx=2 (right half of reindeer)
+  clickFloorCell(1, 1);
+  assert.equal(savedLayouts.length, 0);
+  assert.match(env.getEl('house-error').textContent, /2 open squares/);
+  // gx=3 has cells (3,1) and (4,1) free -> saves cleanly!
+  clickFloorCell(3, 1);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(savedLayouts.length, 1);
+  assert.deepEqual(savedLayouts[0].placements[1], { item_id: 'reindeer', zone: 'floor', gx: 3, gy: 1 });
+
+  // Clicking the RIGHT cell (gx=4, gy=1) of the placed reindeer picks up the whole reindeer
+  house.setData(xmasCatalog, { ...profile, placements: savedLayouts[0].placements });
+  clickFloorCell(4, 1);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(savedLayouts.length, 2);
+  assert.equal(savedLayouts[1].placements.some((p) => p.item_id === 'reindeer'), false);
+
+  // Inactive event hides Event Decor shop section while keeping owned Event Decor placeable
+  const endedCatalog = { ...xmasCatalog, events: [{ id: 'xmas-2026', season_label: 'Christmas 2026', active: false }] };
+  house.setData(endedCatalog, profile);
+  assert.equal(env.getEl('house-event-decor-block').hidden, false, 'owned event decor stays placeable after event ends');
+  await houseTabBtns[2].click();
+  assert.equal(env.getEl('house-event-shop-block').hidden, true, 'inactive event decor hidden from shop');
+  house.hide();
+
+  // Stage animation: cat walks to placed reindeer, climbs up, sits on saddle, and lands safely if removed
+  const stageCanvas = env.getEl('reindeer-test-canvas');
+  const stage = createHouseStage(stageCanvas);
+  const baseScene = {
+    catalog: xmasCatalog,
+    house_tier: 0,
+    wall_theme: 'cream',
+    floor_theme: 'oak',
+    placements: [{ item_id: 'reindeer', zone: 'floor', gx: 2, gy: 1 }],
+    cats: [{ key: 'santa', catId: 'santa', outfit: null, isVisitor: false }],
+  };
+  stage.setScene(baseScene);
+  let sawClimb = false;
+  let sawRide = false;
+  for (let i = 0; i < 80; i++) {
+    stage.renderFrame(0.05);
+    const a = stage.getActors()[0];
+    if (a.state === 'climb_up') sawClimb = true;
+    if (a.state === 'ride') { sawRide = true; break; }
+  }
+  assert.equal(sawClimb, true, 'cat should animate climbing up onto reindeer');
+  assert.equal(sawRide, true, 'cat should reach sitting/riding state on reindeer back');
+  const riding = stage.getActors()[0];
+  assert.equal(riding.flipX, false);
+  // Removing reindeer drops cat safely back to floor sit
+  stage.setScene({ ...baseScene, placements: [] });
+  stage.renderFrame(0.05);
+  assert.equal(stage.getActors()[0].state, 'sit');
+  assert.equal(stage.getActors()[0].rideKey, null);
+});

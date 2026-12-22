@@ -1012,6 +1012,13 @@
             <span class="field-label">owned furniture (select, then click room grid)</span>
             <div id="house-decor-tray" class="wait-cat-strip"></div>
           </div>
+          <div id="house-event-decor-block" class="house-decor-block" hidden>
+            <div class="house-section-head">
+              <span class="field-label">event decor</span>
+              <span id="house-event-decor-badge" class="rarity-pill rarity-event" hidden></span>
+            </div>
+            <div id="house-event-decor-tray" class="wait-cat-strip"></div>
+          </div>
           <div class="house-decor-block">
             <span class="field-label">wallpapers</span>
             <div id="house-wall-themes" class="wait-cat-strip"></div>
@@ -1024,6 +1031,13 @@
 
         <div id="house-panel-shop" class="house-subpanel" hidden>
           <div id="house-shop-grid" class="shop-grid"></div>
+          <div id="house-event-shop-block" class="house-decor-block house-event-shop-block" hidden>
+            <div class="house-section-head">
+              <span class="field-label">event decor</span>
+              <span id="house-event-shop-badge" class="rarity-pill rarity-event" hidden></span>
+            </div>
+            <div id="house-event-shop-grid" class="shop-grid"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -1321,6 +1335,21 @@
           <button id="btn-gacha-sync-later" type="button" class="btn-secondary">not now</button>
           <button id="btn-gacha-sync-dismiss" type="button" class="btn-ghost">dismiss forever</button>
         </div>
+      </div>
+    </dialog>
+
+    <dialog id="special-event-modal" class="special-event-modal" aria-labelledby="special-event-title" aria-describedby="special-event-body">
+      <div class="special-event-modal-inner">
+        <span id="special-event-badge" class="rarity-pill rarity-event">SPECIAL GIFT</span>
+        <h3 id="special-event-title"></h3>
+        <button id="special-event-stage-btn" type="button" class="special-event-stage-btn" disabled>
+          <canvas id="special-event-canvas" class="special-event-canvas" width="48" height="40" aria-hidden="true"></canvas>
+        </button>
+        <span id="special-event-tap-hint" class="special-event-tap-hint" hidden>click the present to unbox!</span>
+        <div id="special-event-reward" class="special-event-reward" hidden></div>
+        <p id="special-event-body" class="special-event-body"></p>
+        <p id="special-event-error" class="error-banner" role="alert" hidden></p>
+        <button id="btn-special-event-action" type="button" class="btn-primary special-event-action-btn">awesome, thanks!</button>
       </div>
     </dialog>
   </main>

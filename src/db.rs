@@ -172,6 +172,36 @@ pub fn utc_days_now() -> i64 {
     unix_secs_now().div_euclid(86_400)
 }
 
+const SGT_OFFSET_SECS: i64 = 8 * 3600;
+
+pub fn sgt_date_from_unix(unix_secs: i64) -> String {
+    format_utc_date((unix_secs + SGT_OFFSET_SECS).div_euclid(86_400))
+}
+
+pub fn special_event_today() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(raw) = env::var("NEKO_SPECIAL_EVENT_DATE") {
+        let trimmed = raw.trim();
+        if trimmed.len() == 10
+            && trimmed.as_bytes()[4] == b'-'
+            && trimmed.as_bytes()[7] == b'-'
+            && trimmed.bytes().enumerate().all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+        {
+            return trimmed.to_string();
+        }
+    }
+    sgt_date_from_unix(unix_secs_now())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecialClaimErr {
+    NotFound,
+    NotActive,
+    SyncRequired,
+    AlreadyClaimed,
+    Db,
+}
+
 // Howard Hinnant's exact civil-from-days algorithm (zero date-crate dependency).
 pub fn format_utc_date(days_since_epoch: i64) -> String {
     let z = days_since_epoch + 719_468;
@@ -309,6 +339,7 @@ pub struct ProfilePayload {
     pub owned_floors: Vec<String>,
     pub placements: Vec<Placement>,
     pub social_unread: u32,
+    pub pending_special_events: Vec<&'static catalog::SpecialEventDef>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -526,6 +557,8 @@ pub struct PlayerBackupData {
     pub placements: Vec<Placement>,
     #[serde(default)]
     pub runs: Vec<BackupRunRow>,
+    #[serde(default)]
+    pub special_event_claims: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -630,6 +663,10 @@ pub fn default_guest_profile() -> ProfilePayload {
             },
         ],
         social_unread: 0,
+        pending_special_events: catalog::active_special_events(&special_event_today())
+            .into_iter()
+            .filter(|e| !e.synced_only)
+            .collect(),
     }
 }
 
@@ -774,6 +811,13 @@ CREATE TABLE IF NOT EXISTS event_claims (
     cat_id     TEXT NOT NULL UNIQUE,
     player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     claimed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS special_event_claims (
+    player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    event_id   TEXT NOT NULL,
+    claimed_at INTEGER NOT NULL,
+    PRIMARY KEY (player_id, event_id)
 );
 
 CREATE TABLE IF NOT EXISTS friendships (
@@ -1324,6 +1368,8 @@ impl Db {
         } else {
             0
         };
+        let pending_special_events =
+            pending_special_events_on_conn(&conn, player_id, row.has_sync, &special_event_today());
 
         Ok(ProfilePayload {
             player_id: player_id.to_string(),
@@ -1350,7 +1396,78 @@ impl Db {
             owned_floors,
             placements,
             social_unread,
+            pending_special_events,
         })
+    }
+
+    pub fn claim_special_event(
+        &self,
+        player_id: &str,
+        event_id: &str,
+    ) -> Result<&'static catalog::SpecialEventDef, SpecialClaimErr> {
+        self.claim_special_event_on_date(player_id, event_id, &special_event_today())
+    }
+
+    pub fn claim_special_event_on_date(
+        &self,
+        player_id: &str,
+        event_id: &str,
+        today_sgt: &str,
+    ) -> Result<&'static catalog::SpecialEventDef, SpecialClaimErr> {
+        let ev = catalog::find_special_event(event_id).ok_or(SpecialClaimErr::NotFound)?;
+        if !catalog::is_special_event_active(ev, today_sgt) {
+            return Err(SpecialClaimErr::NotActive);
+        }
+
+        let mut conn = self.lock_write();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| SpecialClaimErr::Db)?;
+
+        let (is_synced, points): (bool, u32) = tx
+            .query_row(
+                "SELECT sync_hash IS NOT NULL, points FROM players WHERE id = ?1",
+                params![player_id],
+                |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| SpecialClaimErr::Db)?
+            .ok_or(SpecialClaimErr::NotFound)?;
+
+        if ev.synced_only && !is_synced {
+            return Err(SpecialClaimErr::SyncRequired);
+        }
+
+        let inserted = tx
+            .execute(
+                "INSERT OR IGNORE INTO special_event_claims (player_id, event_id, claimed_at) VALUES (?1, ?2, ?3)",
+                params![player_id, ev.id, unix_secs_now()],
+            )
+            .map_err(|_| SpecialClaimErr::Db)?;
+        if inserted == 0 {
+            return Err(SpecialClaimErr::AlreadyClaimed);
+        }
+
+        match ev.reward {
+            catalog::SpecialReward::Decor { item_id, count } => {
+                tx.execute(
+                    "INSERT INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(player_id, item_id) DO UPDATE SET owned_count = owned_count + excluded.owned_count",
+                    params![player_id, item_id, count.max(1)],
+                )
+                .map_err(|_| SpecialClaimErr::Db)?;
+            }
+            catalog::SpecialReward::Points { amount } => {
+                tx.execute(
+                    "UPDATE players SET points = ?1 WHERE id = ?2",
+                    params![points.saturating_add(amount), player_id],
+                )
+                .map_err(|_| SpecialClaimErr::Db)?;
+            }
+        }
+
+        tx.commit().map_err(|_| SpecialClaimErr::Db)?;
+        Ok(ev)
     }
 
     #[cfg(test)]
@@ -2094,6 +2211,9 @@ impl Db {
             }
             "item" => {
                 let d = catalog::find_decor(id).ok_or("unknown decor item")?;
+                if !catalog::is_decor_available(d) {
+                    return Err("event decor is no longer available");
+                }
                 (d.id.to_string(), d.cost, false)
             }
             _ => return Err("kind must be item, wall, or floor"),
@@ -2207,21 +2327,24 @@ impl Db {
             if p.zone != def.zone {
                 return Err("item placed in wrong zone");
             }
+            let span_x = def.span_x.max(1);
             match p.zone.as_str() {
                 "floor" => {
-                    if p.gx >= tier_def.floor_cols || p.gy >= tier_def.floor_rows {
+                    if p.gx.saturating_add(span_x) > tier_def.floor_cols || p.gy >= tier_def.floor_rows {
                         return Err("floor placement out of bounds");
                     }
                 }
                 "wall" => {
-                    if p.gx >= tier_def.wall_slots || p.gy != 0 {
+                    if p.gx.saturating_add(span_x) > tier_def.wall_slots || p.gy != 0 {
                         return Err("wall placement out of bounds");
                     }
                 }
                 _ => return Err("invalid zone"),
             }
-            if !used_cells.insert((p.zone.as_str(), p.gx, p.gy)) {
-                return Err("duplicate grid cell placement");
+            for dx in 0..span_x {
+                if !used_cells.insert((p.zone.as_str(), p.gx + dx, p.gy)) {
+                    return Err("duplicate grid cell placement");
+                }
             }
             let cnt = used_counts.entry(p.item_id.as_str()).or_insert(0);
             *cnt += 1;
@@ -2531,6 +2654,7 @@ impl Db {
                         decor_items: HashMap::new(),
                         placements: Vec::new(),
                         runs: Vec::new(),
+                        special_event_claims: Vec::new(),
                     })
                 },
             )
@@ -2642,6 +2766,16 @@ impl Db {
                 .collect();
             runs.reverse();
             data.runs = runs;
+        }
+        {
+            let mut stmt = conn
+                .prepare("SELECT event_id FROM special_event_claims WHERE player_id = ?1 ORDER BY claimed_at ASC")
+                .map_err(|_| "db query failed")?;
+            data.special_event_claims = stmt
+                .query_map(params![player_id], |r| r.get::<_, String>(0))
+                .map_err(|_| "db query failed")?
+                .filter_map(Result::ok)
+                .collect();
         }
         drop(conn);
 
@@ -2867,6 +3001,14 @@ impl Db {
                     ],
                 )
                 .map_err(|_| "failed to restore run history")?;
+            }
+
+            for event_id in &data.special_event_claims {
+                tx.execute(
+                    "INSERT OR IGNORE INTO special_event_claims (player_id, event_id, claimed_at) VALUES (?1, ?2, ?3)",
+                    params![data.player_id, event_id, now],
+                )
+                .map_err(|_| "failed to restore special event claims")?;
             }
 
             if let Some(badge_id) = data.active_badge_id.as_deref() {
@@ -3603,11 +3745,12 @@ fn compute_badges<'a>(
         .count() as u64;
 
     let max_tier = catalog::HOUSE_TIERS.iter().map(|t| t.tier).max().unwrap_or(0);
-    let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + catalog::DECOR_ITEMS.len()) as u64;
+    let non_event_decor_total = catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()).count();
+    let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + non_event_decor_total) as u64;
     let house_owned = u64::from(house_tier >= max_tier)
         + catalog::WALL_THEMES.iter().filter(|w| walls.contains(w.id)).count() as u64
         + catalog::FLOOR_THEMES.iter().filter(|f| floors.contains(f.id)).count() as u64
-        + catalog::DECOR_ITEMS.iter().filter(|d| decor.contains(d.id)).count() as u64;
+        + catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none() && decor.contains(d.id)).count() as u64;
 
     let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
     let shop_acc_owned = catalog::ACCESSORIES
@@ -3776,7 +3919,41 @@ fn validate_backup_data(data: &PlayerBackupData) -> Result<(), &'static str> {
             return Err("invalid run entry in backup");
         }
     }
+    for eid in &data.special_event_claims {
+        if eid.is_empty() || eid.len() > 64 {
+            return Err("invalid special event claim in backup");
+        }
+    }
     Ok(())
+}
+
+fn pending_special_events_on_conn(
+    conn: &Connection,
+    player_id: &str,
+    is_synced: bool,
+    today_sgt: &str,
+) -> Vec<&'static catalog::SpecialEventDef> {
+    let eligible: Vec<&'static catalog::SpecialEventDef> = catalog::active_special_events(today_sgt)
+        .into_iter()
+        .filter(|e| !e.synced_only || is_synced)
+        .collect();
+    if eligible.is_empty() {
+        return eligible;
+    }
+    let mut claimed: HashSet<String> = HashSet::new();
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT event_id FROM special_event_claims WHERE player_id = ?1")
+    {
+        if let Ok(rows) = stmt.query_map(params![player_id], |r| r.get::<_, String>(0)) {
+            for id in rows.flatten() {
+                claimed.insert(id);
+            }
+        }
+    }
+    eligible
+        .into_iter()
+        .filter(|e| !claimed.contains(e.id))
+        .collect()
 }
 
 // ponytail: derived from run_history (no schema migration, instant backfill); signed backup export caps run_history at MAX_BACKUP_RUNS (500) — persist a counter on player_cats if 500+ run backup restores matter.
@@ -4717,7 +4894,8 @@ mod tests {
 
         // Starter: 1 cat, 1 wall + 1 floor + 2 decor = 4 house parts, 0 shop accessories, 0 spent
         let non_event_total = catalog::CATS.iter().filter(|c| c.rarity != Rarity::Event).count() as u64;
-        let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + catalog::DECOR_ITEMS.len()) as u64;
+        let non_event_decor_total = catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()).count();
+        let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + non_event_decor_total) as u64;
         let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
         assert_eq!(badge("cat_master"), BadgeProgress { id: "cat_master", unlocked: false, current: 1, target: non_event_total });
         assert_eq!(badge("architect"), BadgeProgress { id: "architect", unlocked: false, current: 4, target: house_total });
@@ -4758,7 +4936,7 @@ mod tests {
             for f in catalog::FLOOR_THEMES {
                 conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, format!("floor:{}", f.id)]).unwrap();
             }
-            for d in catalog::DECOR_ITEMS {
+            for d in catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()) {
                 conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, d.id]).unwrap();
             }
             conn.execute("UPDATE players SET house_tier = 2 WHERE id = ?1", params![pid]).unwrap();
@@ -5051,5 +5229,154 @@ mod tests {
         // Non-zero low-acc attempt still appears in personal stats, zero-WPM runs do not
         let stats = db.get_stats(&pid, None, None).unwrap();
         assert_eq!(stats.summary.total_runs, 1);
+    }
+
+    #[test]
+    fn christmas_event_decor_multi_cell_bounds_overlap_and_badge_exclusion() {
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let (pid, _) = db.create_guest().unwrap();
+        {
+            let conn = db.lock_write();
+            conn.execute("UPDATE players SET points = 2000 WHERE id = ?1", params![pid]).unwrap();
+        }
+        // Buy snowman (150), christmas_tree (250), and reindeer (350)
+        db.buy_decor(&pid, "item", "snowman").unwrap();
+        db.buy_decor(&pid, "item", "christmas_tree").unwrap();
+        let rem = db.buy_decor(&pid, "item", "reindeer").unwrap();
+        assert_eq!(rem, 2000 - 150 - 250 - 350);
+
+        // Event decor does not count toward Architect badge current/target
+        let arch = db
+            .get_profile(&pid, today)
+            .unwrap()
+            .badges
+            .into_iter()
+            .find(|b| b.id == "architect")
+            .unwrap();
+        assert_eq!(arch.current, 4, "event decor must not inflate Architect progress");
+
+        // Tier 0 has floor_cols = 6 (valid gx for span_x=2 is 0..=4)
+        let mk = |id: &str, gx: u8, gy: u8| Placement {
+            item_id: id.to_string(),
+            zone: "floor".to_string(),
+            gx,
+            gy,
+        };
+        assert_eq!(
+            db.save_house_layout(&pid, "cream", "oak", &[mk("reindeer", 5, 1)]).unwrap_err(),
+            "floor placement out of bounds"
+        );
+        // Right cell of reindeer at (2, 1) occupies (3, 1) -> colliding with snowman at (3, 1) must fail
+        assert_eq!(
+            db.save_house_layout(&pid, "cream", "oak", &[mk("reindeer", 2, 1), mk("snowman", 3, 1)]).unwrap_err(),
+            "duplicate grid cell placement"
+        );
+        // Placing snowman at (2, 1) and reindeer at (1, 1) also collides on (2, 1)
+        assert_eq!(
+            db.save_house_layout(&pid, "cream", "oak", &[mk("snowman", 2, 1), mk("reindeer", 1, 1)]).unwrap_err(),
+            "duplicate grid cell placement"
+        );
+        // Adjacent non-overlapping layout succeeds: snowman(1,1), reindeer(2..=3,1), christmas_tree(4,1)
+        db.save_house_layout(
+            &pid,
+            "cream",
+            "oak",
+            &[mk("snowman", 1, 1), mk("reindeer", 2, 1), mk("christmas_tree", 4, 1)],
+        )
+        .unwrap();
+        assert_eq!(db.get_profile(&pid, today).unwrap().placements.len(), 3);
+    }
+
+    #[test]
+    fn special_events_respect_sgt_dates_synced_only_idempotent_claims_and_backup_roundtrip() {
+        // SGT (UTC+8) boundary: 2026-12-24 15:59:59 UTC == Dec 24 SGT; +1s (16:00:00 UTC) == Dec 25 SGT
+        // 2026-12-24 00:00:00 UTC = 20811 days * 86400 = 1_798_070_400
+        let dec24_utc_midnight = 20_811 * 86_400;
+        assert_eq!(sgt_date_from_unix(dec24_utc_midnight + 15 * 3600 + 3599), "2026-12-24");
+        assert_eq!(sgt_date_from_unix(dec24_utc_midnight + 16 * 3600), "2026-12-25");
+        assert_eq!(sgt_date_from_unix(dec24_utc_midnight + 40 * 3600), "2026-12-26");
+
+        let db = Db::open_in_memory().unwrap();
+        let today = utc_days_now();
+        let (guest_pid, _) = db.create_guest().unwrap();
+
+        // Guest cannot claim synced-only events on Dec 25 or Dec 26
+        assert_eq!(
+            db.claim_special_event_on_date(&guest_pid, "xmas-day-2026", "2026-12-25"),
+            Err(SpecialClaimErr::SyncRequired)
+        );
+        assert_eq!(
+            db.claim_special_event_on_date(&guest_pid, "boxing-day-2026", "2026-12-26"),
+            Err(SpecialClaimErr::SyncRequired)
+        );
+
+        // Sync the account; pre-own 1 christmas_tree to verify Dec 25 stacks (+1 -> 2)
+        db.generate_sync_code(&guest_pid, None).unwrap();
+        {
+            let conn = db.lock_write();
+            conn.execute(
+                "INSERT INTO player_decor (player_id, item_id, owned_count) VALUES (?1, 'christmas_tree', 1)",
+                params![guest_pid],
+            )
+            .unwrap();
+            let pending_25 = pending_special_events_on_conn(&conn, &guest_pid, true, "2026-12-25");
+            assert_eq!(pending_25.iter().map(|e| e.id).collect::<Vec<_>>(), vec!["xmas-day-2026"]);
+            let pending_26 = pending_special_events_on_conn(&conn, &guest_pid, true, "2026-12-26");
+            assert_eq!(
+                pending_26.iter().map(|e| e.id).collect::<Vec<_>>(),
+                vec!["xmas-day-2026", "boxing-day-2026"]
+            );
+            let pending_jan = pending_special_events_on_conn(&conn, &guest_pid, true, "2027-01-03");
+            assert_eq!(
+                pending_jan.iter().map(|e| e.id).collect::<Vec<_>>(),
+                vec!["xmas-day-2026", "boxing-day-2026"]
+            );
+        }
+
+        // Before start date rejected
+        assert_eq!(
+            db.claim_special_event_on_date(&guest_pid, "xmas-day-2026", "2026-12-24"),
+            Err(SpecialClaimErr::NotActive)
+        );
+        assert_eq!(
+            db.claim_special_event_on_date(&guest_pid, "boxing-day-2026", "2026-12-25"),
+            Err(SpecialClaimErr::NotActive)
+        );
+
+        // Claim Dec 25 gift AFTER Dec 25 (e.g. Dec 27) -> still works and stacks christmas_tree to 2; duplicate fails
+        let ev25 = db.claim_special_event_on_date(&guest_pid, "xmas-day-2026", "2026-12-27").unwrap();
+        assert_eq!(ev25.id, "xmas-day-2026");
+        assert_eq!(db.get_profile(&guest_pid, today).unwrap().owned_decor.get("christmas_tree"), Some(&2));
+        assert_eq!(
+            db.claim_special_event_on_date(&guest_pid, "xmas-day-2026", "2026-12-27"),
+            Err(SpecialClaimErr::AlreadyClaimed)
+        );
+
+        // Claim Dec 26 gift AFTER Dec 26 (e.g. Jan 3) -> adds 10,000 points; duplicate fails
+        let pts_before = db.get_profile(&guest_pid, today).unwrap().points;
+        let ev26 = db.claim_special_event_on_date(&guest_pid, "boxing-day-2026", "2027-01-03").unwrap();
+        assert_eq!(ev26.id, "boxing-day-2026");
+        assert_eq!(db.get_profile(&guest_pid, today).unwrap().points, pts_before + 10_000);
+        assert_eq!(
+            db.claim_special_event_on_date(&guest_pid, "boxing-day-2026", "2027-01-03"),
+            Err(SpecialClaimErr::AlreadyClaimed)
+        );
+
+        // Backup export & disaster restore preserves special_event_claims (blocks double-claim!)
+        let secret = BackupSecret::from_bytes(b"test-secret-0123456789abcdef01234567");
+        let (envelope, _) = db.export_signed_backup(&guest_pid, &secret).unwrap();
+        let db2 = Db::open_in_memory().unwrap();
+        let (restored_pid, _, mode) = db2.restore_signed_backup(&envelope, &secret, None).unwrap();
+        assert_eq!(mode, RestoreMode::Restored);
+        db2.generate_sync_code(&restored_pid, None).unwrap();
+        assert_eq!(
+            db2.claim_special_event_on_date(&restored_pid, "xmas-day-2026", "2026-12-25"),
+            Err(SpecialClaimErr::AlreadyClaimed)
+        );
+        assert_eq!(
+            db2.claim_special_event_on_date(&restored_pid, "boxing-day-2026", "2026-12-26"),
+            Err(SpecialClaimErr::AlreadyClaimed)
+        );
     }
 }

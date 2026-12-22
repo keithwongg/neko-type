@@ -174,6 +174,275 @@ export function drawFurniture(ctx, itemId, cx, cy, animTime) {
       }
       break;
     }
+    case 'snowman': {
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(43, 30, 22, 0.22)';
+      ctx.fillRect(x - 8, y + 4, 16, 2);
+      // Twig arms
+      ctx.fillStyle = '#5c4033';
+      ctx.fillRect(x - 10, y - 5, 4, 1);
+      ctx.fillRect(x - 11, y - 6, 2, 1);
+      ctx.fillRect(x - 9, y - 7, 1, 2);
+      ctx.fillRect(x + 6, y - 5, 4, 1);
+      ctx.fillRect(x + 9, y - 6, 2, 1);
+      ctx.fillRect(x + 8, y - 7, 1, 2);
+      // Bottom snowball
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(x - 7, y - 3, 14, 7);
+      ctx.fillRect(x - 6, y - 4, 12, 9);
+      ctx.fillStyle = '#f7faff';
+      ctx.fillRect(x - 6, y - 3, 12, 7);
+      ctx.fillRect(x - 5, y - 4, 10, 8);
+      ctx.fillStyle = '#d7e5f5';
+      ctx.fillRect(x - 5, y + 2, 10, 2);
+      ctx.fillRect(x + 3, y - 2, 3, 5);
+      // Head snowball
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(x - 5, y - 12, 10, 7);
+      ctx.fillRect(x - 4, y - 13, 8, 9);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 4, y - 12, 8, 7);
+      ctx.fillStyle = '#d7e5f5';
+      ctx.fillRect(x + 2, y - 11, 2, 5);
+      // Cozy red scarf with gold fringe
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(x - 5, y - 5, 10, 2);
+      ctx.fillRect(x + 2, y - 3, 3, 4);
+      ctx.fillStyle = '#f26b7a';
+      ctx.fillRect(x - 4, y - 5, 6, 1);
+      ctx.fillStyle = '#ffe156';
+      ctx.fillRect(x + 2, y + 1, 3, 1);
+      // Coal buttons, eyes, cheeks & carrot nose
+      ctx.fillStyle = '#2b1e16';
+      ctx.fillRect(x - 1, y - 1, 2, 2);
+      ctx.fillRect(x - 1, y + 2, 2, 1);
+      ctx.fillRect(x - 3, y - 10, 1, 2);
+      ctx.fillRect(x + 1, y - 10, 1, 2);
+      ctx.fillStyle = '#f4a6b8';
+      ctx.fillRect(x - 4, y - 8, 1, 1);
+      ctx.fillRect(x + 2, y - 8, 1, 1);
+      ctx.fillStyle = '#f07d2b';
+      ctx.fillRect(x - 1, y - 9, 4, 2);
+      ctx.fillStyle = '#ff9f43';
+      ctx.fillRect(x + 2, y - 9, 2, 1);
+      // Top hat with festive band
+      ctx.fillStyle = '#2c2f36';
+      ctx.fillRect(x - 6, y - 14, 12, 2);
+      ctx.fillRect(x - 4, y - 19, 8, 5);
+      ctx.fillStyle = '#4a505c';
+      ctx.fillRect(x - 3, y - 18, 2, 2);
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(x - 4, y - 15, 8, 1);
+      break;
+    }
+    case 'christmas_tree': {
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(43, 30, 22, 0.22)';
+      ctx.fillRect(x - 9, y + 3, 18, 2);
+      // Wooden tree pot & trunk
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(x - 4, y, 8, 4);
+      ctx.fillStyle = '#a65a38';
+      ctx.fillRect(x - 3, y + 1, 6, 2);
+      ctx.fillStyle = '#c9714d';
+      ctx.fillRect(x - 4, y, 8, 1);
+      ctx.fillStyle = '#6e472b';
+      ctx.fillRect(x - 2, y - 2, 4, 2);
+      // Bottom pine tier
+      ctx.fillStyle = '#20462a';
+      ctx.fillRect(x - 10, y - 4, 20, 3);
+      ctx.fillRect(x - 8, y - 7, 16, 4);
+      ctx.fillRect(x - 6, y - 9, 12, 3);
+      ctx.fillStyle = '#2d6a3e';
+      ctx.fillRect(x - 9, y - 4, 18, 2);
+      ctx.fillRect(x - 7, y - 7, 14, 4);
+      ctx.fillRect(x - 5, y - 9, 10, 3);
+      ctx.fillStyle = '#499b56';
+      ctx.fillRect(x - 7, y - 6, 5, 2);
+      ctx.fillRect(x - 1, y - 5, 5, 2);
+      // Middle pine tier
+      ctx.fillStyle = '#20462a';
+      ctx.fillRect(x - 8, y - 10, 16, 3);
+      ctx.fillRect(x - 6, y - 13, 12, 4);
+      ctx.fillRect(x - 4, y - 15, 8, 3);
+      ctx.fillStyle = '#2d6a3e';
+      ctx.fillRect(x - 7, y - 10, 14, 2);
+      ctx.fillRect(x - 5, y - 13, 10, 4);
+      ctx.fillRect(x - 3, y - 15, 6, 3);
+      ctx.fillStyle = '#499b56';
+      ctx.fillRect(x - 5, y - 12, 4, 2);
+      ctx.fillRect(x, y - 11, 3, 2);
+      // Top pine tier
+      ctx.fillStyle = '#20462a';
+      ctx.fillRect(x - 5, y - 16, 10, 3);
+      ctx.fillRect(x - 3, y - 18, 6, 3);
+      ctx.fillRect(x - 1, y - 19, 2, 2);
+      ctx.fillStyle = '#2d6a3e';
+      ctx.fillRect(x - 4, y - 16, 8, 2);
+      ctx.fillRect(x - 2, y - 18, 4, 3);
+      ctx.fillStyle = '#499b56';
+      ctx.fillRect(x - 2, y - 17, 2, 2);
+      // Gold garland hints
+      ctx.fillStyle = '#e8ba4e';
+      ctx.fillRect(x - 4, y - 14, 2, 1);
+      ctx.fillRect(x - 1, y - 13, 2, 1);
+      ctx.fillRect(x + 2, y - 12, 2, 1);
+      ctx.fillRect(x - 6, y - 7, 2, 1);
+      ctx.fillRect(x - 2, y - 6, 3, 1);
+      ctx.fillRect(x + 3, y - 5, 2, 1);
+      // Tiny gift boxes at base
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(x - 9, y, 5, 4);
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(x - 8, y + 1, 3, 2);
+      ctx.fillStyle = '#ffe156';
+      ctx.fillRect(x - 7, y + 1, 1, 2);
+      ctx.fillStyle = '#4a3728';
+      ctx.fillRect(x + 5, y + 1, 4, 3);
+      ctx.fillStyle = '#56cfe1';
+      ctx.fillRect(x + 6, y + 2, 2, 1);
+      // Animated twinkling lights
+      const bulbs = [
+        [-6, -4, '#ff4d6d'], [-1, -3, '#ffe156'], [4, -4, '#56cfe1'], [7, -3, '#ff9f1c'],
+        [-5, -10, '#56cfe1'], [0, -9, '#ff4d6d'], [4, -10, '#ffe156'],
+        [-2, -15, '#ff9f1c'], [2, -15, '#ff4d6d'],
+      ];
+      for (let i = 0; i < bulbs.length; i++) {
+        const [bx, by, col] = bulbs[i];
+        const pulse = 0.5 + 0.5 * Math.sin(animTime * 3.6 + i * 1.45);
+        if (pulse > 0.42) {
+          ctx.globalAlpha = 0.25 + pulse * 0.25;
+          ctx.fillStyle = col;
+          ctx.fillRect(x + bx - 1, y + by - 1, 3, 3);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = col;
+          ctx.fillRect(x + bx, y + by, 2, 2);
+          ctx.fillStyle = '#fffbe6';
+          ctx.fillRect(x + bx, y + by, 1, 1);
+        } else {
+          ctx.fillStyle = '#4a6b52';
+          ctx.fillRect(x + bx, y + by, 2, 2);
+        }
+      }
+      // Glowing golden star on top
+      const starGlow = 0.5 + 0.5 * Math.sin(animTime * 4.2);
+      ctx.globalAlpha = 0.16 + starGlow * 0.2;
+      ctx.fillStyle = '#ffe156';
+      ctx.fillRect(x - 4, y - 23, 8, 7);
+      ctx.globalAlpha = 0.3 + starGlow * 0.28;
+      ctx.fillStyle = '#fff3b0';
+      ctx.fillRect(x - 3, y - 22, 6, 5);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(x - 1, y - 22, 2, 5);
+      ctx.fillRect(x - 3, y - 20, 6, 1);
+      ctx.fillRect(x - 2, y - 21, 4, 3);
+      ctx.fillStyle = '#fffbe6';
+      ctx.fillRect(x - 1, y - 20, 2, 1);
+      if (starGlow > 0.5) {
+        ctx.fillStyle = '#fffbe6';
+        ctx.fillRect(x - 3, y - 22, 1, 1);
+        ctx.fillRect(x + 2, y - 22, 1, 1);
+        ctx.fillRect(x - 3, y - 18, 1, 1);
+        ctx.fillRect(x + 2, y - 18, 1, 1);
+      }
+      break;
+    }
+    case 'reindeer': {
+      // Wide 2-square pixel reindeer facing right with cozy saddle back for cats
+      ctx.fillStyle = 'rgba(43, 30, 22, 0.22)';
+      ctx.fillRect(x - 15, y + 4, 30, 2);
+      // Far-side legs (shaded)
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x - 12, y - 1, 4, 6);
+      ctx.fillRect(x + 3, y - 1, 4, 6);
+      ctx.fillStyle = '#7a4826';
+      ctx.fillRect(x - 11, y - 1, 2, 4);
+      ctx.fillRect(x + 4, y - 1, 2, 4);
+      ctx.fillStyle = '#2b1e16';
+      ctx.fillRect(x - 12, y + 3, 4, 2);
+      ctx.fillRect(x + 3, y + 3, 4, 2);
+      // Near-side legs
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x - 9, y - 1, 4, 6);
+      ctx.fillRect(x + 6, y - 1, 4, 6);
+      ctx.fillStyle = '#a36438';
+      ctx.fillRect(x - 8, y - 1, 2, 4);
+      ctx.fillRect(x + 7, y - 1, 2, 4);
+      ctx.fillStyle = '#2b1e16';
+      ctx.fillRect(x - 9, y + 3, 4, 2);
+      ctx.fillRect(x + 6, y + 3, 4, 2);
+      // Fluffy white tail
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x - 16, y - 9, 4, 4);
+      ctx.fillStyle = '#fffaf2';
+      ctx.fillRect(x - 15, y - 8, 3, 2);
+      // Main torso
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x - 13, y - 9, 23, 9);
+      ctx.fillStyle = '#b06d3e';
+      ctx.fillRect(x - 12, y - 8, 21, 7);
+      ctx.fillStyle = '#c48352';
+      ctx.fillRect(x - 12, y - 8, 20, 2);
+      ctx.fillStyle = '#edd6b8';
+      ctx.fillRect(x - 9, y - 2, 14, 1);
+      // Festive red & gold saddle blanket (cat perch)
+      ctx.fillStyle = '#c93242';
+      ctx.fillRect(x - 9, y - 9, 13, 5);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(x - 9, y - 9, 13, 1);
+      ctx.fillRect(x - 9, y - 5, 13, 1);
+      ctx.fillStyle = '#38a169';
+      ctx.fillRect(x - 4, y - 7, 3, 2);
+      ctx.fillStyle = '#ffe156';
+      ctx.fillRect(x - 3, y - 7, 1, 1);
+      // Neck, festive collar & jingle bell
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x + 5, y - 13, 7, 7);
+      ctx.fillStyle = '#b06d3e';
+      ctx.fillRect(x + 6, y - 12, 5, 6);
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(x + 5, y - 8, 7, 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(x + 11, y - 7, 2, 2);
+      // Head, ear, eye & snout
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x + 6, y - 15, 10, 6);
+      ctx.fillStyle = '#b87645';
+      ctx.fillRect(x + 7, y - 14, 8, 4);
+      ctx.fillStyle = '#d9a06e';
+      ctx.fillRect(x + 12, y - 13, 3, 3);
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x + 5, y - 16, 3, 2);
+      ctx.fillStyle = '#e89598';
+      ctx.fillRect(x + 6, y - 15, 1, 1);
+      ctx.fillStyle = '#1b1918';
+      ctx.fillRect(x + 10, y - 13, 2, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + 10, y - 13, 1, 1);
+      // Glowing red Rudolph nose
+      const noseGlow = 0.5 + 0.5 * Math.sin(animTime * 3.8);
+      ctx.globalAlpha = 0.22 + noseGlow * 0.22;
+      ctx.fillStyle = '#ff4d6d';
+      ctx.fillRect(x + 14, y - 13, 4, 4);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#e63946';
+      ctx.fillRect(x + 15, y - 12, 2, 2);
+      ctx.fillStyle = '#ff9eb5';
+      ctx.fillRect(x + 15, y - 12, 1, 1);
+      // Branching pixel antlers
+      ctx.fillStyle = '#6e472b';
+      ctx.fillRect(x + 7, y - 19, 2, 4);
+      ctx.fillRect(x + 5, y - 18, 2, 1);
+      ctx.fillRect(x + 5, y - 19, 1, 1);
+      ctx.fillRect(x + 10, y - 19, 2, 4);
+      ctx.fillRect(x + 12, y - 18, 2, 1);
+      ctx.fillRect(x + 13, y - 19, 1, 1);
+      ctx.fillStyle = '#8b5e3c';
+      ctx.fillRect(x + 8, y - 19, 1, 3);
+      ctx.fillRect(x + 11, y - 19, 1, 3);
+      break;
+    }
   }
 }
 
@@ -395,9 +664,22 @@ export function createDecorPreview(itemId, className = 'decor-preview-canvas') {
   const sctx = cv.getContext('2d');
   if (sctx) {
     sctx.imageSmoothingEnabled = false;
-    drawFurniture(sctx, itemId, 18, 18, 0);
+    const cx = itemId === 'reindeer' ? 17 : 18;
+    const cy = itemId === 'christmas_tree' ? 25 : itemId === 'reindeer' ? 23 : itemId === 'snowman' ? 22 : 18;
+    drawFurniture(sctx, itemId, cx, cy, 0);
   }
   return cv;
+}
+
+function itemSpanX(catalog, itemId) {
+  const def = catalog?.decor_items?.find((d) => d.id === itemId);
+  return Math.max(1, def?.span_x || 1);
+}
+
+function placementCoversCell(p, cell, catalog) {
+  if (p.zone !== cell.zone || p.gy !== cell.gy) return false;
+  const span = itemSpanX(catalog, p.item_id);
+  return cell.gx >= p.gx && cell.gx < p.gx + span;
 }
 
 export function createThemeSwatch(kind, theme, className = 'theme-swatch', w = 24, h = 18) {
@@ -450,13 +732,13 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
     return scene.catalog.house_tiers.find((t) => t.tier === scene.house_tier) ?? scene.catalog.house_tiers[0];
   }
 
-  function cellRect(zone, gx, gy, tierDef) {
+  function cellRect(zone, gx, gy, tierDef, spanX = 1) {
     if (zone === 'wall') {
       const cw = (FLOOR_X_MAX - FLOOR_X_MIN) / tierDef.wall_slots;
       return {
         x: FLOOR_X_MIN + gx * cw,
         y: WALL_Y_MIN,
-        w: cw,
+        w: cw * spanX,
         h: WALL_Y_MAX - WALL_Y_MIN,
       };
     }
@@ -465,9 +747,28 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
     return {
       x: FLOOR_X_MIN + gx * cw,
       y: FLOOR_Y_MIN + gy * ch,
-      w: cw,
+      w: cw * spanX,
       h: ch,
     };
+  }
+
+  function getReindeerSpots(tierDef) {
+    return (scene?.placements || [])
+      .filter((p) => p.zone === 'floor' && p.item_id === 'reindeer')
+      .map((p) => {
+        const r = cellRect('floor', p.gx, p.gy, tierDef, itemSpanX(scene.catalog, p.item_id));
+        const baseX = r.x + r.w / 2;
+        const baseY = r.y + r.h / 2;
+        return {
+          key: `reindeer:${p.gx},${p.gy}`,
+          baseX,
+          baseY,
+          seatX: baseX - 3,
+          seatY: baseY - 9,
+          approachX: baseX - 3,
+          approachY: baseY + 2,
+        };
+      });
   }
 
   function syncActors() {
@@ -476,7 +777,12 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
       hearts = [];
       return;
     }
+    const tierDef = currentTierDef();
+    const reindeerSpots = getReindeerSpots(tierDef);
     const prevMap = new Map(actors.map((a) => [a.key, a]));
+    const takenReindeers = new Set(
+      actors.filter((a) => a.rideKey).map((a) => a.rideKey),
+    );
     actors = (scene.cats || []).map((spec, i) => {
       const existing = prevMap.get(spec.key);
       if (existing) {
@@ -484,6 +790,29 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
         existing.outfit = spec.outfit ?? null;
         existing.isVisitor = Boolean(spec.isVisitor);
         return existing;
+      }
+      const openReindeer = i === 0 ? reindeerSpots.find((s) => !takenReindeers.has(s.key)) : null;
+      if (openReindeer) {
+        takenReindeers.add(openReindeer.key);
+        const startX = Math.max(FLOOR_X_MIN + 10, openReindeer.approachX - 24);
+        return {
+          key: spec.key,
+          catId: spec.catId,
+          outfit: spec.outfit ?? null,
+          isVisitor: Boolean(spec.isVisitor),
+          x: startX,
+          y: openReindeer.approachY,
+          targetX: openReindeer.approachX,
+          targetY: openReindeer.approachY,
+          state: 'walk',
+          timer: 4,
+          flipX: false,
+          rideKey: openReindeer.key,
+          rideT: 0,
+          rideBaseY: openReindeer.baseY,
+          startX,
+          startY: openReindeer.approachY,
+        };
       }
       return {
         key: spec.key,
@@ -497,6 +826,11 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
         state: i % 2 === 0 ? 'walk' : 'sit',
         timer: 1.5 + (i % 4),
         flipX: i % 2 === 1,
+        rideKey: null,
+        rideT: 0,
+        rideBaseY: 0,
+        startX: 0,
+        startY: 0,
       };
     });
   }
@@ -544,17 +878,106 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
     const cozySpots = (scene.placements || [])
       .filter((p) => ['cushion', 'rug', 'cat_tree'].includes(p.item_id))
       .map((p) => {
-        const r = cellRect('floor', p.gx, p.gy, tierDef);
+        const r = cellRect('floor', p.gx, p.gy, tierDef, itemSpanX(scene.catalog, p.item_id));
         return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
       });
+    const reindeerSpots = getReindeerSpots(tierDef);
+    const reindeerByKey = new Map(reindeerSpots.map((s) => [s.key, s]));
+    const claimedReindeers = new Set(
+      actors.filter((a) => a.rideKey && reindeerByKey.has(a.rideKey)).map((a) => a.rideKey),
+    );
 
     for (const a of actors) {
+      // If the reindeer a cat was riding/approaching was picked up, land safely on the floor.
+      if (a.rideKey && !reindeerByKey.has(a.rideKey)) {
+        const fallbackY = a.rideBaseY || Math.max(FLOOR_Y_MIN + 8, Math.min(FLOOR_Y_MAX - 6, a.y));
+        a.rideKey = null;
+        a.rideT = 0;
+        if (a.state === 'ride' || a.state === 'climb_up' || a.state === 'climb_down') {
+          a.y = fallbackY;
+          a.state = 'sit';
+          a.timer = 1.2;
+        }
+      }
+
+      if (a.state === 'climb_up') {
+        const spot = reindeerByKey.get(a.rideKey);
+        if (!spot) { a.state = 'sit'; a.rideKey = null; continue; }
+        a.rideBaseY = spot.baseY;
+        a.rideT = Math.min(1, a.rideT + dt / 0.45);
+        const t = a.rideT;
+        a.x = a.startX + (spot.seatX - a.startX) * t;
+        a.y = a.startY + (spot.seatY - a.startY) * t - Math.sin(t * Math.PI) * 6;
+        a.flipX = false;
+        if (t >= 1) {
+          a.x = spot.seatX;
+          a.y = spot.seatY;
+          a.state = 'ride';
+          a.timer = 4.5 + Math.random() * 4.5;
+          addHearts(spot.seatX, spot.seatY - 10);
+        }
+        continue;
+      }
+
+      if (a.state === 'ride') {
+        const spot = reindeerByKey.get(a.rideKey);
+        if (!spot) { a.state = 'sit'; a.rideKey = null; continue; }
+        a.rideBaseY = spot.baseY;
+        a.x = spot.seatX;
+        a.y = spot.seatY;
+        a.flipX = false;
+        a.timer -= dt;
+        if (a.timer <= 0) {
+          a.state = 'climb_down';
+          a.rideT = 0;
+          a.startX = a.x;
+          a.startY = a.y;
+        }
+        continue;
+      }
+
+      if (a.state === 'climb_down') {
+        const spot = reindeerByKey.get(a.rideKey);
+        if (!spot) { a.state = 'sit'; a.rideKey = null; continue; }
+        a.rideBaseY = spot.baseY;
+        a.rideT = Math.min(1, a.rideT + dt / 0.4);
+        const t = a.rideT;
+        a.x = a.startX + (spot.approachX - a.startX) * t;
+        a.y = a.startY + (spot.approachY - a.startY) * t - Math.sin(t * Math.PI) * 5;
+        if (t >= 1) {
+          a.x = spot.approachX;
+          a.y = spot.approachY;
+          claimedReindeers.delete(a.rideKey);
+          a.rideKey = null;
+          a.rideT = 0;
+          a.state = 'walk';
+          a.timer = 3 + Math.random() * 3;
+          a.targetX = FLOOR_X_MIN + 14 + Math.random() * (FLOOR_X_MAX - FLOOR_X_MIN - 28);
+          a.targetY = FLOOR_Y_MIN + 8 + Math.random() * (FLOOR_Y_MAX - FLOOR_Y_MIN - 12);
+        }
+        continue;
+      }
+
       a.timer -= dt;
       if (a.state === 'walk') {
         const dx = a.targetX - a.x;
         const dy = a.targetY - a.y;
         const dist = Math.hypot(dx, dy);
         if (dist < 2 || a.timer <= 0) {
+          if (a.rideKey) {
+            const spot = reindeerByKey.get(a.rideKey);
+            if (spot && Math.hypot(spot.approachX - a.x, spot.approachY - a.y) < 12) {
+              a.state = 'climb_up';
+              a.rideT = 0;
+              a.rideBaseY = spot.baseY;
+              a.startX = a.x;
+              a.startY = a.y;
+              a.flipX = false;
+              continue;
+            }
+            claimedReindeers.delete(a.rideKey);
+            a.rideKey = null;
+          }
           const nearCozy = cozySpots.some((s) => Math.hypot(s.x - a.x, s.y - a.y) < 16);
           a.state = nearCozy || Math.random() < 0.35 ? 'nap' : 'sit';
           a.timer = 2.5 + Math.random() * 3.5;
@@ -567,7 +990,16 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
       } else if (a.timer <= 0) {
         a.state = 'walk';
         a.timer = 3 + Math.random() * 4;
-        if (cozySpots.length > 0 && Math.random() < 0.45) {
+        const freeReindeers = reindeerSpots.filter((s) => !claimedReindeers.has(s.key));
+        if (freeReindeers.length > 0 && Math.random() < 0.55) {
+          const spot = freeReindeers[Math.floor(Math.random() * freeReindeers.length)];
+          claimedReindeers.add(spot.key);
+          a.rideKey = spot.key;
+          a.rideBaseY = spot.baseY;
+          a.targetX = spot.approachX;
+          a.targetY = spot.approachY;
+          a.timer = 6 + Math.random() * 3;
+        } else if (cozySpots.length > 0 && Math.random() < 0.45) {
           const spot = cozySpots[Math.floor(Math.random() * cozySpots.length)];
           a.targetX = spot.x + (Math.random() - 0.5) * 10;
           a.targetY = spot.y + (Math.random() - 0.5) * 6;
@@ -589,13 +1021,13 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
 
     for (const p of placements) {
       if (p.zone !== 'wall') continue;
-      const r = cellRect('wall', p.gx, p.gy, tierDef);
+      const r = cellRect('wall', p.gx, p.gy, tierDef, itemSpanX(scene.catalog, p.item_id));
       drawFurniture(targetCtx, p.item_id, r.x + r.w / 2, r.y + r.h / 2, animTime);
     }
 
     for (const p of placements) {
       if (p.zone === 'floor' && p.item_id === 'rug') {
-        const r = cellRect('floor', p.gx, p.gy, tierDef);
+        const r = cellRect('floor', p.gx, p.gy, tierDef, itemSpanX(scene.catalog, p.item_id));
         drawFurniture(targetCtx, p.item_id, r.x + r.w / 2, r.y + r.h / 2, animTime);
       }
     }
@@ -608,12 +1040,15 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
     const drawables = [];
     for (const p of placements) {
       if (p.zone === 'floor' && p.item_id !== 'rug') {
-        const r = cellRect('floor', p.gx, p.gy, tierDef);
+        const r = cellRect('floor', p.gx, p.gy, tierDef, itemSpanX(scene.catalog, p.item_id));
         drawables.push({ kind: 'furn', y: r.y + r.h / 2, cx: r.x + r.w / 2, itemId: p.item_id });
       }
     }
     for (const a of actors) {
-      drawables.push({ kind: 'cat', y: a.y, actor: a });
+      const sortY = (a.state === 'ride' || a.state === 'climb_up' || a.state === 'climb_down') && a.rideBaseY
+        ? a.rideBaseY + 0.5
+        : a.y;
+      drawables.push({ kind: 'cat', y: sortY, actor: a });
     }
     drawables.sort((a, b) => a.y - b.y);
 
@@ -623,12 +1058,14 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
       } else {
         const a = d.actor;
         const cat = getCat(a.catId);
-        const pose = a.state === 'walk' ? 'run' : 'idle';
-        const fps = a.state === 'walk' ? 6 : 1.8;
+        const pose = a.state === 'walk' || a.state === 'climb_up' || a.state === 'climb_down' ? 'run' : 'idle';
+        const fps = pose === 'run' ? 6 : 1.8;
         const frame = Math.floor(animTime * fps) % poseFrameCount(pose);
 
-        targetCtx.fillStyle = 'rgba(43, 30, 22, 0.22)';
-        targetCtx.fillRect(Math.round(a.x - 5), Math.round(a.y + 2), 10, 2);
+        if (a.state !== 'ride') {
+          targetCtx.fillStyle = 'rgba(43, 30, 22, 0.22)';
+          targetCtx.fillRect(Math.round(a.x - 5), Math.round(a.y + 2), 10, 2);
+        }
 
         drawCat(targetCtx, {
           pose,
@@ -766,9 +1203,15 @@ export function createHouseController({ onProfileRefresh }) {
 
   const houseCatsGridEl = document.getElementById('house-cats-grid');
   const decorTrayEl = document.getElementById('house-decor-tray');
+  const eventDecorBlockEl = document.getElementById('house-event-decor-block');
+  const eventDecorBadgeEl = document.getElementById('house-event-decor-badge');
+  const eventDecorTrayEl = document.getElementById('house-event-decor-tray');
   const wallThemeRowEl = document.getElementById('house-wall-themes');
   const floorThemeRowEl = document.getElementById('house-floor-themes');
   const shopGridEl = document.getElementById('house-shop-grid');
+  const eventShopBlockEl = document.getElementById('house-event-shop-block');
+  const eventShopBadgeEl = document.getElementById('house-event-shop-badge');
+  const eventShopGridEl = document.getElementById('house-event-shop-grid');
 
   let catalog = null;
   let profile = null;
@@ -788,24 +1231,52 @@ export function createHouseController({ onProfileRefresh }) {
     return catalog.house_tiers.find((t) => t.tier === profile.house_tier) ?? catalog.house_tiers[0];
   }
 
+  function canPlaceAt(def, cell, tierDef) {
+    if (!def || !cell || def.zone !== cell.zone) return false;
+    const span = Math.max(1, def.span_x || 1);
+    const cols = cell.zone === 'wall' ? tierDef.wall_slots : tierDef.floor_cols;
+    if (cell.gx + span > cols) return false;
+    for (let dx = 0; dx < span; dx++) {
+      const check = { zone: cell.zone, gx: cell.gx + dx, gy: cell.gy };
+      if ((profile?.placements || []).some((p) => placementCoversCell(p, check, catalog))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function drawEditOverlay(targetCtx, tierDef, cellRect) {
     if (!editMode || !catalog) return;
     const selDef = selectedItemId ? catalog.decor_items.find((d) => d.id === selectedItemId) : null;
+    const hoveredPlacement = hoverCell
+      ? (profile?.placements || []).find((p) => placementCoversCell(p, hoverCell, catalog))
+      : null;
+    const hoverValid = hoveredPlacement
+      ? true
+      : (hoverCell && selDef ? canPlaceAt(selDef, hoverCell, tierDef) : true);
+
+    const isHoverHighlight = (zone, gx, gy) => {
+      if (!hoverCell || hoverCell.zone !== zone || hoverCell.gy !== gy) return false;
+      if (hoveredPlacement) return placementCoversCell(hoveredPlacement, { zone, gx, gy }, catalog);
+      const span = selDef && selDef.zone === zone ? Math.max(1, selDef.span_x || 1) : 1;
+      return gx >= hoverCell.gx && gx < hoverCell.gx + span;
+    };
+
     const drawGrid = (zone, cols, rows) => {
       for (let gy = 0; gy < rows; gy++) {
         for (let gx = 0; gx < cols; gx++) {
           const r = cellRect(zone, gx, gy, tierDef);
-          const isHover = hoverCell && hoverCell.zone === zone && hoverCell.gx === gx && hoverCell.gy === gy;
+          const isHover = isHoverHighlight(zone, gx, gy);
           const matchZone = !selDef || selDef.zone === zone;
           targetCtx.strokeStyle = isHover
-            ? '#d97736'
+            ? (hoverValid ? '#d97736' : '#c84b31')
             : matchZone
               ? 'rgba(74, 55, 40, 0.35)'
               : 'rgba(74, 55, 40, 0.12)';
           targetCtx.lineWidth = 1;
           targetCtx.strokeRect(Math.round(r.x) + 1.5, Math.round(r.y) + 1.5, Math.round(r.w) - 3, Math.round(r.h) - 3);
           if (isHover) {
-            targetCtx.fillStyle = 'rgba(217, 119, 54, 0.18)';
+            targetCtx.fillStyle = hoverValid ? 'rgba(217, 119, 54, 0.18)' : 'rgba(200, 75, 49, 0.24)';
             targetCtx.fillRect(Math.round(r.x) + 2, Math.round(r.y) + 2, Math.round(r.w) - 4, Math.round(r.h) - 4);
           }
         }
@@ -820,9 +1291,7 @@ export function createHouseController({ onProfileRefresh }) {
     const cell = stage.hitTestGrid(pt);
     if (!cell) return true;
 
-    const existingIdx = profile.placements.findIndex(
-      (p) => p.zone === cell.zone && p.gx === cell.gx && p.gy === cell.gy,
-    );
+    const existingIdx = profile.placements.findIndex((p) => placementCoversCell(p, cell, catalog));
     if (existingIdx !== -1) {
       const next = profile.placements.filter((_, i) => i !== existingIdx);
       saveLayout(profile.wall_theme, profile.floor_theme, next);
@@ -836,6 +1305,11 @@ export function createHouseController({ onProfileRefresh }) {
     const def = catalog.decor_items.find((d) => d.id === selectedItemId);
     if (!def || def.zone !== cell.zone) {
       showError(`${def ? def.name : 'That item'} goes on the ${def ? def.zone : ''} zone.`);
+      return true;
+    }
+    const span = Math.max(1, def.span_x || 1);
+    if (!canPlaceAt(def, cell, currentTierDef())) {
+      showError(`${def.name} needs ${span} open squares side by side.`);
       return true;
     }
     const owned = profile.owned_decor[selectedItemId] || 0;
@@ -1069,46 +1543,86 @@ export function createHouseController({ onProfileRefresh }) {
     }
   }
 
+  function activeEventsMap() {
+    return new Map((catalog?.events || []).filter((e) => e.active).map((e) => [e.id, e]));
+  }
+
+  function syncSelectedDecorChips() {
+    for (const tray of [decorTrayEl, eventDecorTrayEl]) {
+      if (!tray) continue;
+      for (const chip of tray.children) {
+        chip.classList.toggle('selected', chip.dataset.decorId === selectedItemId);
+      }
+    }
+  }
+
+  function buildDecorChip(def, owned) {
+    const placed = profile.placements.filter((p) => p.item_id === def.id).length;
+    const left = Math.max(0, owned - placed);
+    const spanTag = (def.span_x || 1) > 1 ? ` · ${def.span_x} sq` : '';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `decor-chip${selectedItemId === def.id ? ' selected' : ''}`;
+    const label = document.createElement('span');
+    label.className = 'decor-chip-text';
+    const title = document.createElement('strong');
+    title.textContent = def.name;
+    const meta = document.createElement('small');
+    meta.textContent = `${def.zone}${spanTag} · ${left}/${owned} free`;
+    label.append(title, meta);
+    btn.append(createDecorPreview(def.id, 'decor-preview-canvas'), label);
+    btn.dataset.decorId = def.id;
+    btn.addEventListener('click', () => {
+      selectedItemId = selectedItemId === def.id ? null : def.id;
+      if (selectedItemId && !editMode) {
+        editMode = true;
+        editToggleBtn.classList.add('active');
+        editToggleBtn.textContent = '✓ done decorating';
+        editHintEl.hidden = false;
+        canvas.classList.add('is-editing');
+      }
+      syncSelectedDecorChips();
+    });
+    return btn;
+  }
+
   function renderDecorPanel() {
     decorTrayEl.replaceChildren();
-    let anyOwned = false;
+    eventDecorTrayEl?.replaceChildren();
+    let anyRegularOwned = false;
+    let anyEventOwned = false;
+    const activeEvents = activeEventsMap();
+    const hasActiveEventDecor = catalog.decor_items.some((d) => d.event_id && activeEvents.has(d.event_id));
 
     for (const def of catalog.decor_items) {
       const owned = profile.owned_decor[def.id] || 0;
       if (owned <= 0) continue;
-      anyOwned = true;
-      const placed = profile.placements.filter((p) => p.item_id === def.id).length;
-      const left = Math.max(0, owned - placed);
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `decor-chip${selectedItemId === def.id ? ' selected' : ''}`;
-      const label = document.createElement('span');
-      label.className = 'decor-chip-text';
-      const title = document.createElement('strong');
-      title.textContent = def.name;
-      const meta = document.createElement('small');
-      meta.textContent = `${def.zone} · ${left}/${owned} free`;
-      label.append(title, meta);
-      btn.append(createDecorPreview(def.id, 'decor-preview-canvas'), label);
-      btn.dataset.decorId = def.id;
-      btn.addEventListener('click', () => {
-        selectedItemId = selectedItemId === def.id ? null : def.id;
-        if (selectedItemId && !editMode) {
-          editMode = true;
-          editToggleBtn.classList.add('active');
-          editToggleBtn.textContent = '✓ done decorating';
-          editHintEl.hidden = false;
-          canvas.classList.add('is-editing');
-        }
-        for (const chip of decorTrayEl.children) {
-          chip.classList.toggle('selected', chip.dataset.decorId === selectedItemId);
-        }
-      });
-      decorTrayEl.appendChild(btn);
+      const chip = buildDecorChip(def, owned);
+      if (def.event_id && eventDecorTrayEl) {
+        anyEventOwned = true;
+        eventDecorTrayEl.appendChild(chip);
+      } else {
+        anyRegularOwned = true;
+        decorTrayEl.appendChild(chip);
+      }
     }
-    if (!anyOwned) {
+    if (!anyRegularOwned) {
       decorTrayEl.innerHTML = '<span class="room-status">Buy furniture in the Shop tab to decorate!</span>';
+    }
+    if (eventDecorBlockEl && eventDecorTrayEl) {
+      const showEventBlock = anyEventOwned || hasActiveEventDecor;
+      eventDecorBlockEl.hidden = !showEventBlock;
+      if (eventDecorBadgeEl) {
+        const activeEv = catalog.decor_items
+          .map((d) => (d.event_id ? activeEvents.get(d.event_id) : null))
+          .find(Boolean);
+        eventDecorBadgeEl.textContent = activeEv?.season_label || '';
+        eventDecorBadgeEl.hidden = !activeEv;
+      }
+      if (showEventBlock && !anyEventOwned) {
+        eventDecorTrayEl.innerHTML = '<span class="room-status">Buy seasonal event decor in the Decor Shop!</span>';
+      }
     }
 
     // Wall & Floor themes
@@ -1161,32 +1675,58 @@ export function createHouseController({ onProfileRefresh }) {
     }
   }
 
+  function buildShopCard(def, isEvent) {
+    const owned = profile.owned_decor[def.id] || 0;
+    const spanTag = (def.span_x || 1) > 1 ? ` · ${def.span_x} sq` : '';
+    const card = document.createElement('div');
+    card.className = isEvent ? 'shop-card shop-card-event' : 'shop-card';
+
+    const cv = createDecorPreview(def.id, 'shop-preview-canvas');
+
+    const name = document.createElement('span');
+    name.className = 'dex-name';
+    name.textContent = def.name;
+
+    const meta = document.createElement('span');
+    meta.className = 'dex-sub';
+    meta.textContent = `${def.zone}${spanTag} · owned ${owned}`;
+
+    const buyBtn = document.createElement('button');
+    buyBtn.type = 'button';
+    buyBtn.className = 'btn-dex-equip';
+    buyBtn.textContent = `buy · ${def.cost} pts`;
+    buyBtn.disabled = profile.points < def.cost;
+    buyBtn.addEventListener('click', () => buyItem('item', def.id));
+
+    card.append(cv, name, meta, buyBtn);
+    return card;
+  }
+
   function renderShopPanel() {
     shopGridEl.replaceChildren();
+    eventShopGridEl?.replaceChildren();
+    const activeEvents = activeEventsMap();
+    let eventLabel = '';
+    let eventCount = 0;
+
     for (const def of catalog.decor_items) {
-      const owned = profile.owned_decor[def.id] || 0;
-      const card = document.createElement('div');
-      card.className = 'shop-card';
+      if (def.event_id) {
+        const ev = activeEvents.get(def.event_id);
+        if (!ev || !eventShopGridEl) continue;
+        if (!eventLabel) eventLabel = ev.season_label || ev.title || '';
+        eventCount += 1;
+        eventShopGridEl.appendChild(buildShopCard(def, true));
+      } else {
+        shopGridEl.appendChild(buildShopCard(def, false));
+      }
+    }
 
-      const cv = createDecorPreview(def.id, 'shop-preview-canvas');
-
-      const name = document.createElement('span');
-      name.className = 'dex-name';
-      name.textContent = def.name;
-
-      const meta = document.createElement('span');
-      meta.className = 'dex-sub';
-      meta.textContent = `${def.zone} · owned ${owned}`;
-
-      const buyBtn = document.createElement('button');
-      buyBtn.type = 'button';
-      buyBtn.className = 'btn-dex-equip';
-      buyBtn.textContent = `buy · ${def.cost} pts`;
-      buyBtn.disabled = profile.points < def.cost;
-      buyBtn.addEventListener('click', () => buyItem('item', def.id));
-
-      card.append(cv, name, meta, buyBtn);
-      shopGridEl.appendChild(card);
+    if (eventShopBlockEl) {
+      eventShopBlockEl.hidden = eventCount === 0;
+      if (eventShopBadgeEl) {
+        eventShopBadgeEl.textContent = eventLabel;
+        eventShopBadgeEl.hidden = !eventLabel;
+      }
     }
   }
 

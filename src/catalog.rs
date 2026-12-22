@@ -66,6 +66,62 @@ pub const EVENTS: &[EventDef] = &[EventDef {
     active: true,
 }];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpecialPresentation {
+    Gift,
+    Unbox,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SpecialReward {
+    Decor { item_id: &'static str, count: u32 },
+    Points { amount: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct SpecialEventDef {
+    pub id: &'static str,
+    /// Inclusive SGT (UTC+8) start date, formatted YYYY-MM-DD.
+    pub start_date: &'static str,
+    /// Optional inclusive SGT (UTC+8) end date (`None` = stays available until claimed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_date: Option<&'static str>,
+    pub synced_only: bool,
+    pub presentation: SpecialPresentation,
+    pub title: &'static str,
+    pub message: &'static str,
+    pub reward: SpecialReward,
+}
+
+// Add future seasonal gifts or holiday drops by appending a SpecialEventDef entry here.
+pub const SPECIAL_EVENTS: &[SpecialEventDef] = &[
+    SpecialEventDef {
+        id: "xmas-day-2026",
+        start_date: "2026-12-25",
+        end_date: None,
+        synced_only: true,
+        presentation: SpecialPresentation::Gift,
+        title: "Merry Christmas!",
+        message: "Thank you so much for playing neko type. Really appreciate all the positivity and feedback received - it means a lot to me. Here's a free gift, hope you like it :). There will be more seasonal updates soon, so keep a lookout for that. Wishing you a wonderful Christmas and a Happy Meow Year!",
+        reward: SpecialReward::Decor {
+            item_id: "christmas_tree",
+            count: 1,
+        },
+    },
+    SpecialEventDef {
+        id: "boxing-day-2026",
+        start_date: "2026-12-26",
+        end_date: None,
+        synced_only: true,
+        presentation: SpecialPresentation::Unbox,
+        title: "Happy Boxing Day!",
+        message: "It's boxing day! Unbox your present! Thanks for playing neko type!",
+        reward: SpecialReward::Points { amount: 10_000 },
+    },
+];
+
 #[derive(Clone, Copy, Serialize)]
 pub struct CatPalette {
     pub o: &'static str,
@@ -114,6 +170,9 @@ pub struct DecorDef {
     pub name: &'static str,
     pub zone: &'static str,
     pub cost: u32,
+    pub span_x: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -461,18 +520,22 @@ pub const FLOOR_THEMES: &[ThemeDef] = &[
 ];
 
 pub const DECOR_ITEMS: &[DecorDef] = &[
-    DecorDef { id: "bowl", name: "Food Bowl", zone: "floor", cost: 50 },
-    DecorDef { id: "cushion", name: "Cozy Cushion", zone: "floor", cost: 60 },
-    DecorDef { id: "plant", name: "Monstera Plant", zone: "floor", cost: 80 },
-    DecorDef { id: "scratcher", name: "Scratching Post", zone: "floor", cost: 90 },
-    DecorDef { id: "rug", name: "Woven Cat Rug", zone: "floor", cost: 110 },
-    DecorDef { id: "bookshelf", name: "Mini Bookshelf", zone: "floor", cost: 160 },
-    DecorDef { id: "cat_tree", name: "Wooden Cat Tree", zone: "floor", cost: 180 },
-    DecorDef { id: "fish_tank", name: "Pixel Fish Tank", zone: "floor", cost: 260 },
-    DecorDef { id: "cat_poster", name: "Framed Paw Art", zone: "wall", cost: 75 },
-    DecorDef { id: "window", name: "Sunny Window", zone: "wall", cost: 100 },
-    DecorDef { id: "shelf", name: "Floating Shelf", zone: "wall", cost: 130 },
-    DecorDef { id: "fairy_lights", name: "Fairy Lights", zone: "wall", cost: 150 },
+    DecorDef { id: "bowl", name: "Food Bowl", zone: "floor", cost: 50, span_x: 1, event_id: None },
+    DecorDef { id: "cushion", name: "Cozy Cushion", zone: "floor", cost: 60, span_x: 1, event_id: None },
+    DecorDef { id: "plant", name: "Monstera Plant", zone: "floor", cost: 80, span_x: 1, event_id: None },
+    DecorDef { id: "scratcher", name: "Scratching Post", zone: "floor", cost: 90, span_x: 1, event_id: None },
+    DecorDef { id: "rug", name: "Woven Cat Rug", zone: "floor", cost: 110, span_x: 1, event_id: None },
+    DecorDef { id: "bookshelf", name: "Mini Bookshelf", zone: "floor", cost: 160, span_x: 1, event_id: None },
+    DecorDef { id: "cat_tree", name: "Wooden Cat Tree", zone: "floor", cost: 180, span_x: 1, event_id: None },
+    DecorDef { id: "fish_tank", name: "Pixel Fish Tank", zone: "floor", cost: 260, span_x: 1, event_id: None },
+    DecorDef { id: "cat_poster", name: "Framed Paw Art", zone: "wall", cost: 75, span_x: 1, event_id: None },
+    DecorDef { id: "window", name: "Sunny Window", zone: "wall", cost: 100, span_x: 1, event_id: None },
+    DecorDef { id: "shelf", name: "Floating Shelf", zone: "wall", cost: 130, span_x: 1, event_id: None },
+    DecorDef { id: "fairy_lights", name: "Fairy Lights", zone: "wall", cost: 150, span_x: 1, event_id: None },
+    // Christmas Event Decor
+    DecorDef { id: "snowman", name: "Snowman", zone: "floor", cost: 150, span_x: 1, event_id: Some("xmas-2026") },
+    DecorDef { id: "christmas_tree", name: "Christmas Tree", zone: "floor", cost: 250, span_x: 1, event_id: Some("xmas-2026") },
+    DecorDef { id: "reindeer", name: "Reindeer", zone: "floor", cost: 350, span_x: 2, event_id: Some("xmas-2026") },
 ];
 
 pub const ACCESSORIES: &[AccessoryDef] = &[
@@ -620,6 +683,28 @@ pub fn find_floor_theme(id: &str) -> Option<&'static ThemeDef> {
 
 pub fn find_decor(id: &str) -> Option<&'static DecorDef> {
     DECOR_ITEMS.iter().find(|d| d.id == id)
+}
+
+pub fn is_decor_available(d: &DecorDef) -> bool {
+    match d.event_id {
+        None => true,
+        Some(eid) => EVENTS.iter().any(|e| e.id == eid && e.active),
+    }
+}
+
+pub fn find_special_event(id: &str) -> Option<&'static SpecialEventDef> {
+    SPECIAL_EVENTS.iter().find(|e| e.id == id)
+}
+
+pub fn is_special_event_active(ev: &SpecialEventDef, today_sgt: &str) -> bool {
+    today_sgt >= ev.start_date && ev.end_date.map_or(true, |end| today_sgt <= end)
+}
+
+pub fn active_special_events(today_sgt: &str) -> Vec<&'static SpecialEventDef> {
+    SPECIAL_EVENTS
+        .iter()
+        .filter(|e| is_special_event_active(e, today_sgt))
+        .collect()
 }
 
 pub fn find_accessory(id: &str) -> Option<&'static AccessoryDef> {
@@ -941,7 +1026,46 @@ mod tests {
                 if t.id == starter { assert_eq!(t.cost, 0); } else { assert!(t.cost > 0); }
             }
         }
-        assert_eq!(DECOR_ITEMS.len(), 12);
+        assert_eq!(DECOR_ITEMS.len(), 15);
+        assert_eq!(DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()).count(), 12);
+        assert_eq!(DECOR_ITEMS.iter().filter(|d| d.event_id == Some("xmas-2026")).count(), 3);
+        assert_eq!(find_decor("reindeer").unwrap().span_x, 2);
+        assert!(is_decor_available(find_decor("reindeer").unwrap()));
+        let retired = DecorDef { id: "x", name: "X", zone: "floor", cost: 10, span_x: 1, event_id: Some("past-event") };
+        assert!(!is_decor_available(&retired));
+        let se_ids: HashSet<&str> = SPECIAL_EVENTS.iter().map(|e| e.id).collect();
+        assert_eq!(se_ids.len(), SPECIAL_EVENTS.len());
+        for se in SPECIAL_EVENTS {
+            if let Some(end) = se.end_date {
+                assert!(se.start_date <= end);
+            }
+            if let SpecialReward::Decor { item_id, count } = se.reward {
+                assert!(find_decor(item_id).is_some());
+                assert!(count >= 1);
+            }
+        }
+        assert_eq!(active_special_events("2026-12-24").len(), 0);
+        assert_eq!(active_special_events("2026-12-25").iter().map(|e| e.id).collect::<Vec<_>>(), vec!["xmas-day-2026"]);
+        assert_eq!(
+            active_special_events("2026-12-26").iter().map(|e| e.id).collect::<Vec<_>>(),
+            vec!["xmas-day-2026", "boxing-day-2026"]
+        );
+        assert_eq!(
+            active_special_events("2027-01-05").iter().map(|e| e.id).collect::<Vec<_>>(),
+            vec!["xmas-day-2026", "boxing-day-2026"]
+        );
+        let timed = SpecialEventDef {
+            id: "timed",
+            start_date: "2026-12-25",
+            end_date: Some("2026-12-25"),
+            synced_only: true,
+            presentation: SpecialPresentation::Gift,
+            title: "T",
+            message: "M",
+            reward: SpecialReward::Points { amount: 1 },
+        };
+        assert!(is_special_event_active(&timed, "2026-12-25"));
+        assert!(!is_special_event_active(&timed, "2026-12-26"));
         assert_eq!(ACCESSORIES.len(), 15);
         assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 9);
         assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "necklace").count(), 6);

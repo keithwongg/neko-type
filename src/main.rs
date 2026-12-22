@@ -278,6 +278,7 @@ pub fn build_app_with_secret(
         .route("/api/house/cats", post(profile::post_house_cats))
         .route("/api/house/buy-decor", post(profile::post_house_buy_decor))
         .route("/api/house/layout", put(profile::put_house_layout))
+        .route("/api/special-events/{id}/claim", post(profile::post_claim_special_event))
         .route("/api/runs/start", post(runs::start_run))
         .route("/api/runs/finish", post(runs::finish_run))
         .route("/api/rooms/{code}/qr.svg", get(qr::room_qr_svg))

@@ -13,6 +13,7 @@ import { createSocialController } from './social.js';
 import { createIcon } from './icons.js';
 import { fetchJson } from './http.js';
 import { createHouseController } from './house.js';
+import { createSpecialEventsController } from './special-events.js';
 import { createStatsController } from './stats.js';
 import { wireSyncControls } from './sync-ui.js';
 import { createStealthController, isStealthBlockedState, sanitizeStealthSkin, shouldShowStealthHint } from './stealth.js';
@@ -292,6 +293,9 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
     renderJourneyMap();
   }
   if (isAppOffline) setOffline(false);
+  if (accountChanged) specialEvents.resetForAccount();
+  specialEvents.setCatalog(catalogData);
+  specialEvents.syncPending(prof.pending_special_events || []);
   if (stealth.isActive()) {
     stealth.syncNav(navOpts());
     syncStealthStatus();
@@ -1364,6 +1368,13 @@ const house = createHouseController({
   onProfileRefresh: refreshProfile,
 });
 
+const specialEvents = createSpecialEventsController({
+  onClaimed: (prof) => applyProfileEverywhere(prof),
+  isBlocked: () => stealth.isActive()
+    || (engine?.getSnapshot(performance.now()).status === 'running')
+    || Boolean(document.querySelector('dialog[open]')),
+});
+
 const stats = createStatsController({
   onProfileRefresh: (prof) => (prof?.player_id ? applyProfileEverywhere(prof) : refreshProfile()),
   onLogout() {
@@ -1661,7 +1672,7 @@ stageEl.addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
-  if (stealthHintModal?.open) return;
+  if (stealthHintModal?.open || specialEvents.isOpen()) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key.length === 1 && e.key !== ' ' && isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
@@ -2005,6 +2016,7 @@ function exitStealth() {
   syncStealthLock();
   syncThemeColor();
   syncAppIcon();
+  specialEvents.maybeOpenNext();
 }
 
 const APP_ICON_IDS = ['paw', 'paw-dark', 'code', 'sheet', 'chat', 'spark', 'note'];
