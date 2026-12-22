@@ -1,8 +1,25 @@
 export const MAX_EXTRA_CHARS = 10;
 export const LAP_CHARS = 150;
+export const INPUT_SENTINEL = ' ';
 const MAX_UNTIMED_SAMPLE_SECS = 600;
 
 const PRINTABLE_ASCII_RE = /^[!-~]$/;
+const SMART_PUNCT_RE = /[\u2018\u2019\u2032\u201C\u201D\u2033\u2013\u2014\u00A0]/g;
+const SMART_PUNCT_MAP = {
+  '\u2018': "'",
+  '\u2019': "'",
+  '\u2032': "'",
+  '\u201C': '"',
+  '\u201D': '"',
+  '\u2033': '"',
+  '\u2013': '-',
+  '\u2014': '-',
+  '\u00A0': ' ',
+};
+
+export function normalizeTypingText(raw) {
+  return String(raw ?? '').replace(SMART_PUNCT_RE, (ch) => SMART_PUNCT_MAP[ch]);
+}
 
 function calcAccuracy(keystrokes) {
   const totalKs = keystrokes.correct + keystrokes.incorrect;
@@ -281,8 +298,160 @@ export function createEngine(words, durationSecs) {
     handleDeleteWord,
     tick,
     getActiveIndex: () => activeIndex,
+    getCurrentWord: currentWord,
     getSnapshot,
     getSubmission,
     getLocalResult,
+  };
+}
+
+export function createInputSync() {
+  let anchor = INPUT_SENTINEL;
+  let composing = false;
+
+  function reset(curWord = '') {
+    anchor = INPUT_SENTINEL;
+    composing = false;
+    return INPUT_SENTINEL + curWord;
+  }
+
+  function applyInput(engine, rawValue, { isComposing = false, data = null, nowMs = 0 } = {}) {
+    const inComp = Boolean(isComposing || composing);
+    const touched = new Set();
+    let hadError = false;
+    let finishedNow = false;
+
+    if (rawValue === '') {
+      const prevIdx = engine.getActiveIndex();
+      const cur = engine.getCurrentWord();
+      const res = cur.length > 0 ? engine.handleDeleteWord() : engine.handleBackspace();
+      if (res.changed) {
+        touched.add(prevIdx);
+        touched.add(engine.getActiveIndex());
+      }
+      anchor = INPUT_SENTINEL;
+      composing = false;
+      return {
+        touched,
+        hadError,
+        finishedNow,
+        syncValue: INPUT_SENTINEL + engine.getCurrentWord(),
+      };
+    }
+
+    const normalized = normalizeTypingText(rawValue);
+    let body;
+    let matchedAnchor = false;
+    if (anchor && normalized.startsWith(anchor)) {
+      body = normalized.slice(anchor.length);
+      matchedAnchor = true;
+    } else if (!anchor) {
+      body = normalized;
+      matchedAnchor = true;
+    } else if (anchor.length > 1 && anchor.startsWith(normalized)) {
+      const prevIdx = engine.getActiveIndex();
+      if (engine.getCurrentWord().length > 0) {
+        const del = engine.handleDeleteWord();
+        if (del.changed) touched.add(prevIdx);
+      }
+      const back = engine.handleBackspace();
+      if (back.changed) {
+        touched.add(prevIdx);
+        touched.add(engine.getActiveIndex());
+      }
+      if (back.steppedBack) {
+        const prevSpace = normalized.lastIndexOf(' ');
+        anchor = prevSpace >= 0 ? normalized.slice(0, prevSpace + 1) : '';
+        body = normalized.slice(anchor.length);
+      } else {
+        anchor = normalized;
+        body = '';
+      }
+      matchedAnchor = true;
+    } else if (
+      anchor === INPUT_SENTINEL
+      && normalized.endsWith(INPUT_SENTINEL)
+      && typeof data === 'string'
+      && !normalizeTypingText(data).endsWith(' ')
+    ) {
+      body = normalized.slice(0, -1);
+    } else {
+      body = normalized;
+    }
+
+    function syncWord(partRaw) {
+      let desired = '';
+      for (const ch of partRaw) {
+        if (PRINTABLE_ASCII_RE.test(ch)) desired += ch;
+      }
+      const curWord = engine.getCurrentWord();
+      let p = 0;
+      const limit = Math.min(curWord.length, desired.length);
+      while (p < limit && curWord[p] === desired[p]) p += 1;
+
+      const idx = engine.getActiveIndex();
+      for (let k = curWord.length; k > p; k -= 1) {
+        const res = engine.handleBackspace();
+        if (res.changed) touched.add(idx);
+      }
+      for (let k = p; k < desired.length; k += 1) {
+        const res = engine.handleChar(desired[k], nowMs);
+        if (res.accepted) touched.add(idx);
+        if (res.error) hadError = true;
+        if (res.finished) {
+          finishedNow = true;
+          break;
+        }
+      }
+    }
+
+    const parts = body.split(' ');
+    syncWord(parts[0]);
+    for (let s = 1; s < parts.length && !finishedNow; s += 1) {
+      const spIdx = engine.getActiveIndex();
+      const sp = engine.handleSpace(nowMs);
+      if (sp.advanced) {
+        touched.add(spIdx);
+        touched.add(spIdx + 1);
+        if (sp.error) hadError = true;
+        if (sp.finished) {
+          finishedNow = true;
+          break;
+        }
+      }
+      if (parts[s]) syncWord(parts[s]);
+    }
+
+    let syncValue = null;
+    if (finishedNow) {
+      anchor = INPUT_SENTINEL;
+      composing = false;
+      syncValue = '';
+    } else if (inComp) {
+      if (parts.length > 1) {
+        anchor = normalized.slice(0, normalized.lastIndexOf(' ') + 1);
+      } else if (!matchedAnchor) {
+        anchor = '';
+      }
+    } else {
+      anchor = INPUT_SENTINEL;
+      const desiredVal = INPUT_SENTINEL + engine.getCurrentWord();
+      syncValue = rawValue === desiredVal ? null : desiredVal;
+    }
+
+    return { touched, hadError, finishedNow, syncValue };
+  }
+
+  function endComposition(engine, rawValue, nowMs = 0) {
+    composing = false;
+    return applyInput(engine, rawValue, { isComposing: false, nowMs });
+  }
+
+  return {
+    reset,
+    isComposing: () => composing,
+    setComposing: (flag) => { composing = Boolean(flag); },
+    applyInput,
+    endComposition,
   };
 }

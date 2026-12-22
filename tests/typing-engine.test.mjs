@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEngine, scoreRun, MAX_EXTRA_CHARS } from '../static/js/typing-engine.js';
+import fs from 'node:fs';
+import { createEngine, createInputSync, INPUT_SENTINEL, normalizeTypingText, scoreRun, MAX_EXTRA_CHARS } from '../static/js/typing-engine.js';
 
 test('starts only on first valid character and guards double-space', () => {
   const eng = createEngine(['cat', 'jump', 'soft'], 30);
@@ -171,4 +172,142 @@ test('timed 10s duel short quote auto-finishes on exact final character and scor
   // (6 + 5 + 5) = 16 chars / 5 = 3.2 words in 5s (1/12 min) -> 38.4 -> 38 WPM, 100% acc
   assert.equal(res.net_wpm, 38);
   assert.equal(res.accuracy, 100);
+});
+
+test('mobile IME composition syncs by diff without duplicating chars or mutating input mid-composition', () => {
+  // Exact screenshot 2 reproduction: target 'life', Samsung Keyboard composes 'm' -> 'me' -> 'meo' -> 'meow'
+  const eng = createEngine(['life', 'magic'], 60);
+  const sync = createInputSync();
+  assert.equal(sync.reset(eng.getCurrentWord()), ' ');
+  sync.setComposing(true);
+
+  for (const [step, raw, expected] of [
+    [1, ' m', 'm'],
+    [2, ' me', 'me'],
+    [3, ' meo', 'meo'],
+    [4, ' meow', 'meow'],
+  ]) {
+    const out = sync.applyInput(eng, raw, { isComposing: true, nowMs: step * 100 });
+    assert.equal(eng.getCurrentWord(), expected, `step ${step} must not duplicate prior composed chars`);
+    assert.equal(out.syncValue, null, 'must not overwrite inputEl.value mid-composition');
+    assert.equal(out.hadError, true);
+  }
+  assert.equal(eng.getSnapshot(500).typed[0], 'meow'); // 4 chars, 0 extra (NOT 'mmemeomeow')
+
+  // Screenshot 1 alignment check: target 'ready', typing 'meow' marks 'e' at index 1 correct (not shifted)
+  const eng2 = createEngine(['ready', 'magic'], 60);
+  const sync2 = createInputSync();
+  sync2.reset();
+  sync2.setComposing(true);
+  for (const [i, raw] of [' m', ' me', ' meo', ' meow'].entries()) {
+    sync2.applyInput(eng2, raw, { isComposing: true, nowMs: (i + 1) * 100 });
+  }
+  assert.equal(eng2.getCurrentWord(), 'meow');
+  const sub2 = eng2.getSubmission('r2');
+  assert.deepEqual(sub2.keystrokes, { correct: 1, incorrect: 3 });
+});
+
+test('mobile backspace, swipe-delete, autocorrect, composing space, and smart punctuation stay in sync', () => {
+  const eng = createEngine(['jamp', 'ready', "don't", 'cat'], 60);
+  const sync = createInputSync();
+  sync.reset();
+
+  // Type 'jamx ' (word 0 has error) via Android composing commit + space
+  sync.setComposing(true);
+  sync.applyInput(eng, ' jamx', { isComposing: true, nowMs: 100 });
+  // Space arrives while still composing (anchor tracks committed prefix without mutating DOM)
+  const spOut = sync.applyInput(eng, ' jamx r', { isComposing: true, nowMs: 200 });
+  assert.equal(spOut.syncValue, null);
+  assert.equal(eng.getActiveIndex(), 1);
+  assert.equal(eng.getCurrentWord(), 'r');
+
+  // Autocorrect mid-composition: 'r' -> 'rw' (error) -> 'rea'
+  const errOut = sync.applyInput(eng, ' jamx rw', { isComposing: true, nowMs: 250 });
+  assert.equal(errOut.hadError, true);
+  assert.equal(eng.getCurrentWord(), 'rw');
+  sync.applyInput(eng, ' jamx rea', { isComposing: true, nowMs: 300 });
+  assert.equal(eng.getCurrentWord(), 'rea');
+
+  // Composition ends (Safari/Chrome): flushes and resets input to sentinel + current word
+  const endOut = sync.endComposition(eng, ' jamx rea', 310);
+  assert.equal(endOut.syncValue, ' rea');
+  assert.equal(eng.getCurrentWord(), 'rea');
+  // Trailing duplicate input after compositionend is a no-op
+  const dupOut = sync.applyInput(eng, ' rea', { isComposing: false, nowMs: 315 });
+  assert.equal(dupOut.touched.size, 0);
+  assert.equal(dupOut.syncValue, null);
+
+  // Android backspace shrinks ' rea' -> ' re' -> ' r' -> ' ' -> '' (steps back into errored word 0 'jamx')
+  sync.applyInput(eng, ' re', { isComposing: false, nowMs: 320 });
+  assert.equal(eng.getCurrentWord(), 're');
+  // Swipe-delete clears non-empty word + sentinel without stepping back to word 0
+  const swipeOut = sync.applyInput(eng, '', { isComposing: false, nowMs: 330 });
+  assert.equal(eng.getActiveIndex(), 1);
+  assert.equal(eng.getCurrentWord(), '');
+  assert.equal(swipeOut.syncValue, ' ');
+  // Backspace on already-empty word deletes sentinel -> steps back into errored word 0 ('jamx')
+  const backOut = sync.applyInput(eng, '', { isComposing: false, nowMs: 340 });
+  assert.equal(eng.getActiveIndex(), 0);
+  assert.equal(eng.getCurrentWord(), 'jamx');
+  assert.equal(backOut.syncValue, ' jamx');
+
+  // Fix word 0 -> 'jamp ' and word 1 -> 'ready ', then test smart apostrophe + emoji on word 2 ("don't")
+  sync.applyInput(eng, ' jamp ', { isComposing: false, nowMs: 400 });
+  sync.applyInput(eng, ' ready ', { isComposing: false, nowMs: 500 });
+  assert.equal(eng.getActiveIndex(), 2);
+  const smartOut = sync.applyInput(eng, ' don\u2019t😻', { isComposing: false, nowMs: 600 });
+  assert.equal(eng.getCurrentWord(), "don't");
+  assert.equal(smartOut.hadError, false);
+  assert.equal(smartOut.syncValue, " don't");
+
+  // Displaced sentinel (cursor at 0 on ' ', user types 'c' -> 'c ' with data 'c') must NOT trigger space
+  sync.applyInput(eng, " don't ", { isComposing: false, nowMs: 700 });
+  assert.equal(eng.getActiveIndex(), 3);
+  const dispOut = sync.applyInput(eng, 'c ', { isComposing: false, data: 'c', nowMs: 800 });
+  assert.equal(eng.getActiveIndex(), 3);
+  assert.equal(eng.getCurrentWord(), 'c');
+  assert.equal(dispOut.syncValue, ' c');
+  // Finishing on exact final character while composing clears buffer cleanly
+  sync.setComposing(true);
+  const finOut = sync.applyInput(eng, ' cat', { isComposing: true, nowMs: 900 });
+  assert.equal(finOut.finishedNow, true);
+  assert.equal(finOut.syncValue, '');
+  assert.equal(eng.getSnapshot(900).status, 'finished');
+  assert.equal(normalizeTypingText('\u2018\u2019\u201C\u201D\u2013\u2014\u00A0'), "''\"\"-- ");
+  assert.equal(INPUT_SENTINEL, ' ');
+});
+
+test('mobile composing backspace across space boundary respects errored vs locked words', () => {
+  const eng = createEngine(['cat', 'dog'], 60);
+  const sync = createInputSync();
+  sync.reset();
+  sync.setComposing(true);
+  // Word 0 correct ('cat ') -> locked; backspacing past space must NOT re-type 'cat' into word 1
+  sync.applyInput(eng, ' cat ', { isComposing: true, nowMs: 100 });
+  assert.equal(eng.getActiveIndex(), 1);
+  sync.applyInput(eng, ' cat', { isComposing: true, nowMs: 150 });
+  assert.equal(eng.getActiveIndex(), 1);
+  assert.equal(eng.getCurrentWord(), '');
+
+  // Word 0 errored ('cax ') -> unlocked; backspacing past space steps back cleanly into 'cax'
+  const eng2 = createEngine(['cat', 'dog'], 60);
+  const sync2 = createInputSync();
+  sync2.reset();
+  sync2.setComposing(true);
+  sync2.applyInput(eng2, ' cax ', { isComposing: true, nowMs: 100 });
+  assert.equal(eng2.getActiveIndex(), 1);
+  sync2.applyInput(eng2, ' cax', { isComposing: true, nowMs: 150 });
+  assert.equal(eng2.getActiveIndex(), 0);
+  assert.equal(eng2.getCurrentWord(), 'cax');
+  sync2.applyInput(eng2, ' cat', { isComposing: true, nowMs: 200 });
+  assert.equal(eng2.getCurrentWord(), 'cat');
+});
+
+test('index.html and app.js wire mobile IME-safe input handling', () => {
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="typing-input"[\s\S]*?autocapitalize="none"/);
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes('createInputSync'), 'app.js must use createInputSync');
+  assert.ok(appSrc.includes('e.isComposing || e.keyCode === 229'), 'keydown must defer composing/Android 229 events to input');
+  assert.ok(appSrc.includes("addEventListener('compositionstart'") && appSrc.includes("addEventListener('compositionend'"));
 });

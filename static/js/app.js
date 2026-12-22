@@ -1,4 +1,4 @@
-import { createEngine } from './typing-engine.js';
+import { createEngine, createInputSync } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
 import { createCoffeeScene } from './coffee-scene.js';
@@ -32,6 +32,7 @@ const offlineBannerEl = document.getElementById('offline-banner');
 const offlineRetryBtn = document.getElementById('btn-offline-retry');
 
 const inputEl = document.getElementById('typing-input');
+const inputSync = createInputSync();
 const stageEl = document.getElementById('typing-stage');
 const soloTrackWrap = document.getElementById('solo-track-wrap');
 const coffeeStageWrap = document.getElementById('coffee-stage-wrap');
@@ -908,8 +909,7 @@ async function startJourneyChapter(chapterId) {
     engine = createEngine(currentRun.words, 0);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
-    inputEl.value = '';
-    inputEl.focus();
+    syncInputBuffer({ focus: true });
     view.setFocused(true);
     afterSoloRunLoaded();
   } catch (err) {
@@ -977,8 +977,7 @@ async function loadQuoteRun(len = quoteLength) {
     engine = createEngine(currentRun.words, 0);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
-    inputEl.value = '';
-    inputEl.focus();
+    syncInputBuffer({ focus: true });
     view.setFocused(true);
     afterSoloRunLoaded();
   } catch (err) {
@@ -1155,8 +1154,7 @@ async function loadSoloRun(dur = durationSecs) {
     engine = createEngine(currentRun.words, currentRun.duration_secs);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
-    inputEl.value = '';
-    inputEl.focus();
+    syncInputBuffer({ focus: true });
     view.setFocused(true);
     afterSoloRunLoaded();
     prefetchRun(dur);
@@ -1188,7 +1186,7 @@ const typingHost = {
     view.renderWords(words);
     view.updateHud(engine.getSnapshot(performance.now()));
     view.setFocused(true);
-    inputEl.value = '';
+    syncInputBuffer();
     syncStealthLock();
   },
   startBattleTyping(callbacks) {
@@ -1199,8 +1197,7 @@ const typingHost = {
     const now = performance.now();
     engine.startNow(now);
     view.updateHud(engine.getSnapshot(now));
-    inputEl.value = '';
-    inputEl.focus();
+    syncInputBuffer({ focus: true });
     view.setFocused(true);
     startTickLoop();
   },
@@ -1554,8 +1551,34 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   }
 }
 
+function setInputValueAndCaret(val) {
+  if (inputEl.value !== val) inputEl.value = val;
+  if (document.activeElement === inputEl && inputEl.setSelectionRange) {
+    inputEl.setSelectionRange(val.length, val.length);
+  }
+}
+
+function syncInputBuffer({ focus = false } = {}) {
+  const val = inputSync.reset(engine ? engine.getCurrentWord() : '');
+  setInputValueAndCaret(val);
+  if (focus) {
+    inputEl.focus();
+    if (inputEl.setSelectionRange) inputEl.setSelectionRange(val.length, val.length);
+  }
+}
+
+function applySyncedInput(out) {
+  if (out.syncValue !== null) {
+    setInputValueAndCaret(out.syncValue);
+  }
+  if (out.touched.size > 0 || out.hadError || out.finishedNow) {
+    handleAfterMutation(out.touched, out.hadError, out.finishedNow);
+  }
+}
+
 inputEl.addEventListener('keydown', (e) => {
   if (!isInputAllowed()) return;
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.metaKey && e.key !== 'Backspace') return;
 
   if (e.key === 'Backspace') {
@@ -1564,6 +1587,7 @@ inputEl.addEventListener('keydown', (e) => {
     const res = (e.altKey || e.ctrlKey || e.metaKey)
       ? engine.handleDeleteWord()
       : engine.handleBackspace();
+    syncInputBuffer();
     if (res.changed) {
       const nextIdx = engine.getActiveIndex();
       handleAfterMutation([prevIdx, nextIdx], false);
@@ -1576,56 +1600,54 @@ inputEl.addEventListener('keydown', (e) => {
     const prevIdx = engine.getActiveIndex();
     const res = engine.handleSpace(performance.now());
     if (res.advanced) {
+      if (res.finished) {
+        inputSync.reset();
+        setInputValueAndCaret('');
+      } else {
+        syncInputBuffer();
+      }
       handleAfterMutation([prevIdx, prevIdx + 1], res.error, res.finished);
+    } else {
+      syncInputBuffer();
     }
   }
 });
 
-inputEl.addEventListener('input', () => {
+inputEl.addEventListener('compositionstart', () => {
+  if (!isInputAllowed()) return;
+  inputSync.setComposing(true);
+});
+
+inputEl.addEventListener('compositionend', () => {
   if (!isInputAllowed()) {
+    inputSync.reset();
     inputEl.value = '';
     return;
   }
-  const text = inputEl.value;
-  inputEl.value = '';
-  if (!text) return;
-
-  const now = performance.now();
-  const touched = new Set();
-  let hadError = false;
-  let finishedNow = false;
-
-  for (const ch of text) {
-    const curIdx = engine.getActiveIndex();
-    if (ch === ' ') {
-      const res = engine.handleSpace(now);
-      if (res.advanced) {
-        touched.add(curIdx);
-        touched.add(curIdx + 1);
-        if (res.error) hadError = true;
-        if (res.finished) {
-          finishedNow = true;
-          break;
-        }
-      }
-    } else {
-      const res = engine.handleChar(ch, now);
-      if (res.accepted) touched.add(curIdx);
-      if (res.error) hadError = true;
-      if (res.finished) {
-        finishedNow = true;
-        break;
-      }
-    }
-  }
-
-  if (touched.size > 0 || hadError) {
-    handleAfterMutation(touched, hadError, finishedNow);
-  }
+  applySyncedInput(inputSync.endComposition(engine, inputEl.value, performance.now()));
 });
 
-inputEl.addEventListener('focus', () => view.setFocused(true));
+inputEl.addEventListener('input', (e) => {
+  if (!isInputAllowed()) {
+    inputSync.reset();
+    inputEl.value = '';
+    return;
+  }
+  applySyncedInput(inputSync.applyInput(engine, inputEl.value, {
+    isComposing: Boolean(e.isComposing),
+    data: e.data ?? null,
+    nowMs: performance.now(),
+  }));
+});
+
+inputEl.addEventListener('focus', () => {
+  view.setFocused(true);
+  if (!inputSync.isComposing() && isInputAllowed()) {
+    syncInputBuffer();
+  }
+});
 inputEl.addEventListener('blur', () => {
+  inputSync.setComposing(false);
   bongoCat.reset();
   coffeeScene.reset();
   if (isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
