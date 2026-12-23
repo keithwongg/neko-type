@@ -19,21 +19,27 @@ test('buildVisitActors keys duplicate host and visitor cats distinctly with expl
     key: 'host:mochi',
     catId: 'mochi',
     outfit: { hat_id: 'beanie', necklace_id: null },
+    friendship: false,
+    auraMode: null,
     isVisitor: false,
   });
   assert.deepEqual(both[1], {
     key: 'visitor:mochi',
     catId: 'mochi',
     outfit: { hat_id: null, necklace_id: 'bowtie' },
+    friendship: null,
+    auraMode: undefined,
     isVisitor: true,
   });
 
-  const hostOnly = buildVisitActors([{ cat_id: 'sesame' }], null);
+  const hostOnly = buildVisitActors([{ cat_id: 'sesame', runs: 105, aura_mode: 'friendship' }], null);
   assert.equal(hostOnly.length, 1);
   assert.deepEqual(hostOnly[0], {
     key: 'host:sesame',
     catId: 'sesame',
     outfit: { hat_id: null, necklace_id: null },
+    friendship: true,
+    auraMode: 'friendship',
     isVisitor: false,
   });
 });

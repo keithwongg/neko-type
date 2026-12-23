@@ -40,6 +40,8 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const kpiAvgEl = document.getElementById('cat-kpi-avg');
   const kpiBestEl = document.getElementById('cat-kpi-best');
   const kpiAccEl = document.getElementById('cat-kpi-acc');
+  const auraSectionEl = document.getElementById('cat-aura-section');
+  const auraGridEl = document.getElementById('cat-aura-grid');
   const hatsGridEl = document.getElementById('cat-hats-grid');
   const necklacesGridEl = document.getElementById('cat-necklaces-grid');
 
@@ -145,15 +147,17 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     }
   }
 
-  async function saveOutfit(catId, hatId, necklaceId, _nested = false) {
+  async function saveOutfit(catId, hatId, necklaceId, _nested = false, auraMode = undefined) {
     if (!_nested && wardrobeBusy) return;
     if (!_nested) wardrobeBusy = true;
     showError('');
     try {
+      const payload = { cat_id: catId, hat_id: hatId, necklace_id: necklaceId };
+      if (auraMode) payload.aura_mode = auraMode;
       const { res, data } = await fetchJson('/api/cats/outfit', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cat_id: catId, hat_id: hatId, necklace_id: necklaceId }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(data.error || 'could not update outfit');
       await onProfileRefresh();
@@ -259,6 +263,66 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     }
   }
 
+  function renderAuraGrid(ownedCat, cat, runs) {
+    if (!auraSectionEl || !auraGridEl) return;
+    const hasFriendship = runs >= 100 || (ownedCat.friendship_bonus_pct || 0) >= 1;
+    auraSectionEl.hidden = !hasFriendship;
+    if (!hasFriendship) {
+      auraGridEl.replaceChildren();
+      return;
+    }
+    const hasRarityAura = cat.rarity === 'legendary' || cat.rarity === 'god' || cat.rarity === 'event';
+    const activeMode = ownedCat.aura_mode || (hasRarityAura ? 'default' : 'friendship');
+    const options = hasRarityAura
+      ? [
+        { id: 'default', label: 'Default', sub: cat.rarity === 'legendary' ? 'gold glow' : cat.rarity === 'god' ? 'rainbow glow' : 'chrome glow' },
+        { id: 'friendship', label: 'Friendship', sub: 'pink aura' },
+        { id: 'mixed', label: 'Mixed', sub: 'friendship + default' },
+      ]
+      : [
+        { id: 'default', label: 'Default', sub: 'no aura' },
+        { id: 'friendship', label: 'Friendship', sub: 'pink aura' },
+      ];
+
+    auraGridEl.replaceChildren();
+    const outfit = { hat_id: ownedCat.hat_id || null, necklace_id: ownedCat.necklace_id || null };
+    for (const opt of options) {
+      const isActive = activeMode === opt.id;
+      const card = document.createElement('div');
+      card.className = `acc-card aura-option-card${isActive ? ' is-worn' : ''}`;
+      card.dataset.auraOption = opt.id;
+
+      const cv = document.createElement('canvas');
+      cv.className = 'cat-preview-canvas aura-preview-canvas';
+      renderCatPreview(cv, cat, outfit, { friendship: true, auraMode: opt.id });
+
+      const nm = document.createElement('span');
+      nm.className = 'dex-name';
+      nm.textContent = opt.label;
+
+      const sub = document.createElement('span');
+      sub.className = 'dex-sub';
+      sub.textContent = opt.sub;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (isActive) {
+        btn.className = 'btn-dex-equipped';
+        btn.textContent = 'active';
+        btn.disabled = true;
+      } else {
+        btn.className = 'btn-dex-equip';
+        btn.textContent = 'use';
+        btn.addEventListener('click', () => {
+          saveOutfit(ownedCat.cat_id, ownedCat.hat_id, ownedCat.necklace_id, false, opt.id);
+        });
+      }
+
+      card.append(cv, nm, sub, btn);
+      auraGridEl.appendChild(card);
+    }
+  }
+
   function renderDetail() {
     if (!catalog || !profile || !selectedCatId) return;
     const owned = ownedEntry(selectedCatId);
@@ -274,14 +338,17 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     detailRarityEl.className = `rarity-pill rarity-${cat.rarity}`;
     detailRarityEl.textContent = cat.rarity;
     if (detailStageEl) detailStageEl.className = `cat-detail-stage rarity-${cat.rarity}`;
-    applyCatGlow(detailCanvas, cat);
+    const friendPct = owned.friendship_bonus_pct || 0;
+    const runs = owned.runs ?? st.runs ?? 0;
+    applyCatGlow(detailCanvas, cat, {
+      friendship: runs >= 100 || friendPct >= 1,
+      auraMode: owned.aura_mode ?? null,
+    });
     detailEquipBtn.textContent = isActive ? '✓ active cat' : 'equip as active cat';
     detailEquipBtn.disabled = isActive;
 
     detailNameEl.textContent = cat.name;
-    const friendPct = owned.friendship_bonus_pct || 0;
     const totalBonus = cat.house_bonus_pct + friendPct;
-    const runs = owned.runs ?? st.runs ?? 0;
     const toNext = 100 - (runs % 100);
     const friendMeta = friendPct > 0
       ? ` (+${friendPct}% friendship · ${toNext} to next)`
@@ -294,6 +361,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     kpiBestEl.textContent = String(st.best_wpm);
     kpiAccEl.textContent = `${st.avg_accuracy.toFixed(1)}%`;
 
+    renderAuraGrid(owned, cat, runs);
     const accs = catalog.accessories || [];
     renderSlotGrid(hatsGridEl, 'hat', accs.filter((a) => a.slot === 'hat'), owned);
     renderSlotGrid(necklacesGridEl, 'necklace', accs.filter((a) => a.slot === 'necklace'), owned);

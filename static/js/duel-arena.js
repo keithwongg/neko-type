@@ -179,7 +179,7 @@ function drawDojoBackdrop(ctx, animTime) {
   ctx.fillRect(Math.floor(W / 2) - 1, 84, 2, 30);
 }
 
-function drawScaledCat(ctx, { pose, frame, cat, x, y, flipX, outfit, hitTint = null }) {
+function drawScaledCat(ctx, { pose, frame, cat, x, y, flipX, outfit, hitTint = null, friendship = null }) {
   if (hitTint === 'blink') {
     // Classic retro arcade hit-invulnerability blink frame + crisp impact ring
     ctx.save();
@@ -187,7 +187,7 @@ function drawScaledCat(ctx, { pose, frame, cat, x, y, flipX, outfit, hitTint = n
     ctx.imageSmoothingEnabled = false;
     ctx.translate(Math.round(x), Math.round(y));
     ctx.scale(CAT_SCALE, CAT_SCALE);
-    drawCat(ctx, { pose, frame, cat, x: 0, y: 0, flipX, outfit });
+    drawCat(ctx, { pose, frame, cat, x: 0, y: 0, flipX, outfit, friendship });
     ctx.restore();
     return;
   }
@@ -195,7 +195,7 @@ function drawScaledCat(ctx, { pose, frame, cat, x, y, flipX, outfit, hitTint = n
   ctx.imageSmoothingEnabled = false;
   ctx.translate(Math.round(x), Math.round(y));
   ctx.scale(CAT_SCALE, CAT_SCALE);
-  drawCat(ctx, { pose, frame, cat, x: 0, y: 0, flipX, outfit });
+  drawCat(ctx, { pose, frame, cat, x: 0, y: 0, flipX, outfit, friendship });
   ctx.restore();
 }
 
@@ -380,6 +380,7 @@ export function drawDuelFrame(ctx, state) {
     animTime = 0,
     left = null,
     right = null,
+    lIsYou = false,
     racing = false,
     leftBounce = 0,
     leftProgress = 0,
@@ -786,6 +787,7 @@ export function drawDuelFrame(ctx, state) {
       y: ghost.y,
       flipX: !ghost.isLeft,
       outfit: {},
+      friendship: false,
     });
     ctx.restore();
   }
@@ -811,6 +813,7 @@ export function drawDuelFrame(ctx, state) {
       flipX: false,
       outfit: { hat_id: left.hat_id || null, necklace_id: left.necklace_id || null },
       hitTint: lFlash,
+      friendship: lIsYou ? null : false,
     });
     if (!lKo) {
       drawWeapon(ctx, left.weapon || 'sword', {
@@ -841,6 +844,7 @@ export function drawDuelFrame(ctx, state) {
       flipX: true,
       outfit: { hat_id: right.hat_id || null, necklace_id: right.necklace_id || null },
       hitTint: rFlash,
+      friendship: false,
     });
     if (!rKo) {
       drawWeapon(ctx, right.weapon || 'sword', {
@@ -1324,6 +1328,7 @@ export function createDuelArena(canvas, hud = {}) {
       animTime,
       left: leftFighter,
       right: rightFighter,
+      lIsYou,
       racing,
       leftBounce: localBounce,
       leftProgress: lProg,

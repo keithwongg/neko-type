@@ -273,7 +273,7 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     const cv = document.createElement('canvas');
     cv.className = 'standing-cat-canvas';
     cv.setAttribute('aria-hidden', 'true');
-    renderCatPreview(cv, catId, { hat_id: hatId || null, necklace_id: necklaceId || null });
+    renderCatPreview(cv, catId, { hat_id: hatId || null, necklace_id: necklaceId || null }, { friendship: false });
 
     const textWrap = document.createElement('div');
     textWrap.className = 'social-name-col';
@@ -683,7 +683,13 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     if (!visitData) return;
     const tierDef = catalog?.house_tiers?.find((t) => t.tier === visitData.house_tier) ?? { name: 'Cozy Studio' };
     const f = visitData.friend;
-    renderCatPreview(visitHostCatEl, f.active_cat_id, { hat_id: f.hat_id || null, necklace_id: f.necklace_id || null });
+    const activeHostCat = (visitData.cats || []).find((c) => c.cat_id === f.active_cat_id);
+    renderCatPreview(
+      visitHostCatEl,
+      f.active_cat_id,
+      { hat_id: f.hat_id || null, necklace_id: f.necklace_id || null },
+      { friendship: (activeHostCat?.runs || 0) >= 100, auraMode: activeHostCat?.aura_mode ?? null },
+    );
     visitTitleEl.textContent = `${f.nickname}'s ${tierDef.name}`;
     const cnt = visitData.cats.length;
     visitMetaEl.textContent = `#${f.tag} · ${cnt} cat${cnt === 1 ? '' : 's'} inside · your cat has the orange arrow`;

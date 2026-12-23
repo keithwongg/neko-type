@@ -3,6 +3,7 @@
 
 export const SPRITE_W = 16;
 export const SPRITE_H = 12;
+export const FRIENDSHIP_AURA_MIN_RUNS = 100;
 
 export const RARITY_RANK = { event: 5, god: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
 
@@ -199,6 +200,8 @@ const POSES = {
 const spriteCache = new Map();
 const bongoCache = new Map();
 const outfitMap = new Map();
+const bondedCatIds = new Set();
+const auraModeMap = new Map();
 
 export function hydrateCatalogCats(cats) {
   if (!Array.isArray(cats) || cats.length === 0) return;
@@ -207,15 +210,30 @@ export function hydrateCatalogCats(cats) {
   bongoCache.clear();
 }
 
+export function isCatFriendshipBonded(catOrId) {
+  const id = typeof catOrId === 'string' ? catOrId : catOrId?.id;
+  return Boolean(id && bondedCatIds.has(id));
+}
+
 export function hydrateProfileOutfits(ownedCats) {
   if (!Array.isArray(ownedCats)) return;
   const next = new Map();
+  const nextBonded = new Set();
+  const nextAura = new Map();
   for (const c of ownedCats) {
     if (c.hat_id || c.necklace_id) {
       next.set(c.cat_id, { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null });
     }
+    if ((c.runs || 0) >= FRIENDSHIP_AURA_MIN_RUNS || (c.friendship_bonus_pct || 0) >= 1) {
+      nextBonded.add(c.cat_id);
+    }
+    if (c.aura_mode === 'default' || c.aura_mode === 'friendship' || c.aura_mode === 'mixed') {
+      nextAura.set(c.cat_id, c.aura_mode);
+    }
   }
-  let changed = next.size !== outfitMap.size;
+  let changed = next.size !== outfitMap.size
+    || nextBonded.size !== bondedCatIds.size
+    || nextAura.size !== auraModeMap.size;
   if (!changed) {
     for (const [id, o] of next) {
       const prev = outfitMap.get(id);
@@ -225,9 +243,29 @@ export function hydrateProfileOutfits(ownedCats) {
       }
     }
   }
+  if (!changed) {
+    for (const id of nextBonded) {
+      if (!bondedCatIds.has(id)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) {
+    for (const [id, mode] of nextAura) {
+      if (auraModeMap.get(id) !== mode) {
+        changed = true;
+        break;
+      }
+    }
+  }
   if (!changed) return;
   outfitMap.clear();
   for (const [id, o] of next) outfitMap.set(id, o);
+  bondedCatIds.clear();
+  for (const id of nextBonded) bondedCatIds.add(id);
+  auraModeMap.clear();
+  for (const [id, mode] of nextAura) auraModeMap.set(id, mode);
   bongoCache.clear();
 }
 
@@ -562,13 +600,40 @@ export function poseFrameCount(pose) {
   return (POSES[pose] ?? POSES.idle).length;
 }
 
-export function getCatGlowColor(cat, hueOffset = 0) {
-  if (!cat) return null;
-  if (cat.rarity === 'legendary') return 'rgba(245, 184, 46, 0.95)';
-  if (cat.rarity === 'god' || cat.rarity === 'event') {
+function resolveFriendshipFlag(cat, friendship) {
+  if (!cat) return false;
+  if (friendship !== null && friendship !== undefined) return Boolean(friendship);
+  return bondedCatIds.has(cat.id);
+}
+
+export function resolveCatAura(cat, { friendship = null, auraMode = undefined } = {}) {
+  if (!cat) return { rarityGlow: null, pinkGlow: false };
+  const baseRarity = (cat.rarity === 'legendary' || cat.rarity === 'god' || cat.rarity === 'event')
+    ? cat.rarity
+    : null;
+  const hasBond = resolveFriendshipFlag(cat, friendship);
+  if (!hasBond) return { rarityGlow: baseRarity, pinkGlow: false };
+
+  const mode = auraMode !== undefined
+    ? auraMode
+    : (friendship === null || friendship === undefined ? (auraModeMap.get(cat.id) ?? null) : null);
+
+  if (mode === 'default') return { rarityGlow: baseRarity, pinkGlow: false };
+  if (mode === 'friendship') return { rarityGlow: null, pinkGlow: true };
+  if (mode === 'mixed') return { rarityGlow: baseRarity, pinkGlow: true };
+  // Uncustomized default: keep rarity aura clean for Legendary/God/Event; auto-enable pink on Common/Rare/Epic
+  return baseRarity
+    ? { rarityGlow: baseRarity, pinkGlow: false }
+    : { rarityGlow: null, pinkGlow: true };
+}
+
+function getRarityGlowColor(rarity, hueOffset = 0) {
+  if (!rarity) return null;
+  if (rarity === 'legendary') return 'rgba(245, 184, 46, 0.95)';
+  if (rarity === 'god' || rarity === 'event') {
     const reduced = Boolean(globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
     const now = globalThis.performance?.now?.() ?? 0;
-    const isEvent = cat.rarity === 'event';
+    const isEvent = rarity === 'event';
     const base = reduced ? (isEvent ? 195 : 320) : (now * (isEvent ? 0.09 : 0.15)) % 360;
     return isEvent
       ? `hsl(${((base + hueOffset) % 360).toFixed(1)} 85% 78%)`
@@ -577,19 +642,33 @@ export function getCatGlowColor(cat, hueOffset = 0) {
   return null;
 }
 
-export function applyCatGlow(canvas, cat) {
-  if (!canvas?.classList) return;
-  canvas.classList.toggle('cat-glow-legendary', cat?.rarity === 'legendary');
-  canvas.classList.toggle('cat-glow-god', cat?.rarity === 'god');
-  canvas.classList.toggle('cat-glow-event', cat?.rarity === 'event');
+export function getCatGlowColor(cat, hueOffset = 0, opts = {}) {
+  if (!cat) return null;
+  const { rarityGlow, pinkGlow } = resolveCatAura(cat, opts);
+  const rarityColor = getRarityGlowColor(rarityGlow, hueOffset);
+  if (rarityColor) return rarityColor;
+  if (pinkGlow) {
+    return hueOffset ? 'rgba(255, 158, 208, 0.9)' : 'rgba(255, 102, 172, 0.95)';
+  }
+  return null;
 }
 
-export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false, outfit = null, glow = true }) {
+export function applyCatGlow(canvas, cat, opts = {}) {
+  if (!canvas?.classList) return;
+  const { rarityGlow, pinkGlow } = resolveCatAura(cat, opts);
+  canvas.classList.toggle('cat-glow-legendary', rarityGlow === 'legendary');
+  canvas.classList.toggle('cat-glow-god', rarityGlow === 'god');
+  canvas.classList.toggle('cat-glow-event', rarityGlow === 'event');
+  canvas.classList.toggle('cat-glow-friendship', pinkGlow);
+}
+
+export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 0, y = 0, flipX = false, outfit = null, glow = true, friendship = null, auraMode = undefined }) {
   const sprite = getOffscreenSprite(pose, frame, cat, outfit);
   const dx = Math.round(x);
   const dy = Math.round(y);
-  const glowColor = glow ? getCatGlowColor(cat) : null;
-  if (!flipX && !glowColor) {
+  const { rarityGlow, pinkGlow } = glow ? resolveCatAura(cat, { friendship, auraMode }) : { rarityGlow: null, pinkGlow: false };
+  const rarityColor = getRarityGlowColor(rarityGlow);
+  if (!flipX && !rarityColor && !pinkGlow) {
     ctx.drawImage(sprite, dx, dy);
     return;
   }
@@ -600,26 +679,44 @@ export function drawCat(ctx, { pose = 'idle', frame = 0, cat = STARTER_CAT, x = 
   } else {
     ctx.translate(dx, dy);
   }
-  if (glowColor) {
-    const outerOffset = cat.rarity === 'god' ? 140 : cat.rarity === 'event' ? 160 : 0;
-    ctx.shadowColor = outerOffset ? getCatGlowColor(cat, outerOffset) : glowColor;
+  if (rarityColor && pinkGlow) {
+    // Mixed aura: soft pink outer friendship halo + crisp inner rarity core
+    ctx.shadowColor = 'rgba(255, 102, 172, 0.92)';
+    ctx.shadowBlur = 11;
+    ctx.drawImage(sprite, 0, 0);
+    const outerOffset = rarityGlow === 'god' ? 140 : rarityGlow === 'event' ? 160 : 0;
+    ctx.shadowColor = outerOffset ? getRarityGlowColor(rarityGlow, outerOffset) : rarityColor;
+    ctx.shadowBlur = 5;
+    ctx.drawImage(sprite, 0, 0);
+    ctx.shadowColor = rarityColor;
+    ctx.shadowBlur = 2.5;
+  } else if (rarityColor) {
+    const outerOffset = rarityGlow === 'god' ? 140 : rarityGlow === 'event' ? 160 : 0;
+    ctx.shadowColor = outerOffset ? getRarityGlowColor(rarityGlow, outerOffset) : rarityColor;
     ctx.shadowBlur = 8;
     ctx.drawImage(sprite, 0, 0);
-    ctx.shadowColor = glowColor;
+    ctx.shadowColor = rarityColor;
     ctx.shadowBlur = 3;
+  } else if (pinkGlow) {
+    // Pure sakura-pink friendship aura
+    ctx.shadowColor = 'rgba(255, 158, 208, 0.9)';
+    ctx.shadowBlur = 9;
+    ctx.drawImage(sprite, 0, 0);
+    ctx.shadowColor = 'rgba(255, 102, 172, 0.95)';
+    ctx.shadowBlur = 3.5;
   }
   ctx.drawImage(sprite, 0, 0);
   ctx.restore();
 }
 
-export function renderCatPreview(canvas, catOrId, outfit = null) {
+export function renderCatPreview(canvas, catOrId, outfit = null, opts = {}) {
   const cat = typeof catOrId === 'string' ? getCat(catOrId) : catOrId;
   canvas.width = SPRITE_W;
   canvas.height = SPRITE_H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
-  applyCatGlow(canvas, cat);
+  applyCatGlow(canvas, cat, opts);
   drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 1, flipX: false, outfit, glow: false });
 }
 

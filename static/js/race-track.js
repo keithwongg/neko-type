@@ -841,6 +841,7 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
         y: catY,
         flipX: false,
         outfit: { hat_id: r.hat_id, necklace_id: r.necklace_id },
+        friendship: isYou ? null : false,
       });
 
       if (isYou && localStumbleMs > 0) {

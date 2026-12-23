@@ -383,7 +383,7 @@ export function renderCardArt(canvas, kind, catId = 'mochi') {
     drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 0, flipX: false });
     ctx.restore();
     ctx.save(); ctx.translate(106, 24); ctx.scale(2, 2);
-    drawCat(ctx, { pose: 'idle', frame: 1, cat: getCat(cat.id === 'matcha' ? 'mochi' : 'matcha'), x: 0, y: 0, flipX: true });
+    drawCat(ctx, { pose: 'idle', frame: 1, cat: getCat(cat.id === 'matcha' ? 'mochi' : 'matcha'), x: 0, y: 0, flipX: true, friendship: false });
     ctx.restore();
     drawSparkle(ctx, 18, 12, '#ffd166', false);
     drawSparkle(ctx, 140, 12, '#ff9ebb', false);
@@ -566,7 +566,7 @@ export function renderCardArt(canvas, kind, catId = 'mochi') {
     drawCat(ctx, { pose: 'sprint', frame: 0, cat, x: 0, y: 0, flipX: false });
     ctx.restore();
     ctx.save(); ctx.translate(hw + 42, 26); ctx.scale(2, 2);
-    drawCat(ctx, { pose: 'sprint', frame: 1, cat: getCat('sora'), x: 0, y: 0, flipX: true });
+    drawCat(ctx, { pose: 'sprint', frame: 1, cat: getCat('sora'), x: 0, y: 0, flipX: true, friendship: false });
     ctx.restore();
     ctx.fillStyle = '#3b2b20';
     ctx.fillRect(hw - 1, 0, 2, CARD_H);
@@ -648,7 +648,7 @@ export function renderCardArt(canvas, kind, catId = 'mochi') {
   ctx.save();
   ctx.translate(82, 30);
   ctx.scale(2, 2);
-  drawCat(ctx, { pose: 'idle', frame: 1, cat: getCat('matcha'), x: 0, y: 0, flipX: true });
+  drawCat(ctx, { pose: 'idle', frame: 1, cat: getCat('matcha'), x: 0, y: 0, flipX: true, friendship: false });
   ctx.restore();
   drawSparkle(ctx, 134, 16, '#f59e0b', true);
 }

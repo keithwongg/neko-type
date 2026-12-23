@@ -232,7 +232,7 @@ function drawCoffeeScene(ctx, { leftCat, rightCat, leftOutfit = null, rightOutfi
   ctx.save();
   ctx.translate(rightX, rightY);
   ctx.scale(2, 2);
-  drawCat(ctx, { pose: 'idle', frame: talking ? ((talkBeat + 1) % 2) : idleFrame, cat: rightCat, x: 0, y: 0, flipX: true, outfit: rightOutfit });
+  drawCat(ctx, { pose: 'idle', frame: talking ? ((talkBeat + 1) % 2) : idleFrame, cat: rightCat, x: 0, y: 0, flipX: true, outfit: rightOutfit, friendship: false });
   ctx.restore();
   if (speakerRight && mouthOpen) {
     ctx.fillStyle = '#2b1e16';

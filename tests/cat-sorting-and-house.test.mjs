@@ -495,3 +495,151 @@ test('Christmas event decor renders in Event Decor sections, enforces 2-square r
   assert.equal(stage.getActors()[0].state, 'sit');
   assert.equal(stage.getActors()[0].rideKey, null);
 });
+
+test('cats with 100+ tests support customizable Default / Friendship / Mixed auras in wardrobe and respect friend visit settings', async () => {
+  const posted = [];
+  const env = installMockEnv();
+  globalThis.fetch = async (url, opts) => {
+    if (url === '/api/cats/stats') return { ok: true, json: async () => ({}) };
+    if (url === '/api/cats/outfit') {
+      posted.push(JSON.parse(opts.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  const {
+    FRIENDSHIP_AURA_MIN_RUNS,
+    hydrateCatalogCats,
+    hydrateProfileOutfits,
+    isCatFriendshipBonded,
+    applyCatGlow,
+    drawCat,
+    getCat,
+  } = await import('../static/js/cat-sprites.js');
+  const { buildVisitActors } = await import('../static/js/house.js');
+  const { createCatsController } = await import('../static/js/cats.js');
+
+  assert.equal(FRIENDSHIP_AURA_MIN_RUNS, 100);
+  hydrateCatalogCats(SAMPLE_CATS);
+  hydrateProfileOutfits([
+    { cat_id: 'mochi', runs: 125, friendship_bonus_pct: 1, hat_id: null, necklace_id: null, aura_mode: null },
+    { cat_id: 'sora', runs: 140, friendship_bonus_pct: 1, hat_id: null, necklace_id: null, aura_mode: null },
+    { cat_id: 'prismatic', runs: 100, friendship_bonus_pct: 1, hat_id: null, necklace_id: null, aura_mode: 'friendship' },
+    { cat_id: 'santa', runs: 105, friendship_bonus_pct: 1, hat_id: null, necklace_id: null, aura_mode: 'mixed' },
+    { cat_id: 'tux', runs: 99, friendship_bonus_pct: 0, hat_id: null, necklace_id: null, aura_mode: null },
+  ]);
+
+  assert.equal(isCatFriendshipBonded('mochi'), true);
+  assert.equal(isCatFriendshipBonded('sora'), true);
+  assert.equal(isCatFriendshipBonded('prismatic'), true);
+  assert.equal(isCatFriendshipBonded('santa'), true);
+  assert.equal(isCatFriendshipBonded('tux'), false);
+
+  // Common 100+ auto-enables pure pink; Legendary 100+ stays clean gold by default (not auto-merged!)
+  const cvMochi = globalThis.document.createElement('canvas');
+  applyCatGlow(cvMochi, getCat('mochi'));
+  assert.equal(cvMochi.classList.contains('cat-glow-friendship'), true);
+  assert.equal(cvMochi.classList.contains('cat-glow-legendary'), false);
+  applyCatGlow(cvMochi, getCat('mochi'), { auraMode: 'default' });
+  assert.equal(cvMochi.classList.contains('cat-glow-friendship'), false);
+
+  const cvTux = globalThis.document.createElement('canvas');
+  applyCatGlow(cvTux, getCat('tux'));
+  assert.equal(cvTux.classList.contains('cat-glow-friendship'), false);
+
+  const cvSora = globalThis.document.createElement('canvas');
+  applyCatGlow(cvSora, getCat('sora'));
+  assert.equal(cvSora.classList.contains('cat-glow-legendary'), true);
+  assert.equal(cvSora.classList.contains('cat-glow-friendship'), false, 'Legendary 100+ must NOT auto-merge unless user picks mixed');
+
+  // God cat set to 'friendship' shows pure pink; Event cat set to 'mixed' blends chrome + pink
+  const cvGod = globalThis.document.createElement('canvas');
+  applyCatGlow(cvGod, getCat('prismatic'));
+  assert.equal(cvGod.classList.contains('cat-glow-god'), false);
+  assert.equal(cvGod.classList.contains('cat-glow-friendship'), true);
+
+  const cvSanta = globalThis.document.createElement('canvas');
+  applyCatGlow(cvSanta, getCat('santa'));
+  assert.equal(cvSanta.classList.contains('cat-glow-event'), true);
+  assert.equal(cvSanta.classList.contains('cat-glow-friendship'), true);
+
+  // Explicit override prevents local bond from leaking to NPC/other player cats
+  applyCatGlow(cvMochi, getCat('mochi'), { friendship: false });
+  assert.equal(cvMochi.classList.contains('cat-glow-friendship'), false);
+
+  // Canvas drawCat respects default / friendship / mixed cleanly
+  const captureShadows = (cat, opts = {}) => {
+    const shadows = [];
+    const ctx = {
+      shadowColor: '',
+      shadowBlur: 0,
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      drawImage() {
+        if (this.shadowColor) shadows.push({ color: this.shadowColor, blur: this.shadowBlur });
+      },
+    };
+    drawCat(ctx, { pose: 'idle', frame: 0, cat, x: 0, y: 0, ...opts });
+    return shadows;
+  };
+  assert.ok(captureShadows(getCat('mochi')).some((s) => s.color.includes('255, 102, 172')));
+  const soraDefault = captureShadows(getCat('sora'));
+  assert.ok(soraDefault.some((s) => s.color.includes('245, 184, 46')) && !soraDefault.some((s) => s.color.includes('255, 102, 172')));
+  const soraMixed = captureShadows(getCat('sora'), { auraMode: 'mixed' });
+  assert.ok(soraMixed.some((s) => s.color.includes('255, 102, 172')) && soraMixed.some((s) => s.color.includes('245, 184, 46')));
+  const soraPink = captureShadows(getCat('sora'), { auraMode: 'friendship' });
+  assert.ok(soraPink.some((s) => s.color.includes('255, 102, 172')) && !soraPink.some((s) => s.color.includes('245, 184, 46')));
+  assert.equal(captureShadows(getCat('mochi'), { friendship: false }).length, 0);
+
+  // Wardrobe detail view: Aura section above Hats hides under 100 runs, shows 2 options on Common 100+, 3 options on Legendary 100+, and posts aura_mode
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('id="cat-aura-section"') > 0 && html.indexOf('id="cat-aura-section"') < html.indexOf('id="cat-hats-grid"'));
+  const catsCtrl = createCatsController({ onProfileRefresh: async () => {}, onEquipCat() {} });
+  const prof = makeProfile({
+    active_cat_id: 'mochi',
+    cats: [
+      { cat_id: 'mochi', count: 1, in_house: true, hat_id: null, necklace_id: null, aura_mode: null, runs: 125, friendship_bonus_pct: 1 },
+      { cat_id: 'sora', count: 1, in_house: true, hat_id: null, necklace_id: null, aura_mode: null, runs: 140, friendship_bonus_pct: 1 },
+      { cat_id: 'tux', count: 1, in_house: true, hat_id: null, necklace_id: null, aura_mode: null, runs: 99, friendship_bonus_pct: 0 },
+    ],
+  });
+  catsCtrl.setData(BASE_CATALOG, prof);
+  catsCtrl.show();
+  // Click Sora (index 1, Legendary 140 runs) -> Aura section visible with Default / Friendship / Mixed
+  const ownedBtns = env.getEl('cats-owned-grid').children;
+  ownedBtns[1].click();
+  assert.equal(env.getEl('cat-aura-section').hidden, false);
+  const soraOpts = env.getEl('cat-aura-grid').children;
+  assert.deepEqual(soraOpts.map((c) => c.dataset.auraOption), ['default', 'friendship', 'mixed']);
+  // Click 'use' on Mixed (index 2) -> posts aura_mode: 'mixed'
+  const mixedBtn = walk(soraOpts[2]).find((n) => n.tagName === 'BUTTON');
+  await mixedBtn.click();
+  assert.equal(posted[0]?.cat_id, 'sora');
+  assert.equal(posted[0]?.aura_mode, 'mixed');
+  // Click back -> click Tux (99 runs) -> Aura section hidden
+  env.getEl('btn-cats-back').click();
+  env.getEl('cats-owned-grid').children[2].click();
+  assert.equal(env.getEl('cat-aura-section').hidden, true);
+  // Click back -> click Mochi (Common 125 runs) -> Aura section visible with Default & Friendship
+  env.getEl('btn-cats-back').click();
+  env.getEl('cats-owned-grid').children[0].click();
+  assert.equal(env.getEl('cat-aura-section').hidden, false);
+  assert.deepEqual(env.getEl('cat-aura-grid').children.map((c) => c.dataset.auraOption), ['default', 'friendship']);
+  catsCtrl.hide();
+
+  // Visit actors preserve friend's runs & aura_mode cleanly
+  const visitActors = buildVisitActors(
+    [
+      { cat_id: 'sora', runs: 110, aura_mode: 'mixed', hat_id: null, necklace_id: null },
+      { cat_id: 'mochi', runs: 15, aura_mode: null, hat_id: null, necklace_id: null },
+    ],
+    { cat_id: 'mochi', runs: 125, aura_mode: 'friendship', hat_id: null, necklace_id: null },
+  );
+  assert.equal(visitActors.find((a) => a.key === 'host:sora')?.auraMode, 'mixed');
+  assert.equal(visitActors.find((a) => a.key === 'host:mochi')?.friendship, false);
+  assert.equal(visitActors.find((a) => a.key === 'visitor:mochi')?.auraMode, 'friendship');
+
+  hydrateProfileOutfits([]);
+});

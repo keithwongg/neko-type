@@ -72,7 +72,7 @@ export function createLeaderboardController() {
     renderCatPreview(canvas, entry.active_cat_id, {
       hat_id: entry.hat_id || null,
       necklace_id: entry.necklace_id || null,
-    });
+    }, { friendship: entry.is_you ? null : false });
     const nameWrap = document.createElement('div');
     nameWrap.className = 'lb-name-wrap';
     const nameEl = document.createElement('span');
@@ -123,7 +123,7 @@ export function createLeaderboardController() {
     const cv = document.createElement('canvas');
     cv.className = 'event-winner-cat';
     cv.setAttribute('aria-hidden', 'true');
-    renderCatPreview(cv, cat);
+    renderCatPreview(cv, cat, null, { friendship: isYou ? null : false });
 
     const info = document.createElement('div');
     info.className = 'event-winner-info';

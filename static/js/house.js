@@ -701,6 +701,8 @@ export function buildVisitActors(friendCats, visitorCat) {
     key: `host:${c.cat_id}`,
     catId: c.cat_id,
     outfit: { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null },
+    friendship: (c.runs || 0) >= 100,
+    auraMode: c.aura_mode ?? null,
     isVisitor: false,
   }));
   if (visitorCat && visitorCat.cat_id) {
@@ -708,6 +710,8 @@ export function buildVisitActors(friendCats, visitorCat) {
       key: `visitor:${visitorCat.cat_id}`,
       catId: visitorCat.cat_id,
       outfit: { hat_id: visitorCat.hat_id || null, necklace_id: visitorCat.necklace_id || null },
+      friendship: visitorCat.runs != null ? visitorCat.runs >= 100 : null,
+      auraMode: visitorCat.aura_mode !== undefined ? visitorCat.aura_mode : undefined,
       isVisitor: true,
     });
   }
@@ -788,6 +792,8 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
       if (existing) {
         existing.catId = spec.catId;
         existing.outfit = spec.outfit ?? null;
+        existing.friendship = spec.friendship ?? null;
+        existing.auraMode = spec.auraMode;
         existing.isVisitor = Boolean(spec.isVisitor);
         return existing;
       }
@@ -799,6 +805,8 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
           key: spec.key,
           catId: spec.catId,
           outfit: spec.outfit ?? null,
+          friendship: spec.friendship ?? null,
+          auraMode: spec.auraMode,
           isVisitor: Boolean(spec.isVisitor),
           x: startX,
           y: openReindeer.approachY,
@@ -818,6 +826,8 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
         key: spec.key,
         catId: spec.catId,
         outfit: spec.outfit ?? null,
+        friendship: spec.friendship ?? null,
+        auraMode: spec.auraMode,
         isVisitor: Boolean(spec.isVisitor),
         x: 50 + ((i * 57) % 260),
         y: 96 + ((i * 23) % 48),
@@ -1075,6 +1085,8 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
           y: a.y - SPRITE_H + 3,
           flipX: a.flipX,
           outfit: a.outfit,
+          friendship: a.friendship ?? null,
+          auraMode: a.auraMode,
         });
 
         if (a.isVisitor) {
@@ -1343,6 +1355,8 @@ export function createHouseController({ onProfileRefresh }) {
           key: c.cat_id,
           catId: c.cat_id,
           outfit: { hat_id: c.hat_id || null, necklace_id: c.necklace_id || null },
+          friendship: (c.runs || 0) >= 100 || (c.friendship_bonus_pct || 0) >= 1,
+          auraMode: c.aura_mode ?? null,
           isVisitor: false,
         })),
     });

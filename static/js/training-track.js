@@ -603,6 +603,7 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
         y: pos.y - SPRITE_H + 4,
         flipX: pos.flipX,
         outfit: { hat_id: r.hat_id, necklace_id: r.necklace_id },
+        friendship: isYou ? null : false,
       });
 
       // Tiny golden pointer above YOUR cat so you never lose it during overtakes

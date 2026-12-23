@@ -118,6 +118,8 @@ pub struct VisitCat {
     pub cat_id: String,
     pub hat_id: Option<String>,
     pub necklace_id: Option<String>,
+    pub aura_mode: Option<String>,
+    pub runs: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -866,18 +868,23 @@ impl Db {
             .query_row("SELECT total_runs FROM players WHERE id = ?1", params![viewer_id], |r| r.get(0))
             .map_err(|_| db_err())?;
 
+        let friend_run_counts = crate::db::cat_run_counts(&conn, friend_id);
         let mut cats_stmt = conn
             .prepare(
-                "SELECT cat_id, hat_id, necklace_id FROM player_cats
+                "SELECT cat_id, hat_id, necklace_id, aura_mode FROM player_cats
                  WHERE player_id = ?1 AND in_house = 1 ORDER BY discovered_at ASC",
             )
             .map_err(|_| db_err())?;
         let cats: Vec<VisitCat> = cats_stmt
             .query_map(params![friend_id], |r| {
+                let cat_id: String = r.get(0)?;
+                let runs = friend_run_counts.get(&cat_id).copied().unwrap_or(0);
                 Ok(VisitCat {
-                    cat_id: r.get(0)?,
+                    cat_id,
                     hat_id: r.get(1)?,
                     necklace_id: r.get(2)?,
+                    aura_mode: r.get(3)?,
+                    runs,
                 })
             })
             .map_err(|_| db_err())?
@@ -1615,6 +1622,25 @@ mod tests {
             ).unwrap();
         }
         set_points_and_runs(&db, &a, 500, 4);
+        // Log 3 valid runs on Bob's mochi so VisitCat.runs reflects per-cat run counts
+        for _ in 0..3 {
+            db.credit_run_reward(
+                &b,
+                50,
+                crate::db::RunLogInput {
+                    source: "solo",
+                    mode: None,
+                    duration_secs: 30,
+                    net_wpm: 60,
+                    raw_wpm: 60,
+                    accuracy: 98.0,
+                    laps: 1.0,
+                    cat_id: Some("mochi"),
+                },
+                crate::db::utc_days_now(),
+            )
+            .unwrap();
+        }
 
         let (st, _, v) = req_json(&app, "GET", &format!("/api/social/visit/{b}"), Some(&a_tok), None).await;
         assert_eq!(st, StatusCode::OK);
@@ -1622,6 +1648,7 @@ mod tests {
         assert_eq!(v["cats"][0]["cat_id"], "mochi");
         assert_eq!(v["cats"][0]["hat_id"], "beanie");
         assert_eq!(v["cats"][0]["necklace_id"], "bowtie");
+        assert_eq!(v["cats"][0]["runs"], 3);
         let decor: Vec<&str> = v["unowned_decor"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert!(!decor.contains(&"cushion") && !decor.contains(&"bowl"));
         assert!(decor.contains(&"plant"));

@@ -278,6 +278,7 @@ pub struct OwnedCat {
     pub in_house: bool,
     pub hat_id: Option<String>,
     pub necklace_id: Option<String>,
+    pub aura_mode: Option<String>,
     pub runs: u32,
     pub friendship_bonus_pct: u32,
 }
@@ -501,6 +502,8 @@ pub struct BackupCatRow {
     pub hat_id: Option<String>,
     #[serde(default)]
     pub necklace_id: Option<String>,
+    #[serde(default)]
+    pub aura_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -608,6 +611,7 @@ pub fn default_guest_profile() -> ProfilePayload {
         in_house: true,
         hat_id: None,
         necklace_id: None,
+        aura_mode: None,
         runs: 0,
         friendship_bonus_pct: 0,
     }];
@@ -727,6 +731,7 @@ CREATE TABLE IF NOT EXISTS player_cats (
     discovered_at INTEGER NOT NULL,
     hat_id        TEXT,
     necklace_id   TEXT,
+    aura_mode     TEXT,
     PRIMARY KEY (player_id, cat_id)
 );
 
@@ -1054,6 +1059,11 @@ impl Db {
             conn.pragma_update(None, "user_version", 5)
                 .map_err(|e| format!("sqlite user_version: {e}"))?;
         }
+        if user_version < 6 {
+            let _ = conn.execute("ALTER TABLE player_cats ADD COLUMN aura_mode TEXT", []);
+            conn.pragma_update(None, "user_version", 6)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
         Ok(())
     }
 
@@ -1276,7 +1286,7 @@ impl Db {
         };
 
         let mut cats_stmt = conn
-            .prepare("SELECT cat_id, count, in_house, hat_id, necklace_id FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
+            .prepare("SELECT cat_id, count, in_house, hat_id, necklace_id, aura_mode FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
             .map_err(|_| "db query failed")?;
         let run_counts = cat_run_counts(&conn, player_id);
         let cats: Vec<OwnedCat> = cats_stmt
@@ -1289,6 +1299,7 @@ impl Db {
                     in_house: r.get::<_, i64>(2)? != 0,
                     hat_id: r.get(3)?,
                     necklace_id: r.get(4)?,
+                    aura_mode: r.get(5)?,
                     runs,
                     friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
                 })
@@ -2217,6 +2228,7 @@ impl Db {
                     in_house: true,
                     hat_id: None,
                     necklace_id: None,
+                    aura_mode: None,
                     runs,
                     friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
                 }
@@ -2468,6 +2480,17 @@ impl Db {
         hat_id: Option<&str>,
         necklace_id: Option<&str>,
     ) -> Result<(), &'static str> {
+        self.set_cat_outfit_ex(player_id, cat_id, hat_id, necklace_id, None)
+    }
+
+    pub fn set_cat_outfit_ex(
+        &self,
+        player_id: &str,
+        cat_id: &str,
+        hat_id: Option<&str>,
+        necklace_id: Option<&str>,
+        aura_mode: Option<&str>,
+    ) -> Result<(), &'static str> {
         let mut conn = self.lock_write();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -2505,11 +2528,28 @@ impl Db {
             }
         }
 
-        tx.execute(
-            "UPDATE player_cats SET hat_id = ?1, necklace_id = ?2 WHERE player_id = ?3 AND cat_id = ?4",
-            params![hat_id, necklace_id, player_id, cat_id],
-        )
-        .map_err(|_| "db update failed")?;
+        if let Some(mode) = aura_mode {
+            if !matches!(mode, "default" | "friendship" | "mixed") {
+                return Err("invalid aura mode");
+            }
+            if mode != "default" {
+                let runs = cat_run_counts(&tx, player_id).get(cat_id).copied().unwrap_or(0);
+                if runs < FRIENDSHIP_RUNS_PER_PCT {
+                    return Err("friendship aura requires 100+ tests with this cat");
+                }
+            }
+            tx.execute(
+                "UPDATE player_cats SET hat_id = ?1, necklace_id = ?2, aura_mode = ?3 WHERE player_id = ?4 AND cat_id = ?5",
+                params![hat_id, necklace_id, mode, player_id, cat_id],
+            )
+            .map_err(|_| "db update failed")?;
+        } else {
+            tx.execute(
+                "UPDATE player_cats SET hat_id = ?1, necklace_id = ?2 WHERE player_id = ?3 AND cat_id = ?4",
+                params![hat_id, necklace_id, player_id, cat_id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
 
         tx.commit().map_err(|_| "db commit failed")?;
         self.invalidate_leaderboard_cache_for_player(player_id);
@@ -2688,7 +2728,7 @@ impl Db {
 
         {
             let mut stmt = conn
-                .prepare("SELECT cat_id, count, in_house, discovered_at, hat_id, necklace_id FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
+                .prepare("SELECT cat_id, count, in_house, discovered_at, hat_id, necklace_id, aura_mode FROM player_cats WHERE player_id = ?1 ORDER BY discovered_at ASC")
                 .map_err(|_| "db query failed")?;
             data.cats = stmt
                 .query_map(params![player_id], |r| {
@@ -2699,6 +2739,7 @@ impl Db {
                         discovered_at: r.get(3)?,
                         hat_id: r.get(4)?,
                         necklace_id: r.get(5)?,
+                        aura_mode: r.get(6)?,
                     })
                 })
                 .map_err(|_| "db query failed")?
@@ -2915,8 +2956,8 @@ impl Db {
                     inserted_active = true;
                 }
                 tx.execute(
-                    "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at, hat_id, necklace_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT OR IGNORE INTO player_cats (player_id, cat_id, count, in_house, discovered_at, hat_id, necklace_id, aura_mode)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         data.player_id,
                         cat.cat_id,
@@ -2925,6 +2966,7 @@ impl Db {
                         cat.discovered_at,
                         cat.hat_id,
                         cat.necklace_id,
+                        cat.aura_mode,
                     ],
                 )
                 .map_err(|_| "failed to restore cats")?;
@@ -3607,6 +3649,7 @@ fn credit_run_reward_in_tx(
                     in_house: true,
                     hat_id: None,
                     necklace_id: None,
+                    aura_mode: None,
                     runs,
                     friendship_bonus_pct: runs / FRIENDSHIP_RUNS_PER_PCT,
                 })
@@ -3985,6 +4028,11 @@ fn validate_backup_data(data: &PlayerBackupData) -> Result<(), &'static str> {
                 return Err("unknown necklace in backup");
             }
         }
+        if let Some(mode) = cat.aura_mode.as_deref() {
+            if !matches!(mode, "default" | "friendship" | "mixed") {
+                return Err("unknown aura mode in backup");
+            }
+        }
     }
     for acc_id in &data.owned_accessories {
         if catalog::find_accessory(acc_id).is_none() {
@@ -4056,7 +4104,7 @@ fn pending_special_events_on_conn(
 }
 
 // ponytail: derived from run_history (no schema migration, instant backfill); signed backup export caps run_history at MAX_BACKUP_RUNS (500) — persist a counter on player_cats if 500+ run backup restores matter.
-fn cat_run_counts(conn: &Connection, player_id: &str) -> HashMap<String, u32> {
+pub(crate) fn cat_run_counts(conn: &Connection, player_id: &str) -> HashMap<String, u32> {
     let mut out = HashMap::new();
     if let Ok(mut stmt) = conn.prepare(
         "SELECT cat_id, COUNT(*) FROM run_history
@@ -4732,7 +4780,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "wal");
             assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
             assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
-            assert_eq!(ver, 5, "user_version should mark legacy migrations done");
+            assert_eq!(ver, 6, "user_version should mark legacy migrations done");
         }
 
         // Writer commit is immediately visible through read_conn
@@ -4926,7 +4974,7 @@ mod tests {
         .unwrap();
         Db::init_schema(&conn).unwrap();
         let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(ver, 5);
+        assert_eq!(ver, 6);
         let idxs: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
             .unwrap()
@@ -5536,5 +5584,47 @@ mod tests {
         let stats_all = db.get_stats(&p1, None, Some("solo")).unwrap();
         assert_eq!(stats_all.runs.len(), 2);
         assert_eq!(stats_all.runs[0].mode.as_deref(), Some("souls_like"));
+    }
+
+    #[test]
+    fn cat_aura_mode_requires_100_runs_persists_across_outfit_edits_and_backup_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+        let today = utc_days_now();
+
+        // Under 100 runs: cannot equip friendship or mixed aura
+        assert!(db.set_cat_outfit_ex(&pid, "mochi", None, None, Some("friendship")).is_err());
+        assert!(db.set_cat_outfit_ex(&pid, "mochi", None, None, Some("mixed")).is_err());
+        assert!(db.set_cat_outfit_ex(&pid, "mochi", None, None, Some("bogus")).is_err());
+        // 'default' is always valid
+        db.set_cat_outfit_ex(&pid, "mochi", None, None, Some("default")).unwrap();
+
+        // Log 100 valid runs on mochi
+        {
+            let conn = db.lock_write();
+            let now = unix_secs_now();
+            for i in 0..100 {
+                conn.execute(
+                    "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
+                     VALUES (?1, 'solo', NULL, 30, 80, 80, 99.0, 2.0, 'mochi', 50, ?2)",
+                    params![pid, now - 1000 + i],
+                )
+                .unwrap();
+            }
+        }
+
+        // Now 'friendship' and 'mixed' succeed and persist across accessory-only updates
+        db.set_cat_outfit_ex(&pid, "mochi", None, None, Some("mixed")).unwrap();
+        assert_eq!(db.get_profile(&pid, today).unwrap().cats[0].aura_mode.as_deref(), Some("mixed"));
+        // Updating hat/necklace without aura_mode preserves 'mixed'
+        db.set_cat_outfit(&pid, "mochi", None, None).unwrap();
+        assert_eq!(db.get_profile(&pid, today).unwrap().cats[0].aura_mode.as_deref(), Some("mixed"));
+
+        // Backup export & restore preserves aura_mode
+        let secret = BackupSecret::from_bytes(b"aura-secret-0123456789abcdef01234567");
+        let (env, _) = db.export_signed_backup(&pid, &secret).unwrap();
+        let db2 = Db::open_in_memory().unwrap();
+        let (restored, _, _) = db2.restore_signed_backup(&env, &secret, None).unwrap();
+        assert_eq!(db2.get_profile(&restored, today).unwrap().cats[0].aura_mode.as_deref(), Some("mixed"));
     }
 }

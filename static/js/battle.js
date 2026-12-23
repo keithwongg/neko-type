@@ -799,7 +799,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
 
       const cv = document.createElement('canvas');
       cv.className = 'roster-cat-canvas';
-      renderCatPreview(cv, r.cat_id, { hat_id: r.hat_id, necklace_id: r.necklace_id });
+      renderCatPreview(cv, r.cat_id, { hat_id: r.hat_id, necklace_id: r.necklace_id }, { friendship: r.id === youId ? null : false });
 
       const meta = document.createElement('div');
       meta.className = 'roster-meta';
@@ -1048,7 +1048,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       whoEl.className = 'standing-who';
       const cv = document.createElement('canvas');
       cv.className = 'standing-cat-canvas';
-      renderCatPreview(cv, s.cat_id, { hat_id: s.hat_id, necklace_id: s.necklace_id });
+      renderCatPreview(cv, s.cat_id, { hat_id: s.hat_id, necklace_id: s.necklace_id }, { friendship: s.id === youId ? null : false });
 
       const nm = document.createElement('span');
       nm.className = 'standing-name';

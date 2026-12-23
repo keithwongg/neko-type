@@ -351,7 +351,7 @@ function renderEventBanner(el, event, isLanding) {
   const cv = document.createElement('canvas');
   cv.className = 'event-banner-cat';
   cv.setAttribute('aria-hidden', 'true');
-  renderCatPreview(cv, cat);
+  renderCatPreview(cv, cat, null, { friendship: false });
 
   const copy = document.createElement('div');
   copy.className = 'event-banner-copy';

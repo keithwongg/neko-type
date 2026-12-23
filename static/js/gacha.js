@@ -728,7 +728,7 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
 
   function showRaceLossModal(loss) {
     if (!raceModalEl || !loss) return;
-    if (raceCanvasEl) renderCatPreview(raceCanvasEl, getCat(loss.cat_id));
+    if (raceCanvasEl) renderCatPreview(raceCanvasEl, getCat(loss.cat_id), null, { friendship: false });
     if (raceTitleEl) raceTitleEl.textContent = `So close — ${loss.cat_name} was just claimed!`;
     if (raceBodyEl) {
       const pts = Number(loss.compensation_points || 2000).toLocaleString();

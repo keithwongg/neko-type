@@ -749,6 +749,8 @@ pub struct CatOutfitRequest {
     cat_id: String,
     hat_id: Option<String>,
     necklace_id: Option<String>,
+    #[serde(default)]
+    aura_mode: Option<String>,
 }
 
 pub async fn post_cat_outfit(
@@ -763,11 +765,12 @@ pub async fn post_cat_outfit(
         .db
         .run(move |db| {
             let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
-            db.set_cat_outfit(
+            db.set_cat_outfit_ex(
                 &pid,
                 &req.cat_id,
                 req.hat_id.as_deref(),
                 req.necklace_id.as_deref(),
+                req.aura_mode.as_deref(),
             )
             .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
             Ok(cookie)
