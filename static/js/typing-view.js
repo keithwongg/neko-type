@@ -298,7 +298,8 @@ export function createTypingView(els) {
       lastHudTimer = timerText;
     }
     const isTyping = snap.status === 'running';
-    const wpmText = isTyping && snap.liveWpm > 0 ? `${snap.liveWpm} wpm` : '';
+    const showWpm = isTyping && (snap.liveWpm > 0 || ((snap.elapsedMs ?? 0) >= 500 && (snap.totalKeystrokes ?? 0) > 0));
+    const wpmText = showWpm ? `${snap.liveWpm} wpm` : '';
     if (wpmText !== lastHudWpm) {
       liveWpmEl.textContent = wpmText;
       lastHudWpm = wpmText;

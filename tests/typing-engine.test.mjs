@@ -11,6 +11,8 @@ import {
   STREAK_STEP_WORDS,
   STREAK_MAX_TENTHS,
   streakMultTenths,
+  WPM_WINDOW_MS,
+  ACC_WINDOW_KEYSTROKES,
 } from '../static/js/typing-engine.js';
 import { createTypingView } from '../static/js/typing-view.js';
 
@@ -629,4 +631,57 @@ test('typing-view renders live accuracy color bands, multiplier pill, progressiv
   }
   assert.match(css, /\.typing-card\[data-streak-tier="1"\][\s\S]*?conic-gradient\(from var\(--rainbow-angle\)/);
   assert.match(css, /\.hud-mult\[data-tier="1"\][\s\S]*?conic-gradient\(from var\(--rainbow-angle\)/);
+});
+
+test('liveWpm and liveAccuracy track rolling current pace and recent accuracy while final result stays overall', () => {
+  assert.equal(WPM_WINDOW_MS, 5000);
+  assert.equal(ACC_WINDOW_KEYSTROKES, 30);
+
+  // 1) Rolling WPM: type slowly (~36 WPM) for 5s, then burst (~120 WPM) for 5s, then pause 5s
+  const words = Array.from({ length: 60 }, () => 'neko');
+  const eng = createEngine(words, 60, { streakBonus: true });
+  let t = 1000;
+  // 3 words of 'neko ' (15 chars) across 5000ms -> 36 WPM
+  for (let w = 0; w < 3; w++) {
+    for (const ch of 'neko') { eng.handleChar(ch, t); t += 333; }
+    eng.handleSpace(t); t += 334;
+  }
+  const slowSnap = eng.getSnapshot(6000);
+  assert.equal(slowSnap.liveWpm, 36);
+
+  // Burst 10 words of 'neko ' (50 chars) across 5000ms (t = 6100..11000) -> 120 WPM current, ~78 WPM overall
+  t = 6100;
+  for (let w = 0; w < 10; w++) {
+    for (const ch of 'neko') { eng.handleChar(ch, t); t += 100; }
+    eng.handleSpace(t); t += 100;
+  }
+  const burstSnap = eng.getSnapshot(11_000);
+  assert.equal(burstSnap.liveWpm, 120, 'rolling current WPM must reflect the recent 5s burst, not cumulative average');
+
+  // Pause 5 full seconds (11000 -> 16000) -> current WPM drops cleanly to 0 while overall result keeps full run
+  assert.equal(eng.getSnapshot(16_000).liveWpm, 0);
+  assert.equal(eng.getLocalResult().net_wpm > 0, true);
+
+  // 2) Rolling Accuracy: early typos recover to 100% after 30 clean keystrokes, then recent typos drop immediately
+  const engAcc = createEngine(words, 60, { streakBonus: true });
+  let ta = 1000;
+  // Make 3 typos on word 0 ('xxx' + backspace x3 -> 'neko ')
+  for (const ch of 'xxx') engAcc.handleChar(ch, ta += 100);
+  for (let i = 0; i < 3; i++) engAcc.handleBackspace();
+  for (const ch of 'neko') engAcc.handleChar(ch, ta += 100);
+  engAcc.handleSpace(ta += 100);
+  assert.equal(engAcc.getSnapshot(ta).liveAccuracy, 62.5); // 5/8 recent keystrokes
+
+  // Type 5 clean words (25 chars, total 33 keystrokes -> 2 typos evicted, 1 still in window? Wait: 5+25=30 clean after the 3 typos!)
+  for (let w = 0; w < 5; w++) {
+    for (const ch of 'neko') engAcc.handleChar(ch, ta += 100);
+    engAcc.handleSpace(ta += 100);
+  }
+  // Last 30 keystrokes are all clean -> current accuracy recovers to 100%, while overall run accuracy stays < 100%
+  assert.equal(engAcc.getSnapshot(ta).liveAccuracy, 100);
+  assert.ok(engAcc.getLocalResult().accuracy < 100, 'overall result accuracy must still include the earlier typos');
+
+  // Now mash 10 typos right away -> current accuracy drops immediately to 66.7% (red band), even after a clean streak
+  for (let i = 0; i < 10; i++) engAcc.handleChar('z', ta += 50);
+  assert.equal(engAcc.getSnapshot(ta).liveAccuracy, 66.7);
 });

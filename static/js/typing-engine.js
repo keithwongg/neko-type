@@ -3,6 +3,8 @@ export const LAP_CHARS = 150;
 export const INPUT_SENTINEL = ' ';
 export const STREAK_STEP_WORDS = 10;
 export const STREAK_MAX_TENTHS = 20;
+export const WPM_WINDOW_MS = 5000;
+export const ACC_WINDOW_KEYSTROKES = 30;
 const MAX_UNTIMED_SAMPLE_SECS = 600;
 
 export function streakMultTenths(cleanStreak) {
@@ -25,13 +27,6 @@ const SMART_PUNCT_MAP = {
 
 export function normalizeTypingText(raw) {
   return String(raw ?? '').replace(SMART_PUNCT_RE, (ch) => SMART_PUNCT_MAP[ch]);
-}
-
-function calcAccuracy(keystrokes) {
-  const totalKs = keystrokes.correct + keystrokes.incorrect;
-  if (totalKs === 0) return 0;
-  const raw = Math.round((keystrokes.correct / totalKs) * 1000) / 10;
-  return keystrokes.incorrect > 0 ? Math.min(99.9, raw) : raw;
 }
 
 // Mirrors src/runs.rs::score_run_full so local fallback matches canonical server scores.
@@ -136,10 +131,37 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
   let startedAtMs = null;
   let elapsedMs = 0;
   const keystrokes = { correct: 0, incorrect: 0 };
+  const recentKs = new Uint8Array(ACC_WINDOW_KEYSTROKES);
+  let recentKsIdx = 0;
+  let recentKsCount = 0;
+  let recentKsCorrect = 0;
+  const wpmHistory = [];
+  let wpmHistoryHead = 0;
   const wpmSamples = [];
   let lastSampleSec = 0;
   let completedWpmChars = 0;
   let maxTrackChars = 0;
+
+  function recordKeystroke(isCorrect) {
+    if (isCorrect) keystrokes.correct += 1;
+    else keystrokes.incorrect += 1;
+    if (recentKsCount === ACC_WINDOW_KEYSTROKES) {
+      recentKsCorrect -= recentKs[recentKsIdx];
+    } else {
+      recentKsCount += 1;
+    }
+    const bit = isCorrect ? 1 : 0;
+    recentKs[recentKsIdx] = bit;
+    recentKsCorrect += bit;
+    recentKsIdx = (recentKsIdx + 1) % ACC_WINDOW_KEYSTROKES;
+  }
+
+  function calcLiveAccuracy() {
+    if (recentKsCount === 0) return 0;
+    const incorrect = recentKsCount - recentKsCorrect;
+    const raw = Math.round((recentKsCorrect / recentKsCount) * 1000) / 10;
+    return incorrect > 0 ? Math.min(99.9, raw) : raw;
+  }
 
   function completedSlice() {
     return activeIndex === words.length ? typed.slice(0, words.length) : typed.slice(0, activeIndex);
@@ -156,6 +178,53 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       if (cur && words[activeIndex].startsWith(cur)) c += cur.length;
     }
     return c;
+  }
+
+  function recordWpmPoint(nowMs) {
+    if (startedAtMs === null) return;
+    const c = currentWpmChars();
+    const len = wpmHistory.length;
+    if (len === wpmHistoryHead) {
+      wpmHistory.push({ t: nowMs, c });
+    } else {
+      const last = wpmHistory[len - 1];
+      if (last.c !== c) {
+        if (last.t === nowMs) last.c = c;
+        else wpmHistory.push({ t: nowMs, c });
+      }
+    }
+    const cutoff = nowMs - WPM_WINDOW_MS;
+    while (wpmHistoryHead + 1 < wpmHistory.length && wpmHistory[wpmHistoryHead + 1].t <= cutoff) {
+      wpmHistoryHead += 1;
+    }
+    if (wpmHistoryHead >= 256) {
+      wpmHistory.splice(0, wpmHistoryHead);
+      wpmHistoryHead = 0;
+    }
+  }
+
+  function wpmCharsAt(t) {
+    if (wpmHistoryHead >= wpmHistory.length) return 0;
+    if (t < wpmHistory[wpmHistoryHead].t) return 0;
+    let lo = wpmHistoryHead;
+    let hi = wpmHistory.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (wpmHistory[mid].t <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    return wpmHistory[lo].c;
+  }
+
+  function calcRollingWpm(atMs, curChars = currentWpmChars()) {
+    if (startedAtMs === null) return 0;
+    const elapsed = Math.max(0, atMs - startedAtMs);
+    if (elapsed < 500) return 0;
+    const windowMs = Math.min(elapsed, WPM_WINDOW_MS);
+    const cutoff = atMs - windowMs;
+    const baseChars = cutoff <= startedAtMs ? 0 : wpmCharsAt(cutoff);
+    const deltaChars = Math.max(0, curChars - baseChars);
+    return Math.round((deltaChars / 5) / (windowMs / 60_000));
   }
 
   function syncTrackProgress() {
@@ -180,6 +249,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     if (status !== 'idle') return false;
     status = 'running';
     startedAtMs = nowMs;
+    recordWpmPoint(nowMs);
     return true;
   }
 
@@ -190,6 +260,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     if (status === 'idle') {
       status = 'running';
       startedAtMs = nowMs;
+      recordWpmPoint(nowMs);
     }
     const target = words[activeIndex];
     const cur = typed[activeIndex];
@@ -200,10 +271,8 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     }
     const isCorrect = cur.length < target.length && ch === target[cur.length];
     typed[activeIndex] = cur + ch;
-    if (isCorrect) {
-      keystrokes.correct += 1;
-    } else {
-      keystrokes.incorrect += 1;
+    recordKeystroke(isCorrect);
+    if (!isCorrect) {
       dirtyWords.add(activeIndex);
       cleanStreak = 0;
     }
@@ -216,12 +285,13 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
       status = 'finished';
       syncTrackProgress();
-      const mins = elapsedMs / 60_000;
-      wpmSamples.push(Math.round((currentWpmChars() / 5) / mins));
+      recordWpmPoint(nowMs);
+      wpmSamples.push(calcRollingWpm(startedAtMs + elapsedMs));
       return { accepted: true, error: false, finished: true };
     }
 
     syncTrackProgress();
+    recordWpmPoint(nowMs);
     return { accepted: true, error: !isCorrect };
   }
 
@@ -234,13 +304,12 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     }
 
     const exact = cur === words[activeIndex];
+    recordKeystroke(exact);
     if (exact) {
-      keystrokes.correct += 1;
       completedWpmChars += words[activeIndex].length + 1;
       if (dirtyWords.has(activeIndex)) cleanStreak = 0;
       else cleanStreak += 1;
     } else {
-      keystrokes.incorrect += 1;
       dirtyWords.add(activeIndex);
       cleanStreak = 0;
     }
@@ -250,13 +319,14 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
       status = 'finished';
       syncTrackProgress();
-      const mins = elapsedMs / 60_000;
-      wpmSamples.push(Math.round((currentWpmChars() / 5) / mins));
+      recordWpmPoint(nowMs);
+      wpmSamples.push(calcRollingWpm(startedAtMs + elapsedMs));
       return { advanced: true, error: !exact, finished: true };
     }
 
     typed[activeIndex] = '';
     syncTrackProgress();
+    recordWpmPoint(nowMs);
     return { advanced: true, error: !exact, finished: false };
   }
 
@@ -314,13 +384,13 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       ? Math.min(MAX_UNTIMED_SAMPLE_SECS, Math.floor(elapsedMs / 1000))
       : Math.min(durationSecs, Math.floor(elapsedMs / 1000));
     if (lastSampleSec < wholeSec) {
-      const wpmChars = currentWpmChars();
       while (lastSampleSec < wholeSec) {
         lastSampleSec += 1;
-        const sampleWpm = Math.round((wpmChars / 5) / (lastSampleSec / 60));
-        wpmSamples.push(sampleWpm);
+        const sampleT = startedAtMs + lastSampleSec * 1000;
+        wpmSamples.push(calcRollingWpm(sampleT, wpmCharsAt(sampleT)));
       }
     }
+    recordWpmPoint(nowMs);
     if (durationSecs > 0 && elapsedMs >= durationSecs * 1000) {
       elapsedMs = Math.round(elapsedMs);
       status = 'finished';
@@ -342,8 +412,8 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
     status = 'finished';
     syncTrackProgress();
-    const mins = elapsedMs / 60_000;
-    wpmSamples.push(Math.round((currentWpmChars() / 5) / mins));
+    recordWpmPoint(nowMs);
+    wpmSamples.push(calcRollingWpm(startedAtMs + elapsedMs));
     return true;
   }
 
@@ -360,7 +430,10 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
           ? 0
           : Math.ceil(Math.max(0, durationSecs * 1000 - curElapsed) / 1000);
     const wpmChars = currentWpmChars();
-    const liveWpm = curElapsed >= 500 ? Math.round((wpmChars / 5) / (curElapsed / 60_000)) : 0;
+    const refNow = status === 'running' && startedAtMs !== null
+      ? nowMs
+      : (startedAtMs !== null ? startedAtMs + elapsedMs : 0);
+    const liveWpm = calcRollingWpm(refNow, wpmChars);
 
     return {
       status,
@@ -370,8 +443,9 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       typed,
       remainingSecs,
       elapsedSecs,
+      elapsedMs: Math.round(curElapsed),
       liveWpm,
-      liveAccuracy: calcAccuracy(keystrokes),
+      liveAccuracy: calcLiveAccuracy(),
       totalKeystrokes: keystrokes.correct + keystrokes.incorrect,
       streakBonusEnabled: streakBonus,
       cleanStreak,
