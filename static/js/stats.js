@@ -409,9 +409,12 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
       activeDot.setAttribute('cy', cy);
 
       const cat = getCat(r.cat_id);
-      const dur = r.duration_secs === 0
-        ? (r.mode === 'duel' ? 'duel' : r.mode === 'train' ? 'train' : r.mode === 'infinite' ? '∞' : r.mode === 'quote_infinite' ? 'chat ∞' : r.mode === 'quote' ? 'chat' : 'story')
-        : r.duration_secs === 60 ? '1m' : '30s';
+      const fmtSouls = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+      const dur = r.mode === 'souls_like'
+        ? `souls ${fmtSouls(r.duration_secs)}`
+        : r.duration_secs === 0
+          ? (r.mode === 'duel' ? 'duel' : r.mode === 'train' ? 'train' : r.mode === 'infinite' ? '∞' : r.mode === 'quote_infinite' ? 'chat ∞' : r.mode === 'quote' ? 'chat' : 'story')
+          : r.duration_secs === 60 ? '1m' : '30s';
       chartReadoutEl.textContent = `${formatRunDate(r.created_at)} · ${r.net_wpm} wpm (raw ${r.raw_wpm}) · ${r.accuracy.toFixed(1)}% acc · ${r.source} ${dur} · ${cat.name}`;
     };
 
@@ -448,9 +451,12 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     for (const r of data.runs) {
       const tr = document.createElement('tr');
       const cat = getCat(r.cat_id);
-      const dur = r.duration_secs === 0
-        ? (r.mode === 'duel' ? 'duel' : r.mode === 'train' ? 'train' : r.mode === 'infinite' ? '∞' : r.mode === 'quote_infinite' ? 'chat ∞' : r.mode === 'quote' ? 'chat' : 'story')
-        : r.duration_secs === 60 ? '1m' : '30s';
+      const fmtSouls = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+      const dur = r.mode === 'souls_like'
+        ? `souls ${fmtSouls(r.duration_secs)}`
+        : r.duration_secs === 0
+          ? (r.mode === 'duel' ? 'duel' : r.mode === 'train' ? 'train' : r.mode === 'infinite' ? '∞' : r.mode === 'quote_infinite' ? 'chat ∞' : r.mode === 'quote' ? 'chat' : 'story')
+          : r.duration_secs === 60 ? '1m' : '30s';
       tr.innerHTML = `
         <td>${formatRunDate(r.created_at)}</td>
         <td><span class="tag ${r.source === 'battle' ? 'tag-you' : 'tag-bot'}">${r.source} ${dur}</span></td>

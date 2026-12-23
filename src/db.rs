@@ -576,6 +576,7 @@ enum CachedRankSecondary {
     Wpm { acc_tenths: u16, run_id: i64 },
     Tests { avg_wpm_tenths: u32 },
     Spent { tx_cnt: u64 },
+    SoulsLike { net_wpm: u32 },
 }
 
 #[derive(Clone, Copy)]
@@ -791,6 +792,10 @@ CREATE INDEX IF NOT EXISTS idx_run_history_wpm
 CREATE INDEX IF NOT EXISTS idx_run_history_player_cat
     ON run_history (player_id, cat_id)
     WHERE net_wpm > 0 AND accuracy >= 50.0;
+
+CREATE INDEX IF NOT EXISTS idx_run_history_souls_like
+    ON run_history (player_id, duration_secs DESC, net_wpm DESC, created_at ASC, id ASC)
+    WHERE mode = 'souls_like' AND duration_secs >= 15;
 
 CREATE TABLE IF NOT EXISTS point_spends (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1039,6 +1044,14 @@ impl Db {
                 [],
             );
             conn.pragma_update(None, "user_version", 4)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
+        if user_version < 5 {
+            let _ = conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_run_history_souls_like ON run_history (player_id, duration_secs DESC, net_wpm DESC, created_at ASC, id ASC) WHERE mode = 'souls_like' AND duration_secs >= 15",
+                [],
+            );
+            conn.pragma_update(None, "user_version", 5)
                 .map_err(|e| format!("sqlite user_version: {e}"))?;
         }
         Ok(())
@@ -1730,7 +1743,7 @@ impl Db {
                 "SELECT COUNT(*), COALESCE(MAX(net_wpm), 0), COALESCE(AVG(net_wpm), 0.0), COALESCE(AVG(accuracy), 0.0)
                  FROM run_history
                  WHERE player_id = ?1
-                   AND (?2 = 0 OR duration_secs = ?2)
+                   AND (?2 = 0 OR (duration_secs = ?2 AND COALESCE(mode, '') != 'souls_like'))
                    AND (?3 = '' OR source = ?3)",
                 params![player_id, dur_param, src_param],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -1742,7 +1755,7 @@ impl Db {
                 "SELECT id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at
                  FROM run_history
                  WHERE player_id = ?1
-                   AND (?2 = 0 OR duration_secs = ?2)
+                   AND (?2 = 0 OR (duration_secs = ?2 AND COALESCE(mode, '') != 'souls_like'))
                    AND (?3 = '' OR source = ?3)
                  ORDER BY created_at DESC, id DESC
                  LIMIT 100",
@@ -3084,6 +3097,7 @@ impl Db {
         let norm_metric = match metric {
             "tests" => "tests",
             "spent" => "spent",
+            "souls_like" => "souls_like",
             _ => "wpm",
         };
         let norm_period = match period {
@@ -3151,7 +3165,7 @@ impl Db {
             };
             if !ttl.is_zero() {
                 let mut cache = self.leaderboard_cache.lock().unwrap_or_else(|e| e.into_inner());
-                if cache.len() >= 12 {
+                if cache.len() >= 16 {
                     cache.retain(|_, v| now.saturating_duration_since(v.fetched_at) < ttl);
                 }
                 cache.insert(
@@ -3196,6 +3210,9 @@ impl Db {
 
 fn wpm_mode_tag(dur: u16, mode: Option<&str>) -> &'static str {
     match (dur, mode) {
+        (_, Some("souls_like")) => "souls",
+        (0, Some("infinite")) => "∞",
+        (0, Some("quote_infinite")) => "chat ∞",
         (0, Some("quote")) => "quote",
         (0, Some("duel")) => "duel",
         (0, Some("train")) => "train",
@@ -3261,6 +3278,7 @@ fn hydrate_leaderboard_entry(
             format!("avg {avg:.1} wpm")
         }
         CachedRankSecondary::Spent { tx_cnt } => spent_secondary(tx_cnt),
+        CachedRankSecondary::SoulsLike { net_wpm } => format!("{net_wpm} wpm · 100% acc"),
     };
     Ok(Some(LeaderboardEntry {
         rank: rank_data.rank,
@@ -3375,6 +3393,50 @@ fn query_leaderboard_snapshot(
                             rank,
                             value: cnt,
                             secondary: CachedRankSecondary::Tests { avg_wpm_tenths },
+                        },
+                    ))
+                })
+                .map_err(|_| "leaderboard query failed")?;
+            for item in rows.flatten() {
+                if item.1.rank <= 50 {
+                    top_ids.push(item.clone());
+                }
+                ranks.insert(item.0, item.1);
+            }
+        }
+        "souls_like" => {
+            let mut stmt = conn
+                .prepare(
+                    "WITH best_runs AS (
+                         SELECT player_id, duration_secs, net_wpm, created_at, id,
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY player_id
+                                    ORDER BY duration_secs DESC, net_wpm DESC, created_at ASC, id ASC
+                                ) AS rn
+                         FROM run_history
+                         WHERE mode = 'souls_like' AND duration_secs >= 15 AND net_wpm >= 20 AND accuracy >= 100.0 AND created_at >= ?1
+                     )
+                     SELECT ROW_NUMBER() OVER (
+                                ORDER BY duration_secs DESC, net_wpm DESC, created_at ASC, player_id ASC
+                            ) AS pos,
+                            player_id, duration_secs, net_wpm
+                     FROM best_runs
+                     WHERE rn = 1
+                     ORDER BY pos ASC",
+                )
+                .map_err(|_| "leaderboard query failed")?;
+            let rows = stmt
+                .query_map(params![cutoff], |r| {
+                    let rank: u32 = r.get(0)?;
+                    let pid: String = r.get(1)?;
+                    let dur: u64 = r.get(2)?;
+                    let net_wpm: u32 = r.get(3)?;
+                    Ok((
+                        pid,
+                        CachedRank {
+                            rank,
+                            value: dur,
+                            secondary: CachedRankSecondary::SoulsLike { net_wpm },
                         },
                     ))
                 })
@@ -4670,7 +4732,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "wal");
             assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
             assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
-            assert_eq!(ver, 4, "user_version should mark legacy migrations done");
+            assert_eq!(ver, 5, "user_version should mark legacy migrations done");
         }
 
         // Writer commit is immediately visible through read_conn
@@ -4864,7 +4926,7 @@ mod tests {
         .unwrap();
         Db::init_schema(&conn).unwrap();
         let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(ver, 4);
+        assert_eq!(ver, 5);
         let idxs: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
             .unwrap()
@@ -4877,8 +4939,9 @@ mod tests {
             "idx_friendships_requester",
             "idx_point_gift_ledger_recipient",
             "idx_run_history_wpm",
+            "idx_run_history_souls_like",
         ] {
-            assert!(idxs.iter().any(|n| n == expected), "missing v4 index {expected}");
+            assert!(idxs.iter().any(|n| n == expected), "missing index {expected}");
         }
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(players)")
@@ -5415,5 +5478,63 @@ mod tests {
             db2.claim_special_event_on_date(&restored_pid, "boxing-day-2026", "2026-12-26"),
             Err(SpecialClaimErr::AlreadyClaimed)
         );
+    }
+
+    #[test]
+    fn souls_like_leaderboard_ranks_longest_duration_tiebreaks_wpm_and_excludes_from_30s_60s_stats_filter() {
+        let db = Db::open_in_memory().unwrap();
+        let (p1, _) = db.create_guest().unwrap();
+        let (p2, _) = db.create_guest().unwrap();
+        let (p3, _) = db.create_guest().unwrap();
+        db.update_profile(&p1, Some("Knight"), None).unwrap();
+        db.update_profile(&p2, Some("Tarnished"), None).unwrap();
+        db.update_profile(&p3, Some("Hollow"), None).unwrap();
+        let today = utc_days_now();
+
+        // p1 survives 30s then 90s @ 70 WPM
+        db.credit_run_reward(
+            &p1,
+            200,
+            RunLogInput { source: "solo", mode: Some("souls_like"), duration_secs: 30, net_wpm: 80, raw_wpm: 80, accuracy: 100.0, laps: 1.0, cat_id: None },
+            today,
+        ).unwrap();
+        db.credit_run_reward(
+            &p1,
+            500,
+            RunLogInput { source: "solo", mode: Some("souls_like"), duration_secs: 90, net_wpm: 70, raw_wpm: 70, accuracy: 100.0, laps: 3.0, cat_id: None },
+            today,
+        ).unwrap();
+        // p2 survives 90s @ 95 WPM -> beats p1 on WPM tiebreaker!
+        db.credit_run_reward(
+            &p2,
+            600,
+            RunLogInput { source: "solo", mode: Some("souls_like"), duration_secs: 90, net_wpm: 95, raw_wpm: 95, accuracy: 100.0, laps: 4.0, cat_id: None },
+            today,
+        ).unwrap();
+        // p3 has a normal 60s speed run (not souls_like) -> must NOT appear on souls_like board
+        db.credit_run_reward(
+            &p3,
+            300,
+            RunLogInput { source: "solo", mode: None, duration_secs: 60, net_wpm: 120, raw_wpm: 120, accuracy: 100.0, laps: 4.0, cat_id: None },
+            today,
+        ).unwrap();
+
+        let board = db.get_leaderboard("souls_like", "all", Some(&p1), today).unwrap();
+        assert_eq!(board.metric, "souls_like");
+        assert_eq!(board.entries.len(), 2);
+        assert_eq!(board.entries[0].nickname, "Tarnished");
+        assert_eq!(board.entries[0].value, 90);
+        assert_eq!(board.entries[0].secondary, "95 wpm · 100% acc");
+        assert_eq!(board.entries[1].nickname, "Knight");
+        assert_eq!(board.entries[1].value, 90);
+        assert_eq!(board.entries[1].secondary, "70 wpm · 100% acc");
+        assert_eq!(board.me.as_ref().unwrap().rank, 2);
+
+        // Stats 30s filter must NOT include p1's 30s souls_like run
+        let stats_30 = db.get_stats(&p1, Some(30), Some("solo")).unwrap();
+        assert_eq!(stats_30.runs.len(), 0);
+        let stats_all = db.get_stats(&p1, None, Some("solo")).unwrap();
+        assert_eq!(stats_all.runs.len(), 2);
+        assert_eq!(stats_all.runs[0].mode.as_deref(), Some("souls_like"));
     }
 }

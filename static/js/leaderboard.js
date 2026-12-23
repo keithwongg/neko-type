@@ -3,8 +3,20 @@ import { getCat, renderCatPreview } from './cat-sprites.js';
 import { fetchJson } from './http.js';
 import { createIcon } from './icons.js';
 
+function formatDurationSecs(secs) {
+  const s = Math.max(0, Math.floor(secs));
+  if (s < 60) return `${s}s`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
+    : `${m}:${String(rem).padStart(2, '0')}`;
+}
+
 function formatMetricValue(metric, value) {
   if (metric === 'wpm') return `${value} wpm`;
+  if (metric === 'souls_like') return formatDurationSecs(value);
   if (metric === 'tests') return `${value} test${value === 1 ? '' : 's'}`;
   return `${value.toLocaleString()} pts`;
 }
@@ -155,7 +167,9 @@ export function createLeaderboardController() {
       hint.className = 'room-status lb-me-empty';
       hint.textContent = data.metric === 'spent'
         ? 'You have no recorded Neko Point purchases in this timeframe yet — roll Gacha or visit Cats / House to rank!'
-        : 'Complete a typing test in this timeframe to appear on the leaderboard!';
+        : data.metric === 'souls_like'
+          ? 'Survive 15s+ (≥ 20 WPM) with 100% accuracy in Solo → Souls-like to appear on this leaderboard!'
+          : 'Complete a typing test in this timeframe to appear on the leaderboard!';
       meCardEl.appendChild(hint);
       meCardEl.hidden = false;
     }

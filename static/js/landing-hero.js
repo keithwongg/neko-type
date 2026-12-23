@@ -453,6 +453,43 @@ export function renderCardArt(canvas, kind, catId = 'mochi') {
     return;
   }
 
+  if (kind === 'solo-souls') {
+    // Cozy ember-lit ruins night sky, stone floor, bonfire, and two cats parrying swords
+    ctx.fillStyle = '#181324'; ctx.fillRect(0, 0, CARD_W, 30);
+    ctx.fillStyle = '#2a1b34'; ctx.fillRect(0, 26, CARD_W, 14);
+    ctx.fillStyle = '#382a38'; ctx.fillRect(0, 40, CARD_W, 24);
+    ctx.fillStyle = '#281d29';
+    for (let y = 48; y < CARD_H; y += 8) ctx.fillRect(0, y, CARD_W, 2);
+    // Crumbling pixel stone pillars
+    ctx.fillStyle = '#47374b';
+    ctx.fillRect(8, 10, 10, 30); ctx.fillRect(10, 6, 6, 6);
+    ctx.fillRect(142, 12, 10, 28); ctx.fillRect(144, 8, 6, 6);
+    // Warm bonfire in background center
+    ctx.fillStyle = 'rgba(255, 138, 61, 0.22)'; ctx.fillRect(66, 16, 28, 28);
+    ctx.fillStyle = '#e85d35'; ctx.fillRect(75, 31, 10, 10);
+    ctx.fillStyle = '#ff9f1c'; ctx.fillRect(77, 33, 6, 7);
+    ctx.fillStyle = '#fff1a8'; ctx.fillRect(79, 35, 3, 4);
+    ctx.fillStyle = '#cbd5e1'; ctx.fillRect(79, 20, 2, 16);
+    // Player cat (left) parrying with katana vs dark knight cat (right) with sword
+    const knightCat = {
+      id: '__knight_card__',
+      palette: { o: '#0c0a12', f: '#262033', s: '#443857', b: '#69577d', e: '#ff5d6c', k: '#ff4252', w: '#ffe082' },
+    };
+    ctx.save(); ctx.translate(28, 24); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'sprint', frame: 0, cat, x: 0, y: 0, flipX: false });
+    ctx.restore();
+    ctx.save(); ctx.translate(100, 24); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'sprint', frame: 1, cat: knightCat, x: 0, y: 0, flipX: true, outfit: { hat_id: null, necklace_id: null }, glow: false });
+    ctx.restore();
+    drawWeapon(ctx, 'katana', { x: 58, y: 39, flipX: false, scale: 1.25, angle: -0.3, aura: 'iai', animTime: 0.4 });
+    drawWeapon(ctx, 'sword', { x: 102, y: 39, flipX: true, scale: 1.35, angle: 0.35, animTime: 0.4 });
+    // Bright cyan/gold parry spark clash at center
+    drawSparkle(ctx, 80, 30, '#7cf7ff', true);
+    drawSparkle(ctx, 74, 24, '#ffe156', false);
+    drawSparkle(ctx, 88, 22, '#ffffff', false);
+    return;
+  }
+
   if (kind === 'solo') {
     // 2x2 mosaic of the 4 Solo modes (Speed, Chat, Train, Journey)
     const hw = CARD_W / 2;

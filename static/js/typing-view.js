@@ -11,6 +11,7 @@ export function createTypingView(els) {
     liveWpmEl,
     liveAccEl = null,
     liveMultEl = null,
+    liveIdleEl = null,
     resultsEl,
     typingSectionEl,
     resWpmEl,
@@ -273,6 +274,7 @@ export function createTypingView(els) {
   let lastHudAccBand = null;
   let lastHudMultTenths = 10;
   let lastHudTier = '0';
+  let lastHudIdle = null;
   let lastHudTyping = null;
 
   function applyStreakTier(tierStr) {
@@ -284,7 +286,7 @@ export function createTypingView(els) {
 
   function updateHud(snap) {
     const untimed = snap.durationSecs === 0;
-    const label = untimed ? 'elapsed' : 'time';
+    const label = snap.soulsLike ? 'survived' : untimed ? 'elapsed' : 'time';
     if (timerLabelEl && label !== lastHudLabel) {
       timerLabelEl.textContent = label;
       lastHudLabel = label;
@@ -343,6 +345,16 @@ export function createTypingView(els) {
       }
     }
     applyStreakTier(tier);
+
+    if (liveIdleEl) {
+      const showIdle = isTyping && Boolean(snap.soulsLike) && (snap.idleMs ?? 0) >= 2500;
+      const secsLeft = Math.max(1, Math.ceil((snap.idleRemainingMs ?? 0) / 1000));
+      const idleText = showIdle ? `idle ${secsLeft}s` : '';
+      if (idleText !== lastHudIdle) {
+        liveIdleEl.textContent = idleText;
+        lastHudIdle = idleText;
+      }
+    }
 
     if (isTyping !== lastHudTyping) {
       document.body.classList.toggle('is-typing', isTyping);

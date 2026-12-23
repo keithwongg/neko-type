@@ -751,10 +751,10 @@ test('enterPractice sends start_practice, preserves URL, shows practice results,
 
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   const tabs = [...html.matchAll(/data-solo-submode="([^"]+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2].trim()]);
-  assert.deepEqual(tabs, [['free', 'speed'], ['quotes', 'chat'], ['train', 'train'], ['journey', 'journey']]);
+  assert.deepEqual(tabs, [['free', 'speed'], ['quotes', 'chat'], ['train', 'train'], ['journey', 'journey'], ['souls', 'souls-like']]);
   const picks = [...html.matchAll(/data-solo-pick="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(picks, ['free', 'quotes', 'train', 'journey']);
-  for (const art of ['solo-speed', 'solo-chat', 'solo-train', 'solo-journey']) {
+  assert.deepEqual(picks, ['free', 'quotes', 'train', 'journey', 'souls']);
+  for (const art of ['solo-speed', 'solo-chat', 'solo-train', 'solo-journey', 'solo-souls']) {
     assert.ok(html.includes(`data-card-art="${art}"`), `missing card art ${art}`);
   }
   for (const id of ['solo-mode-hub', 'btn-solo-hub-back', 'solo-train-panel', 'train-weapon-grid', 'train-dummy-wpm', 'btn-start-practice']) {

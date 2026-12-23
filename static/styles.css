@@ -1157,7 +1157,8 @@ html.dark-mode .typing-card[data-streak-tier="3"] {
 
 .hud-wpm,
 .hud-acc,
-.hud-mult {
+.hud-mult,
+.hud-idle {
   font-size: 0.88rem;
   font-weight: 700;
   color: var(--subtle);
@@ -1172,8 +1173,22 @@ html.dark-mode .typing-card[data-streak-tier="3"] {
 
 .hud-wpm:empty,
 .hud-acc:empty,
-.hud-mult:empty {
+.hud-mult:empty,
+.hud-idle:empty {
   display: none;
+}
+
+.hud-idle {
+  background: #fde8e8;
+  border-color: #c84b31;
+  color: #9b1c1c;
+  font-weight: 800;
+  animation: hud-idle-pulse 0.85s ease-in-out infinite;
+}
+
+@keyframes hud-idle-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
 }
 
 .hud-acc.acc-perfect {
@@ -1293,7 +1308,8 @@ html.dark-mode .hud-acc.acc-warn {
   color: #fde68a;
 }
 
-html.dark-mode .hud-acc.acc-low {
+html.dark-mode .hud-acc.acc-low,
+html.dark-mode .hud-idle {
   background: #3d1818;
   border-color: #f87171;
   color: #fecaca;
@@ -1329,7 +1345,8 @@ html.cb-mode .hud-acc.acc-perfect {
   color: #0c4a6e;
 }
 
-html.cb-mode .hud-acc.acc-low {
+html.cb-mode .hud-acc.acc-low,
+html.cb-mode .hud-idle {
   background: #ffedd5;
   border-color: #c2410c;
   color: #7c2d12;
@@ -1341,7 +1358,8 @@ html.dark-mode.cb-mode .hud-acc.acc-perfect {
   color: #bae6fd;
 }
 
-html.dark-mode.cb-mode .hud-acc.acc-low {
+html.dark-mode.cb-mode .hud-acc.acc-low,
+html.dark-mode.cb-mode .hud-idle {
   background: #3b1d0f;
   border-color: #fb923c;
   color: #fed7aa;
@@ -1352,7 +1370,8 @@ html.dark-mode.cb-mode .hud-acc.acc-low {
   .typing-card::before,
   .typing-card::after,
   .hud-mult,
-  .hud-mult.is-pop {
+  .hud-mult.is-pop,
+  .hud-idle {
     transition: none;
     animation: none;
   }
@@ -4211,6 +4230,25 @@ html.dark-mode.cb-mode .badge-medallion.badge-architect { background: #1f5c66; -
   image-rendering: pixelated;
 }
 
+.mode-hub-card-wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+
+.mode-hub-card-wide .mode-hub-canvas {
+  width: 220px;
+  flex-shrink: 0;
+}
+
+.mode-hub-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
 .mode-hub-title {
   font-size: 1.08rem;
   font-weight: 800;
@@ -4952,6 +4990,14 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   .sync-steps-grid,
   .mode-hub-grid {
     grid-template-columns: 1fr;
+  }
+  .mode-hub-card-wide {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .mode-hub-card-wide .mode-hub-canvas {
+    width: 100%;
   }
   .landing-topbar {
     padding: 10px 14px;

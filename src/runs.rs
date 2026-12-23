@@ -26,6 +26,7 @@ const INFINITE_SPEED_INITIAL_WORDS: usize = 120;
 const INFINITE_SPEED_EXTEND_WORDS: usize = 80;
 const MAX_INFINITE_WORDS: usize = 10_000;
 const INFINITE_MIN_LEADERBOARD_MS: u64 = 15_000;
+const SOULS_LIKE_MIN_WPM: u32 = 20;
 const MAX_INFINITE_ELAPSED_MS: u64 = 2 * 60 * 60 * 1000;
 pub(crate) const STREAK_STEP_WORDS: u32 = 10;
 pub(crate) const STREAK_MAX_TENTHS: u32 = 20; // 2.0x cap at 100 flawless words
@@ -45,6 +46,7 @@ struct RunRecord {
     words: Vec<String>,
     duration_secs: u16,
     infinite: bool,
+    souls_like: bool,
     story_chapter: Option<u8>,
     player_id: Option<String>,
     quote: Option<QuoteMeta>,
@@ -84,11 +86,13 @@ impl RunStore {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn insert_run(
         &self,
         words: Vec<String>,
         duration_secs: u16,
         infinite: bool,
+        souls_like: bool,
         story_chapter: Option<u8>,
         player_id: Option<String>,
         quote: Option<QuoteMeta>,
@@ -107,6 +111,7 @@ impl RunStore {
                 words,
                 duration_secs,
                 infinite,
+                souls_like,
                 story_chapter,
                 player_id,
                 quote,
@@ -122,14 +127,21 @@ impl RunStore {
         let count = words::batch_size(duration_secs).ok_or("duration_secs must be 30 or 60")?;
         let mut rng = rand::thread_rng();
         let batch = words::generate_batch(&self.word_pool, count, &mut rng);
-        let run_id = self.insert_run(batch.clone(), duration_secs, false, None, None, None, None, now);
+        let run_id = self.insert_run(batch.clone(), duration_secs, false, false, None, None, None, None, now);
         Ok((run_id, batch))
     }
 
     pub fn create_infinite_speed_run(&self, now: Instant) -> (String, Vec<String>) {
         let mut rng = rand::thread_rng();
         let batch = words::generate_batch(&self.word_pool, INFINITE_SPEED_INITIAL_WORDS, &mut rng);
-        let run_id = self.insert_run(batch.clone(), 0, true, None, None, None, None, now);
+        let run_id = self.insert_run(batch.clone(), 0, true, false, None, None, None, None, now);
+        (run_id, batch)
+    }
+
+    pub fn create_souls_like_run(&self, now: Instant) -> (String, Vec<String>) {
+        let mut rng = rand::thread_rng();
+        let batch = words::generate_batch(&self.word_pool, INFINITE_SPEED_INITIAL_WORDS, &mut rng);
+        let run_id = self.insert_run(batch.clone(), 0, true, true, None, None, None, None, now);
         (run_id, batch)
     }
 
@@ -141,7 +153,7 @@ impl RunStore {
         now: Instant,
     ) -> (String, Vec<String>) {
         let batch: Vec<String> = passage.split_whitespace().map(str::to_string).collect();
-        let run_id = self.insert_run(batch.clone(), 0, false, Some(chapter_id), player_id, None, None, now);
+        let run_id = self.insert_run(batch.clone(), 0, false, false, Some(chapter_id), player_id, None, None, now);
         (run_id, batch)
     }
 
@@ -158,6 +170,7 @@ impl RunStore {
         let run_id = self.insert_run(
             batch.clone(),
             0,
+            false,
             false,
             None,
             None,
@@ -189,6 +202,7 @@ impl RunStore {
             batch.clone(),
             0,
             true,
+            false,
             None,
             None,
             Some(q1.meta()),
@@ -295,6 +309,8 @@ struct StartRunBody<'a> {
     duration_secs: u16,
     #[serde(default, skip_serializing_if = "is_false")]
     infinite: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    souls_like: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     story_chapter: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -328,6 +344,8 @@ pub struct StartRunRequest {
     #[serde(default)]
     infinite: bool,
     #[serde(default)]
+    souls_like: bool,
+    #[serde(default)]
     story_chapter: Option<u8>,
     #[serde(default)]
     quote_length: Option<String>,
@@ -342,6 +360,8 @@ pub struct StartRunResponse {
     pub duration_secs: u16,
     #[serde(default)]
     pub infinite: bool,
+    #[serde(default)]
+    pub souls_like: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_chapter: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -483,7 +503,25 @@ pub async fn start_run(
                 run_id,
                 duration_secs: 0,
                 infinite: false,
+                souls_like: false,
                 story_chapter: Some(ch_id),
+                quote: None,
+                quote_ranges: Vec::new(),
+                words: &words,
+            },
+            None,
+        ));
+    }
+
+    if req.souls_like {
+        let (run_id, words) = state.runs.create_souls_like_run(now);
+        return Ok(profile::with_optional_cookie(
+            StartRunBody {
+                run_id,
+                duration_secs: 0,
+                infinite: true,
+                souls_like: true,
+                story_chapter: None,
                 quote: None,
                 quote_ranges: Vec::new(),
                 words: &words,
@@ -504,6 +542,7 @@ pub async fn start_run(
                     run_id,
                     duration_secs: 0,
                     infinite: true,
+                    souls_like: false,
                     story_chapter: None,
                     quote: first_quote,
                     quote_ranges,
@@ -521,6 +560,7 @@ pub async fn start_run(
                 run_id,
                 duration_secs: 0,
                 infinite: false,
+                souls_like: false,
                 story_chapter: None,
                 quote: Some(quote),
                 quote_ranges: Vec::new(),
@@ -537,6 +577,7 @@ pub async fn start_run(
                 run_id,
                 duration_secs: 0,
                 infinite: true,
+                souls_like: false,
                 story_chapter: None,
                 quote: None,
                 quote_ranges: Vec::new(),
@@ -555,6 +596,7 @@ pub async fn start_run(
             run_id,
             duration_secs: req.duration_secs,
             infinite: false,
+            souls_like: false,
             story_chapter: None,
             quote: None,
             quote_ranges: Vec::new(),
@@ -596,11 +638,20 @@ pub async fn finish_run(
             "elapsed_ms exceeds server elapsed time",
         ));
     }
-    let mut scored = score_run_full(&record.words, record.duration_secs, record.infinite, true, &req)
-        .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
+    let mut scored = score_run_full(
+        &record.words,
+        record.duration_secs,
+        record.infinite,
+        record.souls_like,
+        true,
+        &req,
+    )
+    .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
 
     let run_mode: Option<&'static str> = if record.story_chapter.is_some() {
         Some("story")
+    } else if record.souls_like {
+        Some("souls_like")
     } else if record.infinite && record.quote.is_some() {
         Some("quote_infinite")
     } else if record.infinite {
@@ -611,11 +662,30 @@ pub async fn finish_run(
         None
     };
 
-    let duration_secs = record.duration_secs;
+    let mut duration_secs = record.duration_secs;
     let story_chapter = record.story_chapter;
     let expected_owner = record.player_id;
     let all_done = req.completed_words.len() == record.words.len();
-    let counts_for_stats = !record.infinite || req.elapsed_ms >= INFINITE_MIN_LEADERBOARD_MS;
+    let counts_for_stats = if record.souls_like {
+        let perfect_clean = scored.chars.incorrect == 0
+            && scored.chars.extra == 0
+            && scored.chars.missed == 0
+            && req.keystrokes.incorrect == 0
+            && req.dirty_words.is_empty();
+        let qualified = perfect_clean
+            && req.elapsed_ms >= INFINITE_MIN_LEADERBOARD_MS
+            && scored.net_wpm >= SOULS_LIKE_MIN_WPM;
+        if qualified {
+            duration_secs = (req.elapsed_ms / 1000).clamp(15, u64::from(u16::MAX)) as u16;
+            true
+        } else {
+            scored.points_preview = 0;
+            scored.streak_bonus_points = 0;
+            false
+        }
+    } else {
+        !record.infinite || req.elapsed_ms >= INFINITE_MIN_LEADERBOARD_MS
+    };
     scored.quote = if record.infinite { None } else { record.quote };
     scored.counted_for_leaderboard = counts_for_stats;
 
@@ -758,13 +828,14 @@ pub fn score_run(
     duration_secs: u16,
     req: &FinishRunRequest,
 ) -> Result<FinishRunResponse, &'static str> {
-    score_run_full(target_words, duration_secs, false, false, req)
+    score_run_full(target_words, duration_secs, false, false, false, req)
 }
 
 pub fn score_run_full(
     target_words: &[String],
     duration_secs: u16,
     infinite: bool,
+    souls_like: bool,
     streak_bonus_enabled: bool,
     req: &FinishRunRequest,
 ) -> Result<FinishRunResponse, &'static str> {
@@ -779,7 +850,11 @@ pub fn score_run_full(
         return Err("current_word must be empty when all words are completed");
     }
 
-    if infinite {
+    if souls_like {
+        if req.elapsed_ms > MAX_INFINITE_ELAPSED_MS {
+            return Err("elapsed_ms outside valid range");
+        }
+    } else if infinite {
         if req.elapsed_ms < 1_000 || req.elapsed_ms > MAX_INFINITE_ELAPSED_MS {
             return Err("elapsed_ms outside valid range");
         }
@@ -917,7 +992,7 @@ pub fn score_run_full(
     }
 
     let minutes = if duration_secs == 0 || finished_early {
-        req.elapsed_ms as f64 / 60_000.0
+        req.elapsed_ms.max(1_000) as f64 / 60_000.0
     } else {
         f64::from(duration_secs) / 60.0
     };
@@ -1712,6 +1787,7 @@ mod tests {
             &target,
             60,
             false,
+            false,
             true,
             &FinishRunRequest {
                 run_id: "s1".into(),
@@ -1750,6 +1826,7 @@ mod tests {
             &target,
             60,
             false,
+            false,
             true,
             &FinishRunRequest {
                 run_id: "s2".into(),
@@ -1772,6 +1849,7 @@ mod tests {
             &target,
             60,
             false,
+            false,
             true,
             &FinishRunRequest {
                 run_id: "s3".into(),
@@ -1791,6 +1869,7 @@ mod tests {
             &target,
             0,
             true,
+            false,
             true,
             &FinishRunRequest {
                 run_id: "s4".into(),
@@ -1805,5 +1884,242 @@ mod tests {
         // 10*(10+11+12+13+14+15+16+17+18+19) * 4 + 20*20*4 = 145*40 + 1600 = 5800 + 1600 = 7400 tenths -> round(740*1.2) = 888 vs base 576
         assert_eq!(res_120.points_preview, 888);
         assert_eq!(res_120.streak_bonus_points, 312);
+    }
+
+    #[tokio::test]
+    async fn api_souls_like_enforces_15s_20wpm_100acc_awards_streak_points_and_ranks_duration() {
+        let store = Arc::new(RunStore::new());
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let rooms = Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db)));
+        let app = crate::build_app(Arc::clone(&store), rooms, Arc::clone(&db), "static");
+
+        // Helper to start a souls-like run
+        async fn start_souls(app: &axum::Router) -> StartRunResponse {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/runs/start")
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"souls_like":true}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            serde_json::from_slice(&body).unwrap()
+        }
+
+        // 1) Instant typo at 0ms -> returns 200 OK with 0 points, not counted
+        let r0 = start_souls(&app).await;
+        assert!(r0.infinite && r0.souls_like && r0.duration_secs == 0);
+        let fin0 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_string(&serde_json::json!({
+                            "run_id": r0.run_id,
+                            "completed_words": [],
+                            "current_word": "",
+                            "elapsed_ms": 0,
+                            "keystrokes": { "correct": 0, "incorrect": 0 },
+                            "dirty_words": []
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fin0.status(), StatusCode::OK);
+        let cookie = fin0
+            .headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let body0 = axum::body::to_bytes(fin0.into_body(), usize::MAX).await.unwrap();
+        let done0: FinishRunResponse = serde_json::from_slice(&body0).unwrap();
+        assert_eq!(done0.points_awarded, 0);
+        assert!(!done0.counted_for_leaderboard);
+
+        // 2) Under 15s (14s clean fast typing) -> 0 points & excluded from leaderboard/stats
+        let r_short = start_souls(&app).await;
+        store.backdate_run(&r_short.run_id, Duration::from_secs(15));
+        let w_short: Vec<String> = r_short.words.iter().take(15).cloned().collect();
+        let ks_short: u32 = w_short.iter().map(|w| w.len() as u32 + 1).sum();
+        let fin_short = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        serde_json::to_string(&serde_json::json!({
+                            "run_id": r_short.run_id,
+                            "completed_words": w_short,
+                            "current_word": "",
+                            "elapsed_ms": 14_000,
+                            "keystrokes": { "correct": ks_short, "incorrect": 0 },
+                            "dirty_words": []
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fin_short.status(), StatusCode::OK);
+        let done_short: FinishRunResponse =
+            serde_json::from_slice(&axum::body::to_bytes(fin_short.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(done_short.points_awarded, 0);
+        assert_eq!(done_short.points_preview, 0);
+        assert!(!done_short.counted_for_leaderboard);
+
+        // 3) 20s AFK/slow pace (< 20 WPM) -> 0 points & excluded
+        let r_slow = start_souls(&app).await;
+        store.backdate_run(&r_slow.run_id, Duration::from_secs(25));
+        let w_slow: Vec<String> = r_slow.words.iter().take(2).cloned().collect();
+        let ks_slow: u32 = w_slow.iter().map(|w| w.len() as u32 + 1).sum();
+        let fin_slow = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        serde_json::to_string(&serde_json::json!({
+                            "run_id": r_slow.run_id,
+                            "completed_words": w_slow,
+                            "current_word": "",
+                            "elapsed_ms": 20_000,
+                            "keystrokes": { "correct": ks_slow, "incorrect": 0 },
+                            "dirty_words": []
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let done_slow: FinishRunResponse =
+            serde_json::from_slice(&axum::body::to_bytes(fin_slow.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(done_slow.points_awarded, 0);
+        assert!(!done_slow.counted_for_leaderboard);
+
+        // 4) Tampered 30s run with a typo (incorrect=1) -> 0 points & excluded
+        let r_dirty = start_souls(&app).await;
+        store.backdate_run(&r_dirty.run_id, Duration::from_secs(35));
+        let w_dirty: Vec<String> = r_dirty.words.iter().take(30).cloned().collect();
+        let ks_dirty: u32 = w_dirty.iter().map(|w| w.len() as u32 + 1).sum();
+        let fin_dirty = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        serde_json::to_string(&serde_json::json!({
+                            "run_id": r_dirty.run_id,
+                            "completed_words": w_dirty,
+                            "current_word": "",
+                            "elapsed_ms": 30_000,
+                            "keystrokes": { "correct": ks_dirty, "incorrect": 1 },
+                            "dirty_words": [5]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let done_dirty: FinishRunResponse =
+            serde_json::from_slice(&axum::body::to_bytes(fin_dirty.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(done_dirty.points_awarded, 0);
+        assert!(!done_dirty.counted_for_leaderboard);
+
+        // 5) Qualified 45s run (extends seamlessly, 100% acc, >= 20 WPM) -> streak bonus points + ranked on souls_like leaderboard
+        let r_ok = start_souls(&app).await;
+        let ext_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/extend")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"run_id":"{}"}}"#, r_ok.run_id)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ext_res.status(), StatusCode::OK);
+        store.backdate_run(&r_ok.run_id, Duration::from_secs(48));
+        let w_ok: Vec<String> = r_ok.words.iter().take(45).cloned().collect();
+        let ks_ok: u32 = w_ok.iter().map(|w| w.len() as u32 + 1).sum();
+        let fin_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        serde_json::to_string(&serde_json::json!({
+                            "run_id": r_ok.run_id,
+                            "completed_words": w_ok,
+                            "current_word": "",
+                            "elapsed_ms": 45_800,
+                            "keystrokes": { "correct": ks_ok, "incorrect": 0 },
+                            "dirty_words": []
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fin_ok.status(), StatusCode::OK);
+        let done_ok: FinishRunResponse =
+            serde_json::from_slice(&axum::body::to_bytes(fin_ok.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(done_ok.counted_for_leaderboard);
+        assert!(done_ok.points_awarded > 0);
+        assert!(done_ok.streak_bonus_points > 0, "15s+ souls-like run keeps solo accuracy streak multiplier");
+
+        // Verify leaderboard ranks duration=45s via GET /api/leaderboard?metric=souls_like&period=all
+        let lb_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/leaderboard?metric=souls_like&period=all")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lb_res.status(), StatusCode::OK);
+        let lb: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(lb_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(lb["metric"], "souls_like");
+        assert_eq!(lb["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(lb["entries"][0]["value"], 45);
+        assert!(lb["entries"][0]["secondary"].as_str().unwrap().contains("100% acc"));
     }
 }

@@ -114,12 +114,12 @@ test('createLandingHero honors prefers-reduced-motion by painting static frame w
   hero.stop();
 });
 
-test('renderCardArt renders all 11 distinct card banners at 160x64 without error', async () => {
+test('renderCardArt renders all 12 distinct card banners at 160x64 without error', async () => {
   const dom = setupMockDom(false);
   const { renderCardArt } = await import('../static/js/landing-hero.js');
   const kinds = [
     'battle', 'gacha', 'house', 'solo', 'multi', '1v1', 'many',
-    'solo-speed', 'solo-chat', 'solo-train', 'solo-journey',
+    'solo-speed', 'solo-chat', 'solo-train', 'solo-journey', 'solo-souls',
   ];
   const sigs = new Map();
   for (const kind of kinds) {
@@ -132,8 +132,8 @@ test('renderCardArt renders all 11 distinct card banners at 160x64 without error
     assert.ok(dom.getFillCalls() > before, `${kind} should paint pixels`);
     sigs.set(kind, dom.getSig());
   }
-  const uniqueSolo = new Set(['house', 'solo', 'solo-speed', 'solo-chat', 'solo-train', 'solo-journey'].map((k) => sigs.get(k)));
-  assert.equal(uniqueSolo.size, 6, 'house, solo mosaic, and 4 solo cards must each have distinct artwork');
+  const uniqueSolo = new Set(['house', 'solo', 'solo-speed', 'solo-chat', 'solo-train', 'solo-journey', 'solo-souls'].map((k) => sigs.get(k)));
+  assert.equal(uniqueSolo.size, 7, 'house, solo mosaic, and 5 solo cards must each have distinct artwork');
 });
 
 test('pickHeroPreset and createLandingHero adapt canvas resolution for mobile, tablet, and desktop', async () => {

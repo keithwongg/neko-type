@@ -294,12 +294,12 @@
       </div>
     </section>
 
-    <!-- Solo Mode Hub: 4-card 2x2 picker -->
+    <!-- Solo Mode Hub: 5-card picker -->
     <section id="solo-mode-hub" class="battle-panel mode-hub" aria-label="Choose solo mode" hidden>
       <div class="mode-hub-head">
         <div>
           <span class="room-badge">SOLO · CHOOSE MODE</span>
-          <p class="room-status">Pick a speed sprint, cozy coffee chat, 1v1 dummy dojo, or the 8-chapter trail.</p>
+          <p class="room-status">Pick a speed sprint, cozy coffee chat, 1v1 dummy dojo, the 8-chapter trail, or Souls-like 100% survival.</p>
         </div>
         <button id="btn-solo-hub-back" type="button" class="btn-ghost">←&nbsp;back</button>
       </div>
@@ -307,12 +307,12 @@
         <button type="button" class="mode-hub-card" data-solo-pick="free">
           <canvas class="mode-hub-canvas" data-card-art="solo-speed" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Speed</span>
-          <span class="mode-hub-sub">Timed sprints (30s / 1m) on the sunny running track</span>
+          <span class="mode-hub-sub">Timed sprints (30s / 1m / ∞) on the sunny running track</span>
         </button>
         <button type="button" class="mode-hub-card" data-solo-pick="quotes">
           <canvas class="mode-hub-canvas" data-card-art="solo-chat" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Chat</span>
-          <span class="mode-hub-sub">Cozy coffee-chat typing with short, medium &amp; long quotes</span>
+          <span class="mode-hub-sub">Cozy coffee-chat typing with short, medium, long &amp; ∞ quotes</span>
         </button>
         <button type="button" class="mode-hub-card" data-solo-pick="train">
           <canvas class="mode-hub-canvas" data-card-art="solo-train" aria-hidden="true"></canvas>
@@ -324,10 +324,17 @@
           <span class="mode-hub-title">Journey</span>
           <span class="mode-hub-sub">8 cozy pixel-world chapters &amp; the exclusive Explorer Cap</span>
         </button>
+        <button type="button" class="mode-hub-card mode-hub-card-wide" data-solo-pick="souls">
+          <canvas class="mode-hub-canvas" data-card-art="solo-souls" aria-hidden="true"></canvas>
+          <span class="mode-hub-copy">
+            <span class="mode-hub-title">Souls-like</span>
+            <span class="mode-hub-sub">100% accuracy sudden death — one typo or 5s stall ends the run (15s+ &amp; 20+ WPM to score &amp; rank)</span>
+          </span>
+        </button>
       </div>
     </section>
 
-    <!-- Solo mode selector (Free typing vs Quotes vs Story Journey) -->
+    <!-- Solo mode selector (Free typing vs Quotes vs Story Journey vs Souls-like) -->
     <div id="solo-submode-bar" class="solo-submode-bar" hidden>
       <div class="solo-submode-left">
         <button id="btn-solo-back-modes" type="button" class="btn-ghost solo-back-btn">← modes</button>
@@ -336,6 +343,7 @@
           <button type="button" class="mode-pill" data-solo-submode="quotes" aria-pressed="false">chat</button>
           <button type="button" class="mode-pill" data-solo-submode="train" aria-pressed="false">train</button>
           <button type="button" class="mode-pill" data-solo-submode="journey" aria-pressed="false">journey</button>
+          <button type="button" class="mode-pill" data-solo-submode="souls" aria-pressed="false">souls-like</button>
         </nav>
       </div>
       <div class="solo-submode-right">
@@ -365,6 +373,12 @@
     <section id="coffee-stage-wrap" class="track-wrap" aria-label="Two cats having coffee chat" hidden>
       <canvas id="coffee-canvas" class="track-canvas"></canvas>
       <div id="coffee-badge" class="track-badge">MOCHI &amp; LATTE · COFFEE CHAT</div>
+    </section>
+
+    <!-- Solo Souls-like: Sword-Parry Duel Ruins Canvas -->
+    <section id="souls-stage-wrap" class="track-wrap" aria-label="Cat parrying sword attacks in ruins" hidden>
+      <canvas id="souls-canvas" class="track-canvas"></canvas>
+      <div id="souls-badge" class="track-badge">MOCHI VS CINDER KNIGHT · PARRIES 0</div>
     </section>
 
     <!-- Solo Train: 1v1 Practice Dojo -->
@@ -682,6 +696,7 @@
               <button type="button" class="mode-pill active" data-lb-metric="wpm" aria-pressed="true">highest wpm</button>
               <button type="button" class="mode-pill" data-lb-metric="tests" aria-pressed="false">tests</button>
               <button type="button" class="mode-pill" data-lb-metric="spent" aria-pressed="false">points spent</button>
+              <button type="button" class="mode-pill" data-lb-metric="souls_like" aria-pressed="false">souls-like</button>
             </div>
             <div class="mode-toggle" role="group" aria-label="Timeframe">
               <button type="button" class="mode-pill active" data-lb-period="all" aria-pressed="true">all time</button>
@@ -1233,6 +1248,7 @@
           <span id="live-wpm" class="hud-wpm"></span>
           <span id="live-acc" class="hud-acc" aria-live="off"></span>
           <span id="live-mult" class="hud-mult" aria-live="off" data-tooltip="Applies at 100% accuracy streak (+0.1× every 10 clean words, up to ×2.0). Resets on a typo; earned bonus stays."></span>
+          <span id="live-idle" class="hud-idle" aria-live="off"></span>
           <canvas id="bongo-canvas" class="bongo-canvas" aria-hidden="true"></canvas>
         </div>
       </div>

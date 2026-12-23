@@ -13,6 +13,7 @@ import {
   streakMultTenths,
   WPM_WINDOW_MS,
   ACC_WINDOW_KEYSTROKES,
+  SOULS_IDLE_LIMIT_MS,
 } from '../static/js/typing-engine.js';
 import { createTypingView } from '../static/js/typing-view.js';
 
@@ -615,7 +616,7 @@ test('typing-view renders live accuracy color bands, multiplier pill, progressiv
   const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
   assert.ok(appSrc.includes("liveAccEl: document.getElementById('live-acc')"));
   assert.ok(appSrc.includes("liveMultEl: document.getElementById('live-mult')"));
-  assert.equal((appSrc.match(/streakBonus:\s*true/g) || []).length, 3, 'Solo Speed, Chat, and Journey must enable streakBonus (excluding Train/Battle)');
+  assert.equal((appSrc.match(/streakBonus:\s*true/g) || []).length, 4, 'Solo Speed, Chat, Journey, and Souls-like must enable streakBonus (excluding Train/Battle)');
   const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
   for (const sel of [
     '.typing-card[data-streak-tier="1"]',
@@ -684,4 +685,181 @@ test('liveWpm and liveAccuracy track rolling current pace and recent accuracy wh
   // Now mash 10 typos right away -> current accuracy drops immediately to 66.7% (red band), even after a clean streak
   for (let i = 0; i < 10; i++) engAcc.handleChar('z', ta += 50);
   assert.equal(engAcc.getSnapshot(ta).liveAccuracy, 66.7);
+});
+
+test('souls-like mode ends immediately on typo or 5s idle, clamps idle duration, enforces 15s/20wpm, and wires leaderboard UI', () => {
+  assert.equal(SOULS_IDLE_LIMIT_MS, 5000);
+  const words = Array.from({ length: 40 }, () => 'neko');
+
+  // 1) Typo ends immediately with clean submission, backspace is blocked, <15s gets 0 points
+  const eng = createEngine(words, 0, { infinite: true, streakBonus: true, soulsLike: true });
+  let t = 1000;
+  for (const ch of 'neko') eng.handleChar(ch, t += 150);
+  assert.deepEqual(eng.handleBackspace(), { changed: false, steppedBack: false });
+  eng.handleSpace(t += 150);
+  eng.handleChar('n', t += 150);
+  const fatal = eng.handleChar('x', t += 150);
+  assert.equal(fatal.finished, true);
+  assert.equal(fatal.failReason, 'typo');
+  assert.equal(eng.getSnapshot(t).status, 'finished');
+  assert.equal(eng.getSnapshot(t).failReason, 'typo');
+  const sub = eng.getSubmission('sl-1');
+  assert.deepEqual(sub.completed_words, ['neko']);
+  assert.equal(sub.current_word, 'n');
+  assert.equal(sub.keystrokes.incorrect, 0);
+  assert.deepEqual(sub.dirty_words, []);
+  assert.equal(eng.getLocalResult().points_preview, 0, 'under 15s souls-like run earns 0 points');
+
+  // 2) Premature Space on incomplete word ends immediately via mobile inputSync too
+  const engSp = createEngine(words, 0, { infinite: true, streakBonus: true, soulsLike: true });
+  const sync = createInputSync();
+  sync.reset();
+  const spOut = sync.applyInput(engSp, ' ne ', { isComposing: false, nowMs: 1000 });
+  assert.equal(spOut.finishedNow, true);
+  assert.equal(spOut.hadError, true);
+  assert.equal(engSp.getSnapshot(1000).failReason, 'typo');
+
+  // 3) 5s idle death timer freezes duration at last active keystroke (no +5s AFK padding) & 15s+ @ >=20 WPM scores streak points
+  const engIdle = createEngine(words, 0, { infinite: true, streakBonus: true, soulsLike: true });
+  let ti = 1000;
+  // Type 20 clean words across 20s (t = 1000..21000, ~60 WPM)
+  for (let w = 0; w < 20; w++) {
+    for (const ch of 'neko') engIdle.handleChar(ch, ti += 200);
+    engIdle.handleSpace(ti += 200);
+  }
+  const lastActive = ti; // 21000 -> 20s survived
+  assert.equal(engIdle.tick(lastActive + 3000), false);
+  assert.equal(engIdle.getSnapshot(lastActive + 3000).idleMs, 3000);
+  assert.equal(engIdle.getSnapshot(lastActive + 3000).idleRemainingMs, 2000);
+  assert.equal(engIdle.tick(lastActive + 5000), true);
+  assert.equal(engIdle.getSnapshot(lastActive + 5000).failReason, 'idle');
+  const idleSub = engIdle.getSubmission('sl-2');
+  assert.equal(idleSub.elapsed_ms, lastActive - 1200, 'idle death must freeze at last active keystroke, not +5s later');
+  const idleRes = engIdle.getLocalResult();
+  assert.ok(idleRes.points_preview > 0 && idleRes.streak_bonus_points > 0, '15s+ >=20 WPM souls-like run awards streak-boosted points');
+
+  // 4) HUD idle warning pill + 'survived' timer label + Leaderboard & HTML wiring
+  const makeEl = () => ({ textContent: '', innerHTML: '', hidden: false, dataset: {}, style: {}, offsetWidth: 0, classList: { add() {}, remove() {}, toggle() {} }, replaceChildren() {} });
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: true }) };
+  globalThis.document = { body: { classList: { toggle() {}, remove() {} } }, getElementById: () => null };
+  try {
+    const timerLabelEl = makeEl();
+    const liveIdleEl = makeEl();
+    const view = createTypingView({
+      stageEl: makeEl(), wordsInnerEl: makeEl(), caretEl: makeEl(), focusOverlayEl: makeEl(),
+      timerEl: makeEl(), timerLabelEl, liveWpmEl: makeEl(), liveAccEl: makeEl(), liveMultEl: makeEl(), liveIdleEl,
+      resultsEl: makeEl(), typingSectionEl: makeEl(), resWpmEl: makeEl(), resAccEl: makeEl(), resRawEl: makeEl(),
+      resCharsEl: makeEl(), resLapsEl: makeEl(), resPointsEl: makeEl(), resNoteEl: makeEl(), resChartEl: makeEl(), errorBannerEl: makeEl(),
+    });
+    view.updateHud({ status: 'running', durationSecs: 0, elapsedSecs: 10, remainingSecs: 10, liveWpm: 60, liveAccuracy: 100, totalKeystrokes: 50, soulsLike: true, idleMs: 3200, idleRemainingMs: 1800, streakBonusEnabled: true, streakMultTenths: 11 });
+    assert.equal(timerLabelEl.textContent, 'survived');
+    assert.equal(liveIdleEl.textContent, 'idle 2s');
+    view.updateHud({ status: 'running', durationSecs: 0, elapsedSecs: 11, remainingSecs: 11, liveWpm: 60, liveAccuracy: 100, totalKeystrokes: 55, soulsLike: true, idleMs: 400, idleRemainingMs: 4600, streakBonusEnabled: true, streakMultTenths: 11 });
+    assert.equal(liveIdleEl.textContent, '');
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('data-lb-metric="souls_like"'), 'Leaderboard must include souls like metric pill');
+  assert.ok(html.includes('id="live-idle"'), 'HUD must include #live-idle warning pill');
+  assert.ok(html.includes('id="souls-stage-wrap"') && html.includes('id="souls-canvas"'), 'Souls-like must render its dedicated sword-parry stage');
+  const lbSrc = fs.readFileSync(new URL('../static/js/leaderboard.js', import.meta.url), 'utf8');
+  assert.ok(lbSrc.includes("metric === 'souls_like'"), 'leaderboard.js must format souls_like durations');
+  const statsSrc = fs.readFileSync(new URL('../static/js/stats.js', import.meta.url), 'utf8');
+  assert.ok(statsSrc.includes("r.mode === 'souls_like'"), 'stats.js must format souls_like history rows');
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes('createSoulsScene') && appSrc.includes('soulsScene.parry()') && appSrc.includes('soulsScene.iaiSlash(') && appSrc.includes('soulsScene.fail('));
+});
+
+test('souls-scene renders ruins duel arena, parries on each keystroke, triggers Iai slash on multiplier step-up, and shows guard-break / stall defeat', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  let fillCalls = 0;
+  const callouts = [];
+  const makeCtx = () => ({
+    imageSmoothingEnabled: true,
+    fillStyle: '#000',
+    globalAlpha: 1,
+    font: '',
+    textAlign: 'left',
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    clearRect() {},
+    fillRect() { fillCalls += 1; },
+    fillText(txt) { callouts.push(txt); },
+    drawImage() { fillCalls += 1; },
+  });
+  const makeCanvas = () => ({ width: 0, height: 0, getContext: () => makeCtx() });
+  globalThis.document = {
+    createElement: () => makeCanvas(),
+    hidden: false,
+    addEventListener() {},
+  };
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  let rafCb = null;
+  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+  globalThis.cancelAnimationFrame = () => { rafCb = null; };
+  try {
+    const { createSoulsScene } = await import('../static/js/souls-scene.js');
+    const canvas = makeCanvas();
+    const badge = { textContent: '' };
+    const scene = createSoulsScene(canvas, badge);
+    assert.equal(canvas.width, 360);
+    assert.equal(canvas.height, 96);
+    assert.ok(fillCalls > 20, 'initial ruins backdrop + two cats should draw');
+    assert.match(badge.textContent, /PARRIES 0$/);
+
+    scene.start();
+    scene.parry();
+    scene.parry();
+    assert.equal(scene.getParryCount(), 2);
+    assert.match(badge.textContent, /PARRIES 2$/);
+    if (rafCb) rafCb(100);
+    if (rafCb) rafCb(150);
+
+    // Every +0.1x multiplier increase triggers the Iai dash-through slash animation
+    scene.iaiSlash(11);
+    assert.equal(scene.isIaiActive(), true);
+    assert.equal(scene.getParryCount(), 3);
+    // Advance 18 frames at 50ms (0.90s > 0.78s IAI_DURATION) through dash -> Iai cut -> return arc
+    for (let f = 1; f <= 18; f++) {
+      if (rafCb) rafCb(150 + f * 50);
+    }
+    assert.ok(callouts.includes('IAI! ×1.1'), 'Iai slash must render ×1.1 callout');
+    assert.equal(scene.isIaiActive(), false, 'Iai animation settles cleanly back to normal parrying');
+
+    scene.setIdleThreat(0.8);
+    if (rafCb) rafCb(1200);
+
+    scene.fail('typo');
+    assert.equal(scene.isFailed(), true);
+    assert.match(badge.textContent, /GUARD BROKEN$/);
+    // Further parry/iai calls after guard break must be ignored
+    scene.parry();
+    scene.iaiSlash(12);
+    assert.equal(scene.getParryCount(), 3);
+
+    scene.reset();
+    assert.equal(scene.isFailed(), false);
+    assert.equal(scene.getParryCount(), 0);
+    assert.match(badge.textContent, /PARRIES 0$/);
+
+    scene.fail('idle');
+    assert.match(badge.textContent, /STALLED OUT$/);
+    scene.stop();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+  }
 });

@@ -2,6 +2,7 @@ import { createEngine, createInputSync } from './typing-engine.js';
 import { createTypingView } from './typing-view.js';
 import { createTrainingTrack } from './training-track.js';
 import { createCoffeeScene } from './coffee-scene.js';
+import { createSoulsScene } from './souls-scene.js';
 import { createJourneyScene, renderFinishFlag, renderJourneyStopIcon, THEME_COLORS } from './journey-scene.js';
 import { createBongoCat, getCat, hydrateCatalogCats, hydrateProfileOutfits, renderAccessoryPreview, renderCatPreview } from './cat-sprites.js';
 import { createLandingHero, renderCardArt } from './landing-hero.js';
@@ -37,6 +38,7 @@ const inputSync = createInputSync();
 const stageEl = document.getElementById('typing-stage');
 const soloTrackWrap = document.getElementById('solo-track-wrap');
 const coffeeStageWrap = document.getElementById('coffee-stage-wrap');
+const soulsStageWrap = document.getElementById('souls-stage-wrap');
 const soloSubmodeBar = document.getElementById('solo-submode-bar');
 const soloSubmodeButtons = Array.from(document.querySelectorAll('[data-solo-submode]'));
 const soloTrainPanel = document.getElementById('solo-train-panel');
@@ -135,6 +137,7 @@ const view = createTypingView({
   liveWpmEl: document.getElementById('live-wpm'),
   liveAccEl: document.getElementById('live-acc'),
   liveMultEl: document.getElementById('live-mult'),
+  liveIdleEl: document.getElementById('live-idle'),
   resultsEl: document.getElementById('results-card'),
   typingSectionEl: document.getElementById('typing-section'),
   resWpmEl: document.getElementById('res-wpm'),
@@ -165,6 +168,11 @@ const coffeeScene = createCoffeeScene(
   document.getElementById('coffee-badge'),
   initialCatId,
 );
+const soulsScene = createSoulsScene(
+  document.getElementById('souls-canvas'),
+  document.getElementById('souls-badge'),
+  initialCatId,
+);
 const bongoCat = createBongoCat(document.getElementById('bongo-canvas'), initialCatId);
 const landingHero = createLandingHero(landingHeroCanvas);
 
@@ -172,7 +180,7 @@ let catalogData = null;
 let profileData = null;
 let navMode = 'guide'; // 'guide' | 'play' | 'solo' | 'battle' | 'leaderboard' | 'gacha' | 'cats' | 'house' | 'stats'
 let lastAppNav = 'house';
-let soloSubMode = 'hub'; // 'hub' | 'free' (speed) | 'quotes' (chat) | 'train' | 'journey'
+let soloSubMode = 'hub'; // 'hub' | 'free' (speed) | 'quotes' (chat) | 'train' | 'journey' | 'souls'
 let quoteLength = 'all'; // 'all' | 'short' | 'medium' | 'long'
 let lastQuoteId = null;
 let activeQuoteMeta = null;
@@ -267,6 +275,7 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
   track.setCat(prof.active_cat_id);
   journeyScene.setCat(prof.active_cat_id);
   coffeeScene.setCats(prof.active_cat_id, pickCompanionCatId(prof.active_cat_id));
+  soulsScene.setCat(prof.active_cat_id);
   bongoCat.setCat(prof.active_cat_id);
   if (!landingRootEl.hidden) {
     landingHero.refresh();
@@ -522,18 +531,26 @@ function isInfiniteRun() {
   return Boolean(currentRun?.infinite);
 }
 
+function isSoulsLikeRun() {
+  return navMode === 'solo' && soloSubMode === 'souls';
+}
+
 let activeQuoteRanges = [];
 let extendingRunId = null;
 let extendCapReached = false;
+let lastSoulsMultTenths = 10;
 
 function syncInfiniteControls(snap = null) {
-  const inf = isInfiniteRun() && navMode === 'solo' && !isBattleTypingMode();
+  const souls = isSoulsLikeRun() || Boolean(currentRun?.souls_like);
+  const inf = isInfiniteRun() && !souls && navMode === 'solo' && !isBattleTypingMode();
   if (finishRunBtn) {
     finishRunBtn.hidden = !inf;
     finishRunBtn.disabled = !inf || finishing || snap?.status !== 'running';
   }
   if (shortcutHintEl) {
-    shortcutHintEl.textContent = inf ? 'shift + enter finish · tab + enter restart' : 'tab + enter';
+    shortcutHintEl.textContent = souls
+      ? '100% accuracy · 5s idle limit · tab + enter restart'
+      : inf ? 'shift + enter finish · tab + enter restart' : 'tab + enter';
   }
 }
 
@@ -915,6 +932,7 @@ function openJourneyMap() {
   stopTickLoop();
   track.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   journeyScene.stop();
   bongoCat.reset();
   finishing = false;
@@ -928,6 +946,7 @@ function openJourneyMap() {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   soloTrainPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -951,6 +970,7 @@ async function startJourneyChapter(chapterId) {
   stopTickLoop();
   track.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   finishing = false;
   resetStealthRunMeta();
   activeStoryChapter = ch;
@@ -961,6 +981,7 @@ async function startJourneyChapter(chapterId) {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = false;
@@ -1011,6 +1032,7 @@ async function loadQuoteRun(len = quoteLength) {
   stopTickLoop();
   track.stop();
   journeyScene.stop();
+  soulsScene.stop();
   finishing = false;
   resetStealthRunMeta();
   quoteLength = len;
@@ -1023,6 +1045,7 @@ async function loadQuoteRun(len = quoteLength) {
   durationNavEl.hidden = true;
   quoteLengthNavEl.hidden = false;
   soloTrackWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
@@ -1108,6 +1131,10 @@ function startTickLoop() {
       });
     } else if (isQuoteRun()) {
       // Coffee-chat talking state is driven directly by keystrokes (coffeeScene.hit)
+    } else if (isSoulsLikeRun()) {
+      const idleThreat = snap.idleMs >= 2500 ? Math.min(1, (snap.idleMs - 2500) / 2500) : 0;
+      soulsScene.setIdleThreat(idleThreat);
+      soulsScene.setStreakTier(snap.streakMultTenths >= 11 ? 1 : 0);
     } else if (navMode === 'solo' && !isBattleTypingMode()) {
       track.updateTelemetry({
         trackChars: snap.trackChars,
@@ -1125,6 +1152,7 @@ function startTickLoop() {
     if (justFinished) {
       stopTickLoop();
       bongoCat.reset();
+      if (isSoulsLikeRun()) soulsScene.fail(snap.failReason || 'idle');
       if (navMode === 'solo' && !isBattleTypingMode()) {
         finishSoloRun();
       } else {
@@ -1154,6 +1182,7 @@ async function finishSoloRun() {
 
   const inStory = isJourneyRun();
   const inQuote = isQuoteRun();
+  const inSouls = isSoulsLikeRun() || Boolean(currentRun?.souls_like);
   const inInfinite = isInfiniteRun();
   syncInfiniteControls();
   const storyChapter = inStory ? activeStoryChapter : null;
@@ -1165,12 +1194,14 @@ async function finishSoloRun() {
   const runId = currentRun.run_id;
   inputEl.blur();
   const sub = engine.getSubmission(runId);
-  const samples = engine.getSnapshot(performance.now()).wpmSamples;
+  const finSnap = engine.getSnapshot(performance.now());
+  const samples = finSnap.wpmSamples;
+  const failReason = finSnap.failReason;
   const localFallback = engine.getLocalResult();
-  if (!inStory && !inQuote && !inInfinite) prefetchRun(durationSecs);
+  if (!inStory && !inQuote && !inInfinite && !inSouls) prefetchRun(durationSecs);
 
-  const formatTotalDuration = (ms) => {
-    const total = Math.max(1, Math.round(ms / 1000));
+  const formatTotalDuration = (ms, floorSecs = false) => {
+    const total = floorSecs ? Math.max(0, Math.floor(ms / 1000)) : Math.max(1, Math.round(ms / 1000));
     if (total < 60) return `${total}s`;
     const h = Math.floor(total / 3600);
     const m = Math.floor((total % 3600) / 60);
@@ -1181,14 +1212,18 @@ async function finishSoloRun() {
   };
 
   const showQuoteMeta = (q) => {
-    const hideLaps = inStory || inQuote;
+    const hideLaps = inStory || inQuote || inSouls;
     resLapsBox.hidden = hideLaps;
     resGridEl.classList.toggle('no-laps', hideLaps);
     if (resTimeBox && resTimeEl) {
-      resTimeBox.hidden = !inInfinite;
-      if (inInfinite) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms);
+      resTimeBox.hidden = !(inInfinite || inSouls);
+      if (inSouls) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms, true);
+      else if (inInfinite) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms);
     }
-    if (inInfinite) {
+    if (inSouls) {
+      resQuoteSource.hidden = true;
+      nextTestBtn.textContent = 'try again ↻';
+    } else if (inInfinite) {
       resQuoteSource.hidden = true;
       nextTestBtn.textContent = inQuote ? 'new ∞ chat ↻' : 'new ∞ speed ↻';
     } else if (q) {
@@ -1209,9 +1244,20 @@ async function finishSoloRun() {
     });
     if (!res.ok) throw new Error(`status ${res.status}`);
     if (currentRun?.run_id !== runId) return;
-    const shortNote = inInfinite && canonical.counted_for_leaderboard === false
-      ? 'Under 15s infinite session — points awarded (15s+ counts toward leaderboards & stats).'
-      : '';
+    let shortNote = '';
+    if (inSouls) {
+      const durText = formatTotalDuration(sub.elapsed_ms, true);
+      const reason = failReason === 'idle' ? 'Ended by 5s idle stall' : 'Ended on first typo';
+      if (canonical.counted_for_leaderboard === false) {
+        shortNote = sub.elapsed_ms < 15_000
+          ? `${reason} (${durText}) — under 15s earns 0 points and does not rank.`
+          : `${reason} (${durText}) — pace below 20 WPM earns 0 points and does not rank.`;
+      } else {
+        shortNote = `${reason} after ${durText} — recorded on the Souls-like leaderboard!`;
+      }
+    } else if (inInfinite && canonical.counted_for_leaderboard === false) {
+      shortNote = 'Under 15s infinite session — points awarded (15s+ counts toward leaderboards & stats).';
+    }
     view.showResults(canonical, samples, shortNote);
     renderStoryResult(canonical.story || null, storyChapter);
     showQuoteMeta(canonical.quote || quoteMeta);
@@ -1220,6 +1266,7 @@ async function finishSoloRun() {
     lastStealthAcc = canonical.accuracy;
     lastStealthWpm = canonical.net_wpm;
     syncStealthStatus();
+    if (canonical.counted_for_leaderboard) leaderboard.invalidate();
     refreshProfile();
   } catch {
     if (currentRun?.run_id !== runId) return;
@@ -1237,11 +1284,77 @@ async function finishSoloRun() {
   }
 }
 
+async function loadSoulsLikeRun() {
+  const seq = ++soloRunReqSeq;
+  stopTickLoop();
+  track.stop();
+  journeyScene.stop();
+  coffeeScene.stop();
+  finishing = false;
+  resetStealthRunMeta();
+  activeStoryChapter = null;
+  activeQuoteMeta = null;
+  nextUnlockedChapterId = null;
+
+  durationNavEl.hidden = true;
+  quoteLengthNavEl.hidden = true;
+  soloTrackWrap.hidden = true;
+  coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = false;
+  soloTrainPanel.hidden = true;
+  journeyMapPanel.hidden = true;
+  journeyTrackWrap.hidden = true;
+  journeyBackBtn.hidden = true;
+  quoteSourceLine.hidden = true;
+  resQuoteSource.hidden = true;
+  controlsRowEl.hidden = false;
+  restartBtn.textContent = '↻ restart';
+  activeQuoteRanges = [];
+  extendingRunId = null;
+  extendCapReached = false;
+  lastSoulsMultTenths = 10;
+  syncInfiniteControls();
+  renderStoryResult(null, null);
+  view.showError('');
+  retryBtn.hidden = true;
+  view.showTypingView();
+  soulsScene.setCat(profileData?.active_cat_id || initialCatId);
+  soulsScene.reset();
+  if (!stealth.isActive()) soulsScene.start();
+  bongoCat.reset();
+
+  try {
+    const { res, data: nextRun } = await fetchJson('/api/runs/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ souls_like: true }),
+    });
+    if (!res.ok) throw new Error(`status ${res.status}`);
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'souls') return;
+    currentRun = nextRun;
+    engine = createEngine(currentRun.words, 0, { infinite: true, streakBonus: true, soulsLike: true });
+    view.renderWords(currentRun.words);
+    const initSnap = engine.getSnapshot(performance.now());
+    view.updateHud(initSnap);
+    syncInfiniteControls(initSnap);
+    syncInputBuffer({ focus: true });
+    view.setFocused(true);
+    afterSoloRunLoaded();
+  } catch {
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'souls') return;
+    engine = null;
+    view.showError('Could not reach the Neko Type server.');
+    retryBtn.hidden = false;
+    markStealthOffline();
+  }
+}
+
 async function loadSoloRun(dur = durationSecs) {
   const seq = ++soloRunReqSeq;
   stopTickLoop();
   journeyScene.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   finishing = false;
   resetStealthRunMeta();
   activeStoryChapter = null;
@@ -1254,6 +1367,7 @@ async function loadSoloRun(dur = durationSecs) {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = false;
   coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
@@ -1431,6 +1545,7 @@ function openTrainPanel() {
   track.stop();
   journeyScene.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   battle.exit();
   bongoCat.reset();
   finishing = false;
@@ -1444,6 +1559,7 @@ function openTrainPanel() {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -1558,12 +1674,14 @@ function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {})
   track.stop();
   journeyScene.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   bongoCat.reset();
   finishing = false;
   activeStoryChapter = null;
   activeQuoteMeta = null;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
@@ -1663,6 +1781,25 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
     } else if (snap.status === 'running') {
       startTickLoop();
     }
+  } else if (isSoulsLikeRun()) {
+    if (hadError || finishedNow) {
+      soulsScene.fail(snap.failReason || 'typo');
+    } else {
+      soulsScene.setIdleThreat(0);
+      const curTenths = snap.streakMultTenths || 10;
+      soulsScene.setStreakTier(curTenths >= 17 ? 3 : curTenths >= 14 ? 2 : curTenths >= 11 ? 1 : 0);
+      if (curTenths > lastSoulsMultTenths) {
+        lastSoulsMultTenths = curTenths;
+        soulsScene.iaiSlash(curTenths);
+      } else {
+        soulsScene.parry();
+      }
+    }
+    if (finishedNow) {
+      finishSoloRun();
+    } else if (snap.status === 'running') {
+      startTickLoop();
+    }
   } else if (navMode === 'solo' && !isBattleTypingMode()) {
     track.updateTelemetry({
       trackChars: snap.trackChars,
@@ -1720,7 +1857,7 @@ function applySyncedInput(out) {
 
 inputEl.addEventListener('keydown', (e) => {
   if (!isInputAllowed()) return;
-  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun()) {
+  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun() && !isSoulsLikeRun()) {
     if (engine.getSnapshot(performance.now()).status === 'running') {
       e.preventDefault();
       endInfiniteRun();
@@ -1748,14 +1885,14 @@ inputEl.addEventListener('keydown', (e) => {
     e.preventDefault();
     const prevIdx = engine.getActiveIndex();
     const res = engine.handleSpace(performance.now());
-    if (res.advanced) {
+    if (res.advanced || res.finished) {
       if (res.finished) {
         inputSync.reset();
         setInputValueAndCaret('');
       } else {
         syncInputBuffer();
       }
-      handleAfterMutation([prevIdx, prevIdx + 1], res.error, res.finished);
+      handleAfterMutation(res.advanced ? [prevIdx, prevIdx + 1] : [prevIdx], res.error, res.finished);
     } else {
       syncInputBuffer();
     }
@@ -1812,7 +1949,7 @@ document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
   if (stealthHintModal?.open || specialEvents.isOpen()) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun() && isInputAllowed()) {
+  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun() && !isSoulsLikeRun() && isInputAllowed()) {
     if (engine?.getSnapshot(performance.now()).status === 'running') {
       e.preventDefault();
       endInfiniteRun();
@@ -2104,12 +2241,13 @@ function enterStealth(rawSkin, { fromReload = false, roomCode = null } = {}) {
     : { navMode, roomCode: null, soloSubMode, chapterId: activeStoryChapter?.id ?? null };
   track.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   journeyScene.stop();
   landingHero.stop();
   persistStealth(true, skin);
   stealth.enter(skin, navOpts());
 
-  if (!fromReload && navMode === 'solo' && (soloSubMode === 'free' || soloSubMode === 'quotes') && engine) {
+  if (!fromReload && navMode === 'solo' && (soloSubMode === 'free' || soloSubMode === 'quotes' || soloSubMode === 'souls') && engine) {
     // Keep active idle/finished run intact
   } else if (!fromReload && navMode === 'solo' && soloSubMode === 'journey' && journeyMapPanel.hidden && activeStoryChapter && engine) {
     // Keep active idle/finished Journey chapter intact
@@ -2149,6 +2287,7 @@ function exitStealth() {
     if (document.getElementById('results-card').hidden) {
       if (isJourneyRun()) journeyScene.start();
       else if (isQuoteRun()) coffeeScene.start();
+      else if (isSoulsLikeRun()) soulsScene.start();
       else track.start();
     }
     requestAnimationFrame(() => view.syncLayout());
@@ -2232,7 +2371,7 @@ function setOffline(offline) {
 
 function handleReconnect() {
   if (!catalogData) bootstrapCatalogAndProfile();
-  if (navMode === 'solo' && !engine && (soloSubMode === 'free' || soloSubMode === 'quotes' || activeStoryChapter)) {
+  if (navMode === 'solo' && !engine && (soloSubMode === 'free' || soloSubMode === 'quotes' || soloSubMode === 'souls' || activeStoryChapter)) {
     reloadCurrentSolo();
   }
 }
@@ -2358,6 +2497,7 @@ function openSoloHub() {
   track.stop();
   journeyScene.stop();
   coffeeScene.stop();
+  soulsScene.stop();
   battle.exit();
   bongoCat.reset();
   finishing = false;
@@ -2373,6 +2513,7 @@ function openSoloHub() {
   quoteLengthNavEl.hidden = true;
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
   soloTrainPanel.hidden = true;
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
@@ -2409,9 +2550,15 @@ function enterSoloSubmode(next, { force = false } = {}) {
     openTrainPanel();
   } else if (soloSubMode === 'quotes') {
     loadQuoteRun(quoteLength);
+  } else if (soloSubMode === 'souls') {
+    track.stop();
+    journeyScene.stop();
+    coffeeScene.stop();
+    loadSoulsLikeRun();
   } else {
     journeyScene.stop();
     coffeeScene.stop();
+    soulsScene.stop();
     if (!stealth.isActive()) track.start();
     loadSoloRun(durationSecs);
   }
@@ -2569,6 +2716,7 @@ nextChapterBtn.addEventListener('click', () => {
 const reloadCurrentSolo = () => {
   if (isJourneyRun()) startJourneyChapter(activeStoryChapter.id);
   else if (isQuoteRun()) loadQuoteRun(quoteLength);
+  else if (isSoulsLikeRun()) loadSoulsLikeRun();
   else loadSoloRun(durationSecs);
 };
 
