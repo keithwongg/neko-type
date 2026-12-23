@@ -1,7 +1,13 @@
 export const MAX_EXTRA_CHARS = 10;
 export const LAP_CHARS = 150;
 export const INPUT_SENTINEL = ' ';
+export const STREAK_STEP_WORDS = 10;
+export const STREAK_MAX_TENTHS = 20;
 const MAX_UNTIMED_SAMPLE_SECS = 600;
+
+export function streakMultTenths(cleanStreak) {
+  return Math.min(STREAK_MAX_TENTHS, 10 + Math.floor(Math.max(0, cleanStreak) / STREAK_STEP_WORDS));
+}
 
 const PRINTABLE_ASCII_RE = /^[!-~]$/;
 const SMART_PUNCT_RE = /[\u2018\u2019\u2032\u201C\u201D\u2033\u2013\u2014\u00A0]/g;
@@ -23,13 +29,27 @@ export function normalizeTypingText(raw) {
 
 function calcAccuracy(keystrokes) {
   const totalKs = keystrokes.correct + keystrokes.incorrect;
-  return totalKs === 0 ? 0 : Math.round((keystrokes.correct / totalKs) * 1000) / 10;
+  if (totalKs === 0) return 0;
+  const raw = Math.round((keystrokes.correct / totalKs) * 1000) / 10;
+  return keystrokes.incorrect > 0 ? Math.min(99.9, raw) : raw;
 }
 
-// Mirrors src/runs.rs::score_run so local fallback matches canonical server scores.
-export function scoreRun(targetWords, durationSecs, completedWords, currentWord, elapsedMs, keystrokes) {
+// Mirrors src/runs.rs::score_run_full so local fallback matches canonical server scores.
+export function scoreRun(
+  targetWords,
+  durationSecs,
+  completedWords,
+  currentWord,
+  elapsedMs,
+  keystrokes,
+  { streakBonus = false, dirtyWords = [] } = {},
+) {
   const chars = { correct: 0, incorrect: 0, extra: 0, missed: 0 };
+  const dirtySet = new Set(dirtyWords);
   let wpmCorrectChars = 0;
+  let weightedCharsTenths = 0;
+  let cleanStreak = 0;
+  let maxStreakWords = 0;
 
   for (let i = 0; i < completedWords.length; i++) {
     const target = targetWords[i];
@@ -41,18 +61,39 @@ export function scoreRun(targetWords, durationSecs, completedWords, currentWord,
     }
     if (typed.length > target.length) chars.extra += typed.length - target.length;
     else if (typed.length < target.length) chars.missed += target.length - typed.length;
-    if (typed === target) wpmCorrectChars += target.length + 1;
+    if (typed === target) {
+      const wordChars = target.length + 1;
+      wpmCorrectChars += wordChars;
+      if (dirtySet.has(i)) {
+        cleanStreak = 0;
+        weightedCharsTenths += wordChars * 10;
+      } else {
+        weightedCharsTenths += wordChars * streakMultTenths(cleanStreak);
+        cleanStreak += 1;
+        if (cleanStreak > maxStreakWords) maxStreakWords = cleanStreak;
+      }
+    } else {
+      dirtySet.add(i);
+      cleanStreak = 0;
+    }
   }
 
   if (currentWord && completedWords.length < targetWords.length) {
-    const target = targetWords[completedWords.length];
+    const curIdx = completedWords.length;
+    const target = targetWords[curIdx];
     const common = Math.min(target.length, currentWord.length);
     for (let j = 0; j < common; j++) {
       if (target[j] === currentWord[j]) chars.correct += 1;
       else chars.incorrect += 1;
     }
     if (currentWord.length > target.length) chars.extra += currentWord.length - target.length;
-    if (target.startsWith(currentWord)) wpmCorrectChars += currentWord.length;
+    if (target.startsWith(currentWord)) {
+      wpmCorrectChars += currentWord.length;
+      const mult = dirtySet.has(curIdx) ? 10 : streakMultTenths(cleanStreak);
+      weightedCharsTenths += currentWord.length * mult;
+    } else {
+      dirtySet.add(curIdx);
+    }
   }
 
   const finishedEarly = durationSecs === 0 || completedWords.length === targetWords.length;
@@ -60,11 +101,18 @@ export function scoreRun(targetWords, durationSecs, completedWords, currentWord,
   const netWpm = Math.round((wpmCorrectChars / 5) / minutes);
   const totalKs = keystrokes.correct + keystrokes.incorrect;
   const rawWpm = Math.round((totalKs / 5) / minutes);
-  const accuracy = totalKs === 0 ? 0 : Math.round((keystrokes.correct / totalKs) * 1000) / 10;
+  const hasErrors = chars.incorrect > 0 || chars.extra > 0 || chars.missed > 0 || keystrokes.incorrect > 0;
+  const rawAcc = totalKs === 0 ? 0 : Math.round((keystrokes.correct / totalKs) * 1000) / 10;
+  const accuracy = hasErrors ? Math.min(99.9, rawAcc) : rawAcc;
   const laps = Math.round((wpmCorrectChars / LAP_CHARS) * 100) / 100;
-  const pointsPreview = netWpm === 0 || accuracy < 50
+  const basePoints = netWpm === 0 || accuracy < 50
     ? 0
     : Math.max(1, Math.round(wpmCorrectChars * 1.2 * (accuracy / 100)));
+  const streakValid = streakBonus && (keystrokes.incorrect === 0 || dirtySet.size > 0);
+  const weightedPoints = !streakValid || netWpm === 0 || accuracy < 50 || weightedCharsTenths === 0
+    ? basePoints
+    : Math.max(basePoints, Math.round((weightedCharsTenths / 10) * 1.2 * (accuracy / 100)));
+  const streakBonusPoints = Math.max(0, weightedPoints - basePoints);
 
   return {
     net_wpm: netWpm,
@@ -72,15 +120,19 @@ export function scoreRun(targetWords, durationSecs, completedWords, currentWord,
     accuracy,
     chars,
     laps,
-    points_preview: pointsPreview,
+    points_preview: weightedPoints,
+    streak_bonus_points: streakBonusPoints,
+    max_streak_words: streakValid ? maxStreakWords : 0,
   };
 }
 
-export function createEngine(initialWords, durationSecs, { infinite = false } = {}) {
+export function createEngine(initialWords, durationSecs, { infinite = false, streakBonus = false } = {}) {
   const words = Array.from(initialWords);
   let status = 'idle';
   let activeIndex = 0;
   const typed = [''];
+  const dirtyWords = new Set();
+  let cleanStreak = 0;
   let startedAtMs = null;
   let elapsedMs = 0;
   const keystrokes = { correct: 0, incorrect: 0 };
@@ -111,6 +163,19 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
     if (c > maxTrackChars) maxTrackChars = c;
   }
 
+  function recomputeLiveStreak() {
+    if (dirtyWords.has(activeIndex)) {
+      cleanStreak = 0;
+      return;
+    }
+    let s = 0;
+    for (let i = activeIndex - 1; i >= 0; i -= 1) {
+      if (typed[i] === words[i] && !dirtyWords.has(i)) s += 1;
+      else break;
+    }
+    cleanStreak = s;
+  }
+
   function startNow(nowMs) {
     if (status !== 'idle') return false;
     status = 'running';
@@ -129,16 +194,24 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
     const target = words[activeIndex];
     const cur = typed[activeIndex];
     if (cur.length >= target.length + MAX_EXTRA_CHARS) {
+      dirtyWords.add(activeIndex);
+      cleanStreak = 0;
       return { accepted: false, error: true };
     }
     const isCorrect = cur.length < target.length && ch === target[cur.length];
     typed[activeIndex] = cur + ch;
-    if (isCorrect) keystrokes.correct += 1;
-    else keystrokes.incorrect += 1;
+    if (isCorrect) {
+      keystrokes.correct += 1;
+    } else {
+      keystrokes.incorrect += 1;
+      dirtyWords.add(activeIndex);
+      cleanStreak = 0;
+    }
 
     // Finish immediately on the exact last char of the last word (story, quotes, and 10s duel rounds)
     if (!infinite && activeIndex === words.length - 1 && typed[activeIndex] === target) {
       completedWpmChars += target.length + 1;
+      if (!dirtyWords.has(activeIndex)) cleanStreak += 1;
       activeIndex = words.length;
       elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
       status = 'finished';
@@ -164,8 +237,12 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
     if (exact) {
       keystrokes.correct += 1;
       completedWpmChars += words[activeIndex].length + 1;
+      if (dirtyWords.has(activeIndex)) cleanStreak = 0;
+      else cleanStreak += 1;
     } else {
       keystrokes.incorrect += 1;
+      dirtyWords.add(activeIndex);
+      cleanStreak = 0;
     }
     activeIndex += 1;
 
@@ -204,6 +281,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
       if (typed[activeIndex] === words[activeIndex]) {
         completedWpmChars -= words[activeIndex].length + 1;
       }
+      recomputeLiveStreak();
       return { changed: true, steppedBack: true };
     }
     return { changed: false, steppedBack: false };
@@ -223,6 +301,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
         completedWpmChars -= words[activeIndex].length + 1;
       }
       typed[activeIndex] = '';
+      recomputeLiveStreak();
       return { changed: true, steppedBack: true };
     }
     return { changed: false, steppedBack: false };
@@ -293,6 +372,10 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
       elapsedSecs,
       liveWpm,
       liveAccuracy: calcAccuracy(keystrokes),
+      totalKeystrokes: keystrokes.correct + keystrokes.incorrect,
+      streakBonusEnabled: streakBonus,
+      cleanStreak,
+      streakMultTenths: streakBonus ? streakMultTenths(cleanStreak) : 10,
       wpmChars,
       trackChars: maxTrackChars,
       wpmSamples,
@@ -300,17 +383,26 @@ export function createEngine(initialWords, durationSecs, { infinite = false } = 
   }
 
   function getSubmission(runId) {
+    const dirtyList = [];
+    for (const idx of dirtyWords) {
+      if (idx <= activeIndex) dirtyList.push(idx);
+    }
+    dirtyList.sort((a, b) => a - b);
     return {
       run_id: runId,
       completed_words: completedSlice(),
       current_word: currentWord(),
       elapsed_ms: Math.round(elapsedMs),
       keystrokes: { ...keystrokes },
+      dirty_words: dirtyList,
     };
   }
 
   function getLocalResult() {
-    return scoreRun(words, durationSecs, completedSlice(), currentWord(), elapsedMs, keystrokes);
+    return scoreRun(words, durationSecs, completedSlice(), currentWord(), elapsedMs, keystrokes, {
+      streakBonus,
+      dirtyWords: Array.from(dirtyWords),
+    });
   }
 
   return {

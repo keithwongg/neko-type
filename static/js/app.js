@@ -133,6 +133,8 @@ const view = createTypingView({
   timerEl: document.getElementById('timer'),
   timerLabelEl: document.getElementById('timer-label'),
   liveWpmEl: document.getElementById('live-wpm'),
+  liveAccEl: document.getElementById('live-acc'),
+  liveMultEl: document.getElementById('live-mult'),
   resultsEl: document.getElementById('results-card'),
   typingSectionEl: document.getElementById('typing-section'),
   resWpmEl: document.getElementById('res-wpm'),
@@ -988,7 +990,7 @@ async function startJourneyChapter(chapterId) {
     activeQuoteRanges = [];
     extendingRunId = null;
     extendCapReached = false;
-    engine = createEngine(currentRun.words, 0);
+    engine = createEngine(currentRun.words, 0, { streakBonus: true });
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
     syncInfiniteControls();
@@ -1068,7 +1070,7 @@ async function loadQuoteRun(len = quoteLength) {
       quoteSourceLine.textContent = `— ${activeQuoteMeta.source} · ${activeQuoteMeta.tier}`;
       quoteSourceLine.hidden = false;
     }
-    engine = createEngine(currentRun.words, 0, { infinite: Boolean(currentRun.infinite) });
+    engine = createEngine(currentRun.words, 0, { infinite: Boolean(currentRun.infinite), streakBonus: true });
     view.renderWords(currentRun.words);
     const initSnap = engine.getSnapshot(performance.now());
     view.updateHud(initSnap);
@@ -1275,7 +1277,7 @@ async function loadSoloRun(dur = durationSecs) {
     const nextRun = await consumeRun(dur);
     if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
     currentRun = nextRun;
-    engine = createEngine(currentRun.words, currentRun.duration_secs, { infinite: Boolean(currentRun.infinite) });
+    engine = createEngine(currentRun.words, currentRun.duration_secs, { infinite: Boolean(currentRun.infinite), streakBonus: true });
     view.renderWords(currentRun.words);
     const initSnap = engine.getSnapshot(performance.now());
     view.updateHud(initSnap);

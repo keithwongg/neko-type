@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,8 @@ const INFINITE_SPEED_EXTEND_WORDS: usize = 80;
 const MAX_INFINITE_WORDS: usize = 10_000;
 const INFINITE_MIN_LEADERBOARD_MS: u64 = 15_000;
 const MAX_INFINITE_ELAPSED_MS: u64 = 2 * 60 * 60 * 1000;
+pub(crate) const STREAK_STEP_WORDS: u32 = 10;
+pub(crate) const STREAK_MAX_TENTHS: u32 = 20; // 2.0x cap at 100 flawless words
 pub(crate) const LAP_CHARS: f64 = 150.0;
 
 fn is_false(v: &bool) -> bool {
@@ -362,6 +364,8 @@ pub struct FinishRunRequest {
     pub current_word: String,
     pub elapsed_ms: u64,
     pub keystrokes: Keystrokes,
+    #[serde(default)]
+    pub dirty_words: Vec<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -391,6 +395,10 @@ pub struct FinishRunResponse {
     pub chars: CharStats,
     pub laps: f64,
     pub points_preview: u32,
+    #[serde(default)]
+    pub streak_bonus_points: u32,
+    #[serde(default)]
+    pub max_streak_words: u32,
     #[serde(default)]
     pub points_awarded: u32,
     #[serde(default)]
@@ -588,7 +596,7 @@ pub async fn finish_run(
             "elapsed_ms exceeds server elapsed time",
         ));
     }
-    let mut scored = score_run_with_mode(&record.words, record.duration_secs, record.infinite, &req)
+    let mut scored = score_run_full(&record.words, record.duration_secs, record.infinite, true, &req)
         .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
 
     let run_mode: Option<&'static str> = if record.story_chapter.is_some() {
@@ -721,6 +729,10 @@ fn is_valid_typed_word(word: &str, target_len: usize) -> bool {
 // ponytail: Phase 1 trusts elapsed_ms within duration window & keystroke counts; Phase 3 economy should add start-ping/timing checks before persisting points
 const POINTS_PER_CHAR: f64 = 1.2;
 
+pub fn streak_mult_tenths(clean_streak: u32) -> u32 {
+    (10 + clean_streak / STREAK_STEP_WORDS).min(STREAK_MAX_TENTHS)
+}
+
 pub fn compute_base_points(correct_chars: u32, net_wpm: u32, accuracy: f64) -> u32 {
     if net_wpm == 0 || accuracy < 50.0 {
         0
@@ -731,22 +743,36 @@ pub fn compute_base_points(correct_chars: u32, net_wpm: u32, accuracy: f64) -> u
     }
 }
 
+pub fn compute_weighted_points(weighted_chars_tenths: u64, net_wpm: u32, accuracy: f64) -> u32 {
+    if net_wpm == 0 || accuracy < 50.0 || weighted_chars_tenths == 0 {
+        0
+    } else {
+        ((weighted_chars_tenths as f64 / 10.0) * POINTS_PER_CHAR * (accuracy / 100.0))
+            .round()
+            .max(1.0) as u32
+    }
+}
+
 pub fn score_run(
     target_words: &[String],
     duration_secs: u16,
     req: &FinishRunRequest,
 ) -> Result<FinishRunResponse, &'static str> {
-    score_run_with_mode(target_words, duration_secs, false, req)
+    score_run_full(target_words, duration_secs, false, false, req)
 }
 
-pub fn score_run_with_mode(
+pub fn score_run_full(
     target_words: &[String],
     duration_secs: u16,
     infinite: bool,
+    streak_bonus_enabled: bool,
     req: &FinishRunRequest,
 ) -> Result<FinishRunResponse, &'static str> {
     if req.completed_words.len() > target_words.len() {
         return Err("completed_words exceeds word list");
+    }
+    if req.dirty_words.len() > req.completed_words.len() + 1 {
+        return Err("dirty_words exceeds word count");
     }
     let finished_early = req.completed_words.len() == target_words.len();
     if finished_early && !req.current_word.is_empty() {
@@ -794,17 +820,27 @@ pub fn score_run_with_mode(
         extra: 0,
         missed: 0,
     };
+    let mut dirty_set: HashSet<usize> = HashSet::with_capacity(req.dirty_words.len());
+    for &idx in &req.dirty_words {
+        let i = idx as usize;
+        if i <= req.completed_words.len() {
+            dirty_set.insert(i);
+        }
+    }
     let mut wpm_correct_chars: u32 = 0;
+    let mut weighted_chars_tenths: u64 = 0;
+    let mut clean_streak: u32 = 0;
+    let mut max_streak_words: u32 = 0;
 
-    for (target, typed) in target_words.iter().zip(req.completed_words.iter()) {
+    for (i, (target, typed)) in target_words.iter().zip(req.completed_words.iter()).enumerate() {
         if !is_valid_typed_word(typed, target.len()) {
             return Err("invalid completed word");
         }
         let t_bytes = target.as_bytes();
         let y_bytes = typed.as_bytes();
         let common = t_bytes.len().min(y_bytes.len());
-        for i in 0..common {
-            if t_bytes[i] == y_bytes[i] {
+        for j in 0..common {
+            if t_bytes[j] == y_bytes[j] {
                 chars.correct += 1;
             } else {
                 chars.incorrect += 1;
@@ -816,20 +852,36 @@ pub fn score_run_with_mode(
             chars.missed += (t_bytes.len() - y_bytes.len()) as u32;
         }
         if typed == target {
-            wpm_correct_chars += target.len() as u32 + 1;
+            let word_chars = target.len() as u32 + 1;
+            wpm_correct_chars += word_chars;
+            if dirty_set.contains(&i) {
+                clean_streak = 0;
+                weighted_chars_tenths += u64::from(word_chars) * 10;
+            } else {
+                let mult = streak_mult_tenths(clean_streak);
+                weighted_chars_tenths += u64::from(word_chars) * u64::from(mult);
+                clean_streak += 1;
+                if clean_streak > max_streak_words {
+                    max_streak_words = clean_streak;
+                }
+            }
+        } else {
+            dirty_set.insert(i);
+            clean_streak = 0;
         }
     }
 
     if !req.current_word.is_empty() {
-        let target = &target_words[req.completed_words.len()];
+        let cur_idx = req.completed_words.len();
+        let target = &target_words[cur_idx];
         if !is_valid_typed_word(&req.current_word, target.len()) {
             return Err("invalid current word");
         }
         let t_bytes = target.as_bytes();
         let y_bytes = req.current_word.as_bytes();
         let common = t_bytes.len().min(y_bytes.len());
-        for i in 0..common {
-            if t_bytes[i] == y_bytes[i] {
+        for j in 0..common {
+            if t_bytes[j] == y_bytes[j] {
                 chars.correct += 1;
             } else {
                 chars.incorrect += 1;
@@ -839,7 +891,16 @@ pub fn score_run_with_mode(
             chars.extra += (y_bytes.len() - t_bytes.len()) as u32;
         }
         if target.starts_with(&req.current_word) {
-            wpm_correct_chars += req.current_word.len() as u32;
+            let cur_len = req.current_word.len() as u32;
+            wpm_correct_chars += cur_len;
+            if dirty_set.contains(&cur_idx) {
+                weighted_chars_tenths += u64::from(cur_len) * 10;
+            } else {
+                let mult = streak_mult_tenths(clean_streak);
+                weighted_chars_tenths += u64::from(cur_len) * u64::from(mult);
+            }
+        } else {
+            dirty_set.insert(cur_idx);
         }
     }
 
@@ -880,7 +941,15 @@ pub fn score_run_with_mode(
     };
     let accuracy = if has_errors { raw_acc.min(99.9) } else { raw_acc };
     let laps = ((f64::from(wpm_correct_chars) / LAP_CHARS) * 100.0).round() / 100.0;
-    let points_preview = compute_base_points(wpm_correct_chars, net_wpm, accuracy);
+    let base_points = compute_base_points(wpm_correct_chars, net_wpm, accuracy);
+    // Anti-tamper: if incorrect keystrokes occurred but client reported zero dirty words, deny streak bonus.
+    let streak_valid = streak_bonus_enabled && (req.keystrokes.incorrect == 0 || !dirty_set.is_empty());
+    let points_preview = if streak_valid {
+        compute_weighted_points(weighted_chars_tenths, net_wpm, accuracy).max(base_points)
+    } else {
+        base_points
+    };
+    let streak_bonus_points = points_preview.saturating_sub(base_points);
 
     Ok(FinishRunResponse {
         net_wpm,
@@ -889,6 +958,8 @@ pub fn score_run_with_mode(
         chars,
         laps,
         points_preview,
+        streak_bonus_points,
+        max_streak_words: if streak_valid { max_streak_words } else { 0 },
         points_awarded: points_preview,
         house_bonus_pct: 0,
         house_bonus_points: 0,
@@ -925,6 +996,7 @@ mod tests {
                 correct: 11,
                 incorrect: 3,
             },
+            dirty_words: Vec::new(),
         };
         let res = score_run(&target, 30, &req).unwrap();
         // "cat" exact -> 4 chars; "jamp" mismatch -> 0; "so" missed 2 -> 0; "wa" prefix -> 2; total wpm_correct_chars = 6
@@ -956,6 +1028,7 @@ mod tests {
                 correct: 100,
                 incorrect: 0,
             },
+            dirty_words: Vec::new(),
         };
         let res_60 = score_run(&target, 60, &req_60).unwrap();
         // 25 * 4 = 100 chars -> 20 WPM -> 100 * 1.2 = 120 points
@@ -971,6 +1044,7 @@ mod tests {
                 correct: 20,
                 incorrect: 30,
             },
+            dirty_words: Vec::new(),
         };
         assert_eq!(score_run(&target, 30, &low_acc).unwrap().points_preview, 0);
     }
@@ -1000,6 +1074,7 @@ mod tests {
                 correct: 3,
                 incorrect: 11,
             },
+            dirty_words: Vec::new(),
         };
         assert!(score_run(&target, 30, &bad_extra).is_err());
 
@@ -1012,6 +1087,7 @@ mod tests {
                 correct: 3,
                 incorrect: 1,
             },
+            dirty_words: Vec::new(),
         };
         assert!(score_run(&target, 30, &bad_ascii).is_err());
 
@@ -1024,6 +1100,7 @@ mod tests {
                 correct: 4,
                 incorrect: 0,
             },
+            dirty_words: Vec::new(),
         };
         assert!(score_run(&target, 30, &bad_time).is_err());
     }
@@ -1325,6 +1402,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 15_000,
                 keystrokes: Keystrokes { correct: 1, incorrect: 0 },
+                dirty_words: Vec::new(),
             }
         )
         .is_err());
@@ -1372,6 +1450,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 30_000,
                 keystrokes: Keystrokes { correct: 500, incorrect: 2 },
+                dirty_words: Vec::new(),
             }
         )
         .is_err());
@@ -1389,6 +1468,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 60_000,
                 keystrokes: Keystrokes { correct: 798, incorrect: 1 },
+                dirty_words: Vec::new(),
             },
         )
         .unwrap();
@@ -1496,7 +1576,10 @@ mod tests {
         let done: FinishRunResponse =
             serde_json::from_slice(&to_bytes(fin.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert!(done.counted_for_leaderboard);
-        assert_eq!(done.points_preview, compute_base_points(chars_150, done.net_wpm, 100.0));
+        let base_150 = compute_base_points(chars_150, done.net_wpm, 100.0);
+        assert!(done.streak_bonus_points > 0, "150 flawless words should earn streak bonus");
+        assert_eq!(done.max_streak_words, 150);
+        assert_eq!(done.points_preview, base_150 + done.streak_bonus_points);
         assert!(done.points_awarded >= done.points_preview);
 
         // 2. Short (<15s) infinite chat run: awards scaled points, does NOT increment total_runs or history
@@ -1611,5 +1694,116 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad_ext.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn accuracy_streak_multiplier_banks_per_word_resets_on_typo_caps_at_2x_and_guards_tampering() {
+        assert_eq!(streak_mult_tenths(0), 10);
+        assert_eq!(streak_mult_tenths(9), 10);
+        assert_eq!(streak_mult_tenths(10), 11);
+        assert_eq!(streak_mult_tenths(19), 11);
+        assert_eq!(streak_mult_tenths(20), 12);
+        assert_eq!(streak_mult_tenths(100), 20);
+        assert_eq!(streak_mult_tenths(250), 20);
+
+        // 25 flawless 4-char words -> 10@1.0x (400) + 10@1.1x (440) + 5@1.2x (240) = 1080 tenths -> round(108*1.2)=130 vs base 120 (+10 streak)
+        let target = words(&["cat"; 140]);
+        let res_25 = score_run_full(
+            &target,
+            60,
+            false,
+            true,
+            &FinishRunRequest {
+                run_id: "s1".into(),
+                completed_words: words(&["cat"; 25]),
+                current_word: String::new(),
+                elapsed_ms: 60_000,
+                keystrokes: Keystrokes { correct: 100, incorrect: 0 },
+                dirty_words: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(res_25.points_preview, 130);
+        assert_eq!(res_25.streak_bonus_points, 10);
+        assert_eq!(res_25.max_streak_words, 25);
+
+        // Battle/Train (streak_bonus_enabled = false) gets 0 streak bonus
+        let res_battle = score_run(
+            &target,
+            60,
+            &FinishRunRequest {
+                run_id: "b1".into(),
+                completed_words: words(&["cat"; 25]),
+                current_word: String::new(),
+                elapsed_ms: 60_000,
+                keystrokes: Keystrokes { correct: 100, incorrect: 0 },
+                dirty_words: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(res_battle.streak_bonus_points, 0);
+        assert_eq!(res_battle.points_preview, 120);
+
+        // Typo on word 25 (backspaced & fixed, reported in dirty_words=[25]) resets streak to 1.0x
+        // while PRESERVING banked bonus from words 10..24, then rebuilds to 1.1x on word 36!
+        let res_reset = score_run_full(
+            &target,
+            60,
+            false,
+            true,
+            &FinishRunRequest {
+                run_id: "s2".into(),
+                completed_words: words(&["cat"; 37]),
+                current_word: String::new(),
+                elapsed_ms: 60_000,
+                keystrokes: Keystrokes { correct: 148, incorrect: 1 },
+                dirty_words: vec![25],
+            },
+        )
+        .unwrap();
+        // Words 0..25: 1080; word 25 (dirty): 40; words 26..36 (10 clean @ 1.0x): 400; word 36 (11th clean @ 1.1x): 44 -> 1564 tenths
+        // acc = 148/149 = 99.3%; base = round(148 * 1.2 * 0.993) = 176; weighted = round(156.4 * 1.2 * 0.993) = 186 (+10 streak!)
+        assert_eq!(res_reset.max_streak_words, 25);
+        assert_eq!(res_reset.streak_bonus_points, 10);
+        assert_eq!(res_reset.points_preview, 186);
+
+        // Anti-tamper: incorrect > 0 with empty dirty_words denies streak bonus
+        let tampered = score_run_full(
+            &target,
+            60,
+            false,
+            true,
+            &FinishRunRequest {
+                run_id: "s3".into(),
+                completed_words: words(&["cat"; 37]),
+                current_word: String::new(),
+                elapsed_ms: 60_000,
+                keystrokes: Keystrokes { correct: 148, incorrect: 1 },
+                dirty_words: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(tampered.streak_bonus_points, 0);
+        assert_eq!(tampered.max_streak_words, 0);
+
+        // 2.0x cap verified over 120 flawless words
+        let res_120 = score_run_full(
+            &target,
+            0,
+            true,
+            true,
+            &FinishRunRequest {
+                run_id: "s4".into(),
+                completed_words: words(&["cat"; 120]),
+                current_word: String::new(),
+                elapsed_ms: 120_000,
+                keystrokes: Keystrokes { correct: 480, incorrect: 0 },
+                dirty_words: Vec::new(),
+            },
+        )
+        .unwrap();
+        // 10*(10+11+12+13+14+15+16+17+18+19) * 4 + 20*20*4 = 145*40 + 1600 = 5800 + 1600 = 7400 tenths -> round(740*1.2) = 888 vs base 576
+        assert_eq!(res_120.points_preview, 888);
+        assert_eq!(res_120.streak_bonus_points, 312);
     }
 }

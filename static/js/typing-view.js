@@ -9,6 +9,8 @@ export function createTypingView(els) {
     timerEl,
     timerLabelEl,
     liveWpmEl,
+    liveAccEl = null,
+    liveMultEl = null,
     resultsEl,
     typingSectionEl,
     resWpmEl,
@@ -267,7 +269,18 @@ export function createTypingView(els) {
   let lastHudLabel = null;
   let lastHudTimer = null;
   let lastHudWpm = null;
+  let lastHudAcc = null;
+  let lastHudAccBand = null;
+  let lastHudMultTenths = 10;
+  let lastHudTier = '0';
   let lastHudTyping = null;
+
+  function applyStreakTier(tierStr) {
+    if (typingSectionEl?.dataset && tierStr !== lastHudTier) {
+      typingSectionEl.dataset.streakTier = tierStr;
+      lastHudTier = tierStr;
+    }
+  }
 
   function updateHud(snap) {
     const untimed = snap.durationSecs === 0;
@@ -284,12 +297,52 @@ export function createTypingView(els) {
       timerEl.textContent = timerText;
       lastHudTimer = timerText;
     }
-    const wpmText = snap.status === 'running' && snap.liveWpm > 0 ? `${snap.liveWpm} wpm` : '';
+    const isTyping = snap.status === 'running';
+    const wpmText = isTyping && snap.liveWpm > 0 ? `${snap.liveWpm} wpm` : '';
     if (wpmText !== lastHudWpm) {
       liveWpmEl.textContent = wpmText;
       lastHudWpm = wpmText;
     }
-    const isTyping = snap.status === 'running';
+
+    if (liveAccEl) {
+      const showAcc = isTyping && (snap.totalKeystrokes ?? 0) > 0;
+      const acc = snap.liveAccuracy ?? 0;
+      const accText = showAcc ? (acc >= 100 ? '100%' : `${acc.toFixed(1)}%`) : '';
+      const accBand = !showAcc ? '' : acc >= 100 ? 'acc-perfect' : acc >= 70 ? 'acc-warn' : 'acc-low';
+      if (accText !== lastHudAcc) {
+        liveAccEl.textContent = accText;
+        lastHudAcc = accText;
+      }
+      if (accBand !== lastHudAccBand) {
+        liveAccEl.classList.remove('acc-perfect', 'acc-warn', 'acc-low');
+        if (accBand) liveAccEl.classList.add(accBand);
+        lastHudAccBand = accBand;
+      }
+    }
+
+    const tenths = isTyping && snap.streakBonusEnabled ? (snap.streakMultTenths || 10) : 10;
+    const tier = tenths >= 17 ? '3' : tenths >= 14 ? '2' : tenths >= 11 ? '1' : '0';
+    if (liveMultEl) {
+      if (tenths !== lastHudMultTenths) {
+        if (tenths > 10) {
+          liveMultEl.textContent = `×${(tenths / 10).toFixed(1)}`;
+          liveMultEl.dataset.tier = tier;
+          if (tenths > lastHudMultTenths) {
+            liveMultEl.classList.remove('is-pop');
+            // Restart subtle tier-up pop animation when available in browser DOM
+            void liveMultEl.offsetWidth;
+            liveMultEl.classList.add('is-pop');
+          }
+        } else {
+          liveMultEl.textContent = '';
+          delete liveMultEl.dataset.tier;
+          liveMultEl.classList.remove('is-pop');
+        }
+        lastHudMultTenths = tenths;
+      }
+    }
+    applyStreakTier(tier);
+
     if (isTyping !== lastHudTyping) {
       document.body.classList.toggle('is-typing', isTyping);
       lastHudTyping = isTyping;
@@ -305,6 +358,7 @@ export function createTypingView(els) {
     typingSectionEl.hidden = false;
     resultsEl.hidden = true;
     document.body.classList.remove('is-typing');
+    applyStreakTier('0');
   }
 
   function renderWpmChart(samples) {
@@ -340,6 +394,7 @@ export function createTypingView(els) {
   function showResults(result, samples, fallbackNote = '') {
     stopCaretRaf();
     document.body.classList.remove('is-typing');
+    applyStreakTier('0');
     typingSectionEl.hidden = true;
     resultsEl.hidden = false;
 
@@ -358,6 +413,7 @@ export function createTypingView(els) {
         if (nodes.length > 0) nodes.push(' · ');
         nodes.push(...items);
       };
+      if (result.streak_bonus_points > 0) pushPart(`+${result.streak_bonus_points} accuracy`);
       if (result.story?.bonus_points > 0) pushPart(`+${result.story.bonus_points} first clear`);
       if (result.house_bonus_points > 0) pushPart(`+${result.house_bonus_points} house (${result.house_bonus_pct}%)`);
       if (result.daily_bonus_points > 0) pushPart(createIcon('streak', { inline: true }), `+${result.daily_bonus_points} daily (${result.streak_days}d)`);

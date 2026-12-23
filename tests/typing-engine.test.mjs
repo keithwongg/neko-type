@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createEngine, createInputSync, INPUT_SENTINEL, normalizeTypingText, scoreRun, MAX_EXTRA_CHARS } from '../static/js/typing-engine.js';
+import {
+  createEngine,
+  createInputSync,
+  INPUT_SENTINEL,
+  normalizeTypingText,
+  scoreRun,
+  MAX_EXTRA_CHARS,
+  STREAK_STEP_WORDS,
+  STREAK_MAX_TENTHS,
+  streakMultTenths,
+} from '../static/js/typing-engine.js';
+import { createTypingView } from '../static/js/typing-view.js';
 
 test('starts only on first valid character and guards double-space', () => {
   const eng = createEngine(['cat', 'jump', 'soft'], 30);
@@ -85,6 +96,8 @@ test('tick finishes test at duration and matches canonical Rust scoring formula'
     chars: { correct: 10, incorrect: 1, extra: 0, missed: 2 },
     laps: 0.04,
     points_preview: 6,
+    streak_bonus_points: 0,
+    max_streak_words: 0,
   });
 
   // Untimed short quote mirrors Rust compute_base_points (1.2 pts/char) with no slow-quote drift
@@ -361,4 +374,259 @@ test('infinite mode never auto-finishes, appends streamed words, finishes on dem
   assert.ok(stealthSrc.includes("id: 'speed-inf'"), 'stealth.js must include speed-inf mode');
   const statsSrc = fs.readFileSync(new URL('../static/js/stats.js', import.meta.url), 'utf8');
   assert.ok(statsSrc.includes("r.mode === 'quote_infinite'"), 'stats.js must format quote_infinite runs');
+});
+
+test('accuracy streak multiplier banks per-word, resets on typo, caps at 2.0x, and stays disabled in training/battle', () => {
+  assert.equal(STREAK_STEP_WORDS, 10);
+  assert.equal(STREAK_MAX_TENTHS, 20);
+  assert.equal(streakMultTenths(0), 10);
+  assert.equal(streakMultTenths(9), 10);
+  assert.equal(streakMultTenths(10), 11);
+  assert.equal(streakMultTenths(20), 12);
+  assert.equal(streakMultTenths(100), 20);
+  assert.equal(streakMultTenths(180), 20);
+
+  // Solo run (streakBonus: true): 25 flawless 4-char words -> words 1-10 @1.0x, 11-20 @1.1x, 21-25 @1.2x
+  // Mirrors Rust test `accuracy_streak_multiplier_banks_per_word_resets_on_typo_caps_at_2x_and_guards_tampering`
+  const words = Array.from({ length: 40 }, () => 'neko');
+  const eng = createEngine(words, 60, { streakBonus: true });
+  let t = 1000;
+  for (let i = 0; i < 25; i++) {
+    for (const ch of 'neko') eng.handleChar(ch, t += 40);
+    eng.handleSpace(t += 40);
+    const snap = eng.getSnapshot(t);
+    if (i < 9) assert.equal(snap.streakMultTenths, 10);
+    else if (i < 19) assert.equal(snap.streakMultTenths, 11);
+    else assert.equal(snap.streakMultTenths, 12);
+  }
+  // Mid-run snapshot before any typo: 100% acc, 25 clean words -> 1.2x
+  assert.equal(eng.getSnapshot(t).liveAccuracy, 100);
+  assert.equal(eng.getSnapshot(t).cleanStreak, 25);
+  assert.equal(eng.getSnapshot(t).streakMultTenths, 12);
+
+  // Exact Rust parity at 25 flawless 4-char words (50*1.0 + 50*1.1 + 25*1.2 = 135 weighted chars -> 162 pts vs 150 base)
+  const midRes = eng.getLocalResult();
+  assert.equal(midRes.points_preview, 162);
+  assert.equal(midRes.streak_bonus_points, 12);
+  assert.equal(midRes.max_streak_words, 25);
+
+  // Typo on word 25 ('nxko', fixed via backspace -> 'neko'): immediately resets live streak to 1.0x,
+  // records word 25 in dirty_words, and clamps liveAccuracy strictly below 100% (never green 100%).
+  eng.handleChar('n', t += 40);
+  eng.handleChar('x', t += 40);
+  assert.equal(eng.getSnapshot(t).cleanStreak, 0);
+  assert.equal(eng.getSnapshot(t).streakMultTenths, 10);
+  assert.ok(eng.getSnapshot(t).liveAccuracy < 100, 'a single typo must never round up to 100%');
+  eng.handleBackspace();
+  for (const ch of 'eko') eng.handleChar(ch, t += 40);
+  eng.handleSpace(t += 40);
+  // Fixed dirty word does NOT restart streak
+  assert.equal(eng.getSnapshot(t).cleanStreak, 0);
+  assert.equal(eng.getSnapshot(t).streakMultTenths, 10);
+
+  // Build a fresh streak: 10 clean words (indices 26..35) -> bumps back to 1.1x; word 36 earns 1.1x
+  for (let i = 0; i < 11; i++) {
+    for (const ch of 'neko') eng.handleChar(ch, t += 40);
+    eng.handleSpace(t += 40);
+  }
+  assert.equal(eng.getSnapshot(t).cleanStreak, 11);
+  assert.equal(eng.getSnapshot(t).streakMultTenths, 11);
+
+  const sub = eng.getSubmission('streak-1');
+  assert.deepEqual(sub.dirty_words, [25]);
+
+  // Banked bonus from the first 25-word streak + the new 11th word is preserved after typo!
+  const finalRes = eng.getLocalResult();
+  assert.equal(finalRes.max_streak_words, 25);
+  assert.ok(finalRes.streak_bonus_points >= 10, 'prior banked streak bonus must survive typo reset');
+  // Tampered dirty_words=[] with incorrect keystrokes must be rejected (matches Rust anti-tamper guard)
+  const tampered = scoreRun(
+    words,
+    60,
+    sub.completed_words,
+    sub.current_word,
+    30_000,
+    sub.keystrokes,
+    { streakBonus: true, dirtyWords: [] },
+  );
+  assert.equal(tampered.streak_bonus_points, 0);
+  assert.equal(tampered.max_streak_words, 0);
+
+  // Training / Battle (default streakBonus: false): multiplier stays 1.0x and no streak bonus awarded
+  const trainEng = createEngine(words, 60);
+  for (let i = 0; i < 25; i++) {
+    for (const ch of 'neko') trainEng.handleChar(ch, t += 40);
+    trainEng.handleSpace(t += 40);
+  }
+  assert.equal(trainEng.getSnapshot(t).streakBonusEnabled, false);
+  assert.equal(trainEng.getSnapshot(t).streakMultTenths, 10);
+  assert.equal(trainEng.getLocalResult().streak_bonus_points, 0);
+  assert.equal(trainEng.getLocalResult().points_preview, 150);
+});
+
+test('typing-view renders live accuracy color bands, multiplier pill, progressive card aura, and results breakdown', () => {
+  function makeClassList() {
+    const set = new Set();
+    return {
+      add: (...c) => c.forEach((x) => set.add(x)),
+      remove: (...c) => c.forEach((x) => set.delete(x)),
+      toggle: (c, force) => (force === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : (force ? set.add(c) : set.delete(c))),
+      contains: (c) => set.has(c),
+    };
+  }
+  function makeEl() {
+    return {
+      textContent: '',
+      innerHTML: '',
+      hidden: false,
+      dataset: {},
+      style: {},
+      offsetWidth: 0,
+      classList: makeClassList(),
+      replaceChildren(...nodes) { this._children = nodes; },
+    };
+  }
+  const resPointsSub = makeEl();
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: true }) };
+  globalThis.document = {
+    body: { classList: makeClassList() },
+    getElementById: (id) => (id === 'res-points-sub' ? resPointsSub : null),
+  };
+  try {
+    const liveWpmEl = makeEl();
+    const liveAccEl = makeEl();
+    const liveMultEl = makeEl();
+    const typingSectionEl = makeEl();
+    const view = createTypingView({
+      stageEl: makeEl(),
+      wordsInnerEl: makeEl(),
+      caretEl: makeEl(),
+      focusOverlayEl: makeEl(),
+      timerEl: makeEl(),
+      timerLabelEl: makeEl(),
+      liveWpmEl,
+      liveAccEl,
+      liveMultEl,
+      resultsEl: makeEl(),
+      typingSectionEl,
+      resWpmEl: makeEl(),
+      resAccEl: makeEl(),
+      resRawEl: makeEl(),
+      resCharsEl: makeEl(),
+      resLapsEl: makeEl(),
+      resPointsEl: makeEl(),
+      resNoteEl: makeEl(),
+      resChartEl: makeEl(),
+      errorBannerEl: makeEl(),
+    });
+
+    const baseSnap = {
+      status: 'running',
+      durationSecs: 30,
+      remainingSecs: 25,
+      elapsedSecs: 5,
+      liveWpm: 72,
+      liveAccuracy: 100,
+      totalKeystrokes: 40,
+      streakBonusEnabled: true,
+      cleanStreak: 0,
+      streakMultTenths: 10,
+    };
+
+    // Idle before first keystroke: accuracy and multiplier pills stay hidden
+    view.updateHud({ ...baseSnap, status: 'idle', totalKeystrokes: 0 });
+    assert.equal(liveAccEl.textContent, '');
+    assert.equal(liveMultEl.textContent, '');
+
+    // 100% accuracy -> green band, no multiplier yet
+    view.updateHud(baseSnap);
+    assert.equal(liveAccEl.textContent, '100%');
+    assert.equal(liveAccEl.classList.contains('acc-perfect'), true);
+    assert.equal(liveMultEl.textContent, '');
+    assert.equal(typingSectionEl.dataset.streakTier, undefined); // stays at initial '0'
+
+    // Tier 1 (x1.1), Tier 2 (x1.4), Tier 3 (x1.8)
+    view.updateHud({ ...baseSnap, streakMultTenths: 11 });
+    assert.equal(liveMultEl.textContent, '×1.1');
+    assert.equal(liveMultEl.dataset.tier, '1');
+    assert.equal(liveMultEl.classList.contains('is-pop'), true);
+    assert.equal(typingSectionEl.dataset.streakTier, '1');
+
+    view.updateHud({ ...baseSnap, streakMultTenths: 14 });
+    assert.equal(liveMultEl.textContent, '×1.4');
+    assert.equal(liveMultEl.dataset.tier, '2');
+    assert.equal(typingSectionEl.dataset.streakTier, '2');
+
+    view.updateHud({ ...baseSnap, streakMultTenths: 18 });
+    assert.equal(liveMultEl.textContent, '×1.8');
+    assert.equal(liveMultEl.dataset.tier, '3');
+    assert.equal(typingSectionEl.dataset.streakTier, '3');
+
+    // Yellow accuracy band (70% - 99.9%) + typo resets multiplier pill and card aura cleanly
+    view.updateHud({ ...baseSnap, liveAccuracy: 94.5, streakMultTenths: 10 });
+    assert.equal(liveAccEl.textContent, '94.5%');
+    assert.equal(liveAccEl.classList.contains('acc-warn'), true);
+    assert.equal(liveAccEl.classList.contains('acc-perfect'), false);
+    assert.equal(liveMultEl.textContent, '');
+    assert.equal(liveMultEl.dataset.tier, undefined);
+    assert.equal(typingSectionEl.dataset.streakTier, '0');
+
+    // Boundary check: 70.0% is still yellow, 69.9% switches to red
+    view.updateHud({ ...baseSnap, liveAccuracy: 70.0, streakMultTenths: 10 });
+    assert.equal(liveAccEl.classList.contains('acc-warn'), true);
+    view.updateHud({ ...baseSnap, liveAccuracy: 69.9, streakMultTenths: 10 });
+    assert.equal(liveAccEl.textContent, '69.9%');
+    assert.equal(liveAccEl.classList.contains('acc-low'), true);
+
+    // Training / Battle (streakBonusEnabled: false): still shows accuracy pill, suppresses multiplier & aura
+    view.updateHud({ ...baseSnap, liveAccuracy: 100, streakBonusEnabled: false, streakMultTenths: 15 });
+    assert.equal(liveAccEl.textContent, '100%');
+    assert.equal(liveAccEl.classList.contains('acc-perfect'), true);
+    assert.equal(liveMultEl.textContent, '');
+    assert.equal(typingSectionEl.dataset.streakTier, '0');
+
+    // Results screen clears aura and reports '+N accuracy' breakdown
+    view.updateHud({ ...baseSnap, streakMultTenths: 15 });
+    assert.equal(typingSectionEl.dataset.streakTier, '2');
+    view.showResults({
+      net_wpm: 80,
+      raw_wpm: 82,
+      accuracy: 98.5,
+      chars: { correct: 120, incorrect: 1, extra: 0, missed: 0 },
+      laps: 0.8,
+      points_awarded: 160,
+      streak_bonus_points: 12,
+    }, [70, 80]);
+    assert.equal(typingSectionEl.dataset.streakTier, '0');
+    assert.ok(resPointsSub._children.includes('+12 accuracy'));
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+
+  // Static DOM / wiring checks across index.html, app.js, and styles.css
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="live-acc"') && html.includes('id="live-mult"'));
+  assert.match(html, /id="live-mult"[^>]*data-tooltip="[^"]*100% accuracy/i);
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes("liveAccEl: document.getElementById('live-acc')"));
+  assert.ok(appSrc.includes("liveMultEl: document.getElementById('live-mult')"));
+  assert.equal((appSrc.match(/streakBonus:\s*true/g) || []).length, 3, 'Solo Speed, Chat, and Journey must enable streakBonus (excluding Train/Battle)');
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  for (const sel of [
+    '.typing-card[data-streak-tier="1"]',
+    '.typing-card[data-streak-tier="2"]',
+    '.typing-card[data-streak-tier="3"]',
+    '.hud-mult[data-tooltip]::after',
+    '.hud-mult[data-tier="1"]',
+    '.hud-acc.acc-perfect',
+    '.hud-acc.acc-warn',
+    '.hud-acc.acc-low',
+  ]) {
+    assert.ok(css.includes(sel), `styles.css must style ${sel}`);
+  }
+  assert.match(css, /\.typing-card\[data-streak-tier="1"\][\s\S]*?conic-gradient\(from var\(--rainbow-angle\)/);
+  assert.match(css, /\.hud-mult\[data-tier="1"\][\s\S]*?conic-gradient\(from var\(--rainbow-angle\)/);
 });

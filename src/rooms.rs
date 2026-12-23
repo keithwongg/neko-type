@@ -2633,6 +2633,7 @@ impl RoomHub {
                             current_word,
                             elapsed_ms: effective_elapsed_ms,
                             keystrokes,
+                            dirty_words: Vec::new(),
                         };
                         match runs::score_run(&inner.words, inner.duration_secs, &req) {
                             Ok(res) => {
