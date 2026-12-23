@@ -280,6 +280,7 @@ pub fn build_app_with_secret(
         .route("/api/house/layout", put(profile::put_house_layout))
         .route("/api/special-events/{id}/claim", post(profile::post_claim_special_event))
         .route("/api/runs/start", post(runs::start_run))
+        .route("/api/runs/extend", post(runs::extend_run))
         .route("/api/runs/finish", post(runs::finish_run))
         .route("/api/rooms/{code}/qr.svg", get(qr::room_qr_svg))
         .layer(middleware::from_fn_with_state(state.clone(), profile::rate_limit_api));

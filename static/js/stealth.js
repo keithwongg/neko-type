@@ -8,11 +8,12 @@ const SKIN_LABELS = {
   obsidian: { name: 'Obsidian', trigger: 'note ▾' },
 };
 
-const QLEN_LABELS = { all: 'all', short: 's', medium: 'm', long: 'l' };
+const QLEN_LABELS = { all: 'all', short: 's', medium: 'm', long: 'l', infinite: '∞' };
 
 const MODES = [
   { id: 'speed-30', vscode: 'notes-30.ts', excel: 'Summary', chat: 'Sprint notes 30', obsidian: 'Daily Note 30', tip: 'Summary (00:30)' },
   { id: 'speed-60', vscode: 'notes-60.ts', excel: 'Tracker', chat: 'Sprint notes 60', obsidian: 'Daily Note 60', tip: 'Tracker (01:00)' },
+  { id: 'speed-inf', vscode: 'notes-inf.ts', excel: 'Endless', chat: 'Sprint notes ∞', obsidian: 'Daily Note ∞', tip: 'Endless (Shift+Enter)' },
   { id: 'quotes', vscode: 'brief.md', excel: 'Notes', chat: 'Draft review', obsidian: 'Reading Notes', tip: 'Notes draft' },
   ...Array.from({ length: 8 }, (_, i) => {
     const n = i + 1;

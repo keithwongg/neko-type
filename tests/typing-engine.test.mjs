@@ -311,3 +311,54 @@ test('index.html and app.js wire mobile IME-safe input handling', () => {
   assert.ok(appSrc.includes('e.isComposing || e.keyCode === 229'), 'keydown must defer composing/Android 229 events to input');
   assert.ok(appSrc.includes("addEventListener('compositionstart'") && appSrc.includes("addEventListener('compositionend'"));
 });
+
+test('infinite mode never auto-finishes, appends streamed words, finishes on demand, and scales points linearly', () => {
+  const eng = createEngine(['cat', 'dog'], 0, { infinite: true });
+  let t = 1000;
+  for (const ch of 'cat') eng.handleChar(ch, t += 100);
+  eng.handleSpace(t += 100);
+  for (const ch of 'dog') {
+    const res = eng.handleChar(ch, t += 100);
+    assert.equal(res.finished, undefined, 'infinite mode must NOT auto-finish on last loaded word');
+  }
+  assert.equal(eng.getSnapshot(t).status, 'running');
+  // Space before extend arrives waits safely without finishing
+  assert.deepEqual(eng.handleSpace(t += 100), { advanced: false, error: false, finished: false });
+
+  // Stream next batch -> Space advances seamlessly into appended words
+  assert.equal(eng.appendWords(['sun', 'moon']), 4);
+  assert.equal(eng.getWordCount(), 4);
+  const sp = eng.handleSpace(t += 100);
+  assert.equal(sp.advanced, true);
+  assert.equal(sp.finished, false);
+  for (const ch of 'sun') eng.handleChar(ch, t += 100);
+  eng.handleSpace(t += 100);
+  for (const ch of 'moon') eng.handleChar(ch, t += 100);
+
+  // User finishes manually at 2 minutes (121_000ms after start at 1100ms)
+  assert.equal(eng.finishNow(121_100), true);
+  assert.equal(eng.getSnapshot(121_100).status, 'finished');
+  assert.equal(eng.finishNow(122_000), false, 'finishNow is idempotent once finished');
+  const res = eng.getLocalResult();
+  // Exact correct chars: 'cat '(4) + 'dog '(4) + 'sun '(4) + 'moon'(4) = 16 -> round(16 * 1.2) = 19 pts
+  assert.equal(res.points_preview, 19);
+  assert.equal(res.accuracy, 100);
+
+  // Verify UI & Stealth infinite wiring
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('data-duration="0"'), 'Speed duration bar must include infinite pill');
+  assert.ok(html.includes('data-quote-len="infinite"'), 'Chat quote bar must include infinite pill');
+  assert.ok(html.includes('id="finish-run-btn"'), 'controls-row must include finish-run-btn');
+  assert.ok(
+    html.indexOf('id="res-wpm"') < html.indexOf('id="res-time-box"')
+    && html.indexOf('id="res-time-box"') < html.indexOf('id="res-acc"'),
+    'results hero must place #res-time-box between WPM and ACC',
+  );
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes('/api/runs/extend'), 'app.js must call /api/runs/extend');
+  assert.ok(appSrc.includes('endInfiniteRun'), 'app.js must wire endInfiniteRun');
+  const stealthSrc = fs.readFileSync(new URL('../static/js/stealth.js', import.meta.url), 'utf8');
+  assert.ok(stealthSrc.includes("id: 'speed-inf'"), 'stealth.js must include speed-inf mode');
+  const statsSrc = fs.readFileSync(new URL('../static/js/stats.js', import.meta.url), 'utf8');
+  assert.ok(statsSrc.includes("r.mode === 'quote_infinite'"), 'stats.js must format quote_infinite runs');
+});

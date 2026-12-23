@@ -92,22 +92,26 @@ export function createTypingView(els) {
     errorBannerEl.hidden = !msg;
   }
 
+  function makeWordEl(w) {
+    const wEl = document.createElement('span');
+    wEl.className = 'word';
+    for (let j = 0; j < w.length; j++) {
+      const ch = document.createElement('span');
+      ch.className = 'ch';
+      ch.textContent = w[j];
+      wEl.appendChild(ch);
+    }
+    return wEl;
+  }
+
   function renderWords(wordList) {
-    words = wordList;
+    words = Array.from(wordList);
     wordEls = [];
     wordsInnerEl.style.transform = 'translate3d(0, 0, 0)';
 
     const frag = document.createDocumentFragment();
     for (let i = 0; i < words.length; i++) {
-      const wEl = document.createElement('span');
-      wEl.className = 'word';
-      const w = words[i];
-      for (let j = 0; j < w.length; j++) {
-        const ch = document.createElement('span');
-        ch.className = 'ch';
-        ch.textContent = w[j];
-        wEl.appendChild(ch);
-      }
+      const wEl = makeWordEl(words[i]);
       wordEls.push(wEl);
       frag.appendChild(wEl);
     }
@@ -117,6 +121,19 @@ export function createTypingView(els) {
     currentActiveIndex = 0;
     currentTypedLen = 0;
     updateCaret(0, 0, false);
+  }
+
+  function appendWords(moreWords) {
+    if (!Array.isArray(moreWords) || moreWords.length === 0) return;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < moreWords.length; i++) {
+      const w = moreWords[i];
+      words.push(w);
+      const wEl = makeWordEl(w);
+      wordEls.push(wEl);
+      frag.appendChild(wEl);
+    }
+    wordsInnerEl.appendChild(frag);
   }
 
   function measureLineHeight() {
@@ -259,7 +276,10 @@ export function createTypingView(els) {
       timerLabelEl.textContent = label;
       lastHudLabel = label;
     }
-    const timerText = untimed ? `${snap.elapsedSecs}s` : String(snap.remainingSecs);
+    const fmtElapsed = (secs) => (secs < 60
+      ? `${secs}s`
+      : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`);
+    const timerText = untimed ? fmtElapsed(snap.elapsedSecs) : String(snap.remainingSecs);
     if (timerText !== lastHudTimer) {
       timerEl.textContent = timerText;
       lastHudTimer = timerText;
@@ -362,6 +382,7 @@ export function createTypingView(els) {
   return {
     showError,
     renderWords,
+    appendWords,
     syncSnapshot,
     updateHud,
     setFocused,

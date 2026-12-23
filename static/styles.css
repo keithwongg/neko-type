@@ -1228,13 +1228,26 @@ body.is-typing .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   padding-top: 8px;
   border-top: 1.5px dashed var(--border-soft);
   transition: opacity 220ms ease;
 }
 
+.controls-row-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 body.is-typing .controls-row {
   opacity: 0.35;
+}
+
+body.is-typing .controls-row:hover {
+  opacity: 1;
 }
 
 .shortcut-hint {

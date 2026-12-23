@@ -22,14 +22,31 @@ const ELAPSED_GRACE_MS: u64 = 2_500;
 const MAX_EXTRA_CHARS: usize = 10;
 const MAX_NET_WPM: u32 = 350;
 const MAX_RAW_WPM: u32 = 700;
+const INFINITE_SPEED_INITIAL_WORDS: usize = 120;
+const INFINITE_SPEED_EXTEND_WORDS: usize = 80;
+const MAX_INFINITE_WORDS: usize = 10_000;
+const INFINITE_MIN_LEADERBOARD_MS: u64 = 15_000;
+const MAX_INFINITE_ELAPSED_MS: u64 = 2 * 60 * 60 * 1000;
 pub(crate) const LAP_CHARS: f64 = 150.0;
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuoteRange {
+    pub start_word: usize,
+    pub quote: QuoteMeta,
+}
+
 struct RunRecord {
-    words: Arc<Vec<String>>,
+    words: Vec<String>,
     duration_secs: u16,
+    infinite: bool,
     story_chapter: Option<u8>,
     player_id: Option<String>,
     quote: Option<QuoteMeta>,
+    last_quote_id: Option<u32>,
     created_at: Instant,
 }
 
@@ -67,11 +84,13 @@ impl RunStore {
 
     fn insert_run(
         &self,
-        words: Arc<Vec<String>>,
+        words: Vec<String>,
         duration_secs: u16,
+        infinite: bool,
         story_chapter: Option<u8>,
         player_id: Option<String>,
         quote: Option<QuoteMeta>,
+        last_quote_id: Option<u32>,
         now: Instant,
     ) -> String {
         let mut id_bytes = [0u8; 16];
@@ -85,9 +104,11 @@ impl RunStore {
             RunRecord {
                 words,
                 duration_secs,
+                infinite,
                 story_chapter,
                 player_id,
                 quote,
+                last_quote_id,
                 created_at: now,
             },
         );
@@ -95,12 +116,19 @@ impl RunStore {
         run_id
     }
 
-    pub fn create_run(&self, duration_secs: u16, now: Instant) -> Result<(String, Arc<Vec<String>>), &'static str> {
+    pub fn create_run(&self, duration_secs: u16, now: Instant) -> Result<(String, Vec<String>), &'static str> {
         let count = words::batch_size(duration_secs).ok_or("duration_secs must be 30 or 60")?;
         let mut rng = rand::thread_rng();
-        let batch = Arc::new(words::generate_batch(&self.word_pool, count, &mut rng));
-        let run_id = self.insert_run(Arc::clone(&batch), duration_secs, None, None, None, now);
+        let batch = words::generate_batch(&self.word_pool, count, &mut rng);
+        let run_id = self.insert_run(batch.clone(), duration_secs, false, None, None, None, None, now);
         Ok((run_id, batch))
+    }
+
+    pub fn create_infinite_speed_run(&self, now: Instant) -> (String, Vec<String>) {
+        let mut rng = rand::thread_rng();
+        let batch = words::generate_batch(&self.word_pool, INFINITE_SPEED_INITIAL_WORDS, &mut rng);
+        let run_id = self.insert_run(batch.clone(), 0, true, None, None, None, None, now);
+        (run_id, batch)
     }
 
     pub fn create_story_run(
@@ -109,9 +137,9 @@ impl RunStore {
         passage: &str,
         player_id: Option<String>,
         now: Instant,
-    ) -> (String, Arc<Vec<String>>) {
-        let batch = Arc::new(passage.split_whitespace().map(str::to_string).collect());
-        let run_id = self.insert_run(Arc::clone(&batch), 0, Some(chapter_id), player_id, None, now);
+    ) -> (String, Vec<String>) {
+        let batch: Vec<String> = passage.split_whitespace().map(str::to_string).collect();
+        let run_id = self.insert_run(batch.clone(), 0, false, Some(chapter_id), player_id, None, None, now);
         (run_id, batch)
     }
 
@@ -120,13 +148,97 @@ impl RunStore {
         length: &str,
         exclude_id: Option<u32>,
         now: Instant,
-    ) -> Result<(String, Arc<Vec<String>>, QuoteMeta), &'static str> {
+    ) -> Result<(String, Vec<String>, QuoteMeta), &'static str> {
         let mut rng = rand::thread_rng();
         let quote = quotes::pick_quote(&self.quote_pool, length, exclude_id, &mut rng)?;
-        let batch = Arc::new(quote.text.split_whitespace().map(str::to_string).collect());
+        let batch: Vec<String> = quote.text.split_whitespace().map(str::to_string).collect();
         let meta = quote.meta();
-        let run_id = self.insert_run(Arc::clone(&batch), 0, None, None, Some(meta.clone()), now);
+        let run_id = self.insert_run(
+            batch.clone(),
+            0,
+            false,
+            None,
+            None,
+            Some(meta.clone()),
+            Some(quote.id),
+            now,
+        );
         Ok((run_id, batch, meta))
+    }
+
+    pub fn create_infinite_quote_run(
+        &self,
+        exclude_id: Option<u32>,
+        now: Instant,
+    ) -> Result<(String, Vec<String>, Vec<QuoteRange>), &'static str> {
+        let mut rng = rand::thread_rng();
+        let q1 = quotes::pick_quote(&self.quote_pool, "all", exclude_id, &mut rng)?;
+        let q2 = quotes::pick_quote(&self.quote_pool, "all", Some(q1.id), &mut rng)?;
+        let w1: Vec<String> = q1.text.split_whitespace().map(str::to_string).collect();
+        let w2: Vec<String> = q2.text.split_whitespace().map(str::to_string).collect();
+        let ranges = vec![
+            QuoteRange { start_word: 0, quote: q1.meta() },
+            QuoteRange { start_word: w1.len(), quote: q2.meta() },
+        ];
+        let mut batch = Vec::with_capacity(w1.len() + w2.len());
+        batch.extend(w1);
+        batch.extend(w2);
+        let run_id = self.insert_run(
+            batch.clone(),
+            0,
+            true,
+            None,
+            None,
+            Some(q1.meta()),
+            Some(q2.id),
+            now,
+        );
+        Ok((run_id, batch, ranges))
+    }
+
+    pub fn extend_run(
+        &self,
+        run_id: &str,
+        now: Instant,
+    ) -> Result<(Vec<String>, Option<QuoteRange>), (StatusCode, &'static str)> {
+        let mut guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(record) = guard.map.get_mut(run_id) else {
+            return Err((StatusCode::NOT_FOUND, "run not found or expired"));
+        };
+        if now.saturating_duration_since(record.created_at) > self.ttl {
+            guard.map.remove(run_id);
+            return Err((StatusCode::NOT_FOUND, "run not found or expired"));
+        }
+        if !record.infinite {
+            return Err((StatusCode::BAD_REQUEST, "run is not infinite"));
+        }
+        if record.words.len() >= MAX_INFINITE_WORDS {
+            return Err((StatusCode::BAD_REQUEST, "infinite run word limit reached"));
+        }
+
+        let mut rng = rand::thread_rng();
+        if record.quote.is_some() {
+            let next_q = quotes::pick_quote(&self.quote_pool, "all", record.last_quote_id, &mut rng)
+                .map_err(|msg| (StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+            let more: Vec<String> = next_q.text.split_whitespace().map(str::to_string).collect();
+            let start_word = record.words.len();
+            let range = QuoteRange { start_word, quote: next_q.meta() };
+            record.words.extend(more.iter().cloned());
+            record.last_quote_id = Some(next_q.id);
+            Ok((more, Some(range)))
+        } else {
+            let remaining_cap = MAX_INFINITE_WORDS - record.words.len();
+            let count = INFINITE_SPEED_EXTEND_WORDS.min(remaining_cap);
+            let mut more = words::generate_batch(&self.word_pool, count, &mut rng);
+            if let (Some(prev), Some(first)) = (record.words.last(), more.first_mut()) {
+                if prev == first {
+                    let replacement = self.word_pool.iter().find(|&&w| w != prev.as_str()).copied().unwrap_or("cat");
+                    *first = replacement.to_string();
+                }
+            }
+            record.words.extend(more.iter().cloned());
+            Ok((more, None))
+        }
     }
 
     fn take_run(&self, run_id: &str, now: Instant) -> Option<RunRecord> {
@@ -179,11 +291,27 @@ fn evict_stale_and_overflow(guard: &mut RunMap, now: Instant, ttl: Duration, max
 struct StartRunBody<'a> {
     run_id: String,
     duration_secs: u16,
+    #[serde(default, skip_serializing_if = "is_false")]
+    infinite: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     story_chapter: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quote: Option<QuoteMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    quote_ranges: Vec<QuoteRange>,
     words: &'a [String],
+}
+
+#[derive(Deserialize)]
+pub struct ExtendRunRequest {
+    run_id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ExtendRunResponse {
+    pub words: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_range: Option<QuoteRange>,
 }
 
 #[derive(Serialize)]
@@ -195,6 +323,8 @@ pub struct HealthResponse {
 pub struct StartRunRequest {
     #[serde(default)]
     duration_secs: u16,
+    #[serde(default)]
+    infinite: bool,
     #[serde(default)]
     story_chapter: Option<u8>,
     #[serde(default)]
@@ -208,10 +338,14 @@ pub struct StartRunRequest {
 pub struct StartRunResponse {
     pub run_id: String,
     pub duration_secs: u16,
+    #[serde(default)]
+    pub infinite: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_chapter: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<QuoteMeta>,
+    #[serde(default)]
+    pub quote_ranges: Vec<QuoteRange>,
     pub words: Vec<String>,
 }
 
@@ -273,6 +407,12 @@ pub struct FinishRunResponse {
     pub story: Option<StoryFinishSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<QuoteMeta>,
+    #[serde(default = "default_true")]
+    pub counted_for_leaderboard: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub async fn health() -> Json<HealthResponse> {
@@ -334,8 +474,10 @@ pub async fn start_run(
             StartRunBody {
                 run_id,
                 duration_secs: 0,
+                infinite: false,
                 story_chapter: Some(ch_id),
                 quote: None,
+                quote_ranges: Vec::new(),
                 words: &words,
             },
             None,
@@ -343,6 +485,25 @@ pub async fn start_run(
     }
 
     if let Some(ref qlen) = req.quote_length {
+        if req.infinite || qlen == "infinite" {
+            let (run_id, words, quote_ranges) = state
+                .runs
+                .create_infinite_quote_run(req.exclude_quote_id, now)
+                .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg).into_response())?;
+            let first_quote = quote_ranges.first().map(|r| r.quote.clone());
+            return Ok(profile::with_optional_cookie(
+                StartRunBody {
+                    run_id,
+                    duration_secs: 0,
+                    infinite: true,
+                    story_chapter: None,
+                    quote: first_quote,
+                    quote_ranges,
+                    words: &words,
+                },
+                None,
+            ));
+        }
         let (run_id, words, quote) = state
             .runs
             .create_quote_run(qlen, req.exclude_quote_id, now)
@@ -351,8 +512,26 @@ pub async fn start_run(
             StartRunBody {
                 run_id,
                 duration_secs: 0,
+                infinite: false,
                 story_chapter: None,
                 quote: Some(quote),
+                quote_ranges: Vec::new(),
+                words: &words,
+            },
+            None,
+        ));
+    }
+
+    if req.infinite {
+        let (run_id, words) = state.runs.create_infinite_speed_run(now);
+        return Ok(profile::with_optional_cookie(
+            StartRunBody {
+                run_id,
+                duration_secs: 0,
+                infinite: true,
+                story_chapter: None,
+                quote: None,
+                quote_ranges: Vec::new(),
                 words: &words,
             },
             None,
@@ -367,10 +546,26 @@ pub async fn start_run(
         StartRunBody {
             run_id,
             duration_secs: req.duration_secs,
+            infinite: false,
             story_chapter: None,
             quote: None,
+            quote_ranges: Vec::new(),
             words: &words,
         },
+        None,
+    ))
+}
+
+pub async fn extend_run(
+    State(state): State<AppState>,
+    Json(req): Json<ExtendRunRequest>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let (words, quote_range) = state
+        .runs
+        .extend_run(&req.run_id, Instant::now())
+        .map_err(|(status, msg)| profile::api_err(status, msg))?;
+    Ok(profile::with_optional_cookie(
+        ExtendRunResponse { words, quote_range },
         None,
     ))
 }
@@ -393,11 +588,15 @@ pub async fn finish_run(
             "elapsed_ms exceeds server elapsed time",
         ));
     }
-    let mut scored = score_run(&record.words, record.duration_secs, &req)
+    let mut scored = score_run_with_mode(&record.words, record.duration_secs, record.infinite, &req)
         .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
 
     let run_mode: Option<&'static str> = if record.story_chapter.is_some() {
         Some("story")
+    } else if record.infinite && record.quote.is_some() {
+        Some("quote_infinite")
+    } else if record.infinite {
+        Some("infinite")
     } else if record.quote.is_some() {
         Some("quote")
     } else {
@@ -408,7 +607,9 @@ pub async fn finish_run(
     let story_chapter = record.story_chapter;
     let expected_owner = record.player_id;
     let all_done = req.completed_words.len() == record.words.len();
-    scored.quote = record.quote;
+    let counts_for_stats = !record.infinite || req.elapsed_ms >= INFINITE_MIN_LEADERBOARD_MS;
+    scored.quote = if record.infinite { None } else { record.quote };
+    scored.counted_for_leaderboard = counts_for_stats;
 
     let ip = profile::client_ip_from_ext(&headers, &extensions);
     let guest_limiter = Arc::clone(&state.guest_limiter);
@@ -424,7 +625,7 @@ pub async fn finish_run(
                     ));
                 }
             }
-            if let Ok(outcome) = db.credit_run_reward(
+            if let Ok(outcome) = db.credit_run_reward_ex(
                 &pid,
                 scored.points_preview,
                 db::RunLogInput {
@@ -438,6 +639,7 @@ pub async fn finish_run(
                     cat_id: None,
                 },
                 db::utc_days_now(),
+                counts_for_stats,
             ) {
                 scored.points_awarded = outcome.points_awarded;
                 scored.house_bonus_pct = outcome.house_bonus_pct;
@@ -534,6 +736,15 @@ pub fn score_run(
     duration_secs: u16,
     req: &FinishRunRequest,
 ) -> Result<FinishRunResponse, &'static str> {
+    score_run_with_mode(target_words, duration_secs, false, req)
+}
+
+pub fn score_run_with_mode(
+    target_words: &[String],
+    duration_secs: u16,
+    infinite: bool,
+    req: &FinishRunRequest,
+) -> Result<FinishRunResponse, &'static str> {
     if req.completed_words.len() > target_words.len() {
         return Err("completed_words exceeds word list");
     }
@@ -542,7 +753,11 @@ pub fn score_run(
         return Err("current_word must be empty when all words are completed");
     }
 
-    if duration_secs == 0 {
+    if infinite {
+        if req.elapsed_ms < 1_000 || req.elapsed_ms > MAX_INFINITE_ELAPSED_MS {
+            return Err("elapsed_ms outside valid range");
+        }
+    } else if duration_secs == 0 {
         if req.elapsed_ms < 1_000 || req.elapsed_ms > 10 * 60 * 1000 {
             return Err("elapsed_ms outside valid range");
         }
@@ -560,7 +775,11 @@ pub fn score_run(
         .correct
         .checked_add(req.keystrokes.incorrect)
         .ok_or("keystrokes overflow")?;
-    let max_ks = if duration_secs == 0 {
+    let max_ks = if infinite {
+        ((req.elapsed_ms / 1000).max(1) as u32)
+            .saturating_mul(90)
+            .max(10_000)
+    } else if duration_secs == 0 {
         10_000
     } else {
         u32::from(duration_secs) * 90
@@ -678,6 +897,7 @@ pub fn score_run(
         total_points: 0,
         story: None,
         quote: None,
+        counted_for_leaderboard: true,
     })
 }
 
@@ -1188,5 +1408,208 @@ mod tests {
             "tombstones should be compacted when pinned at front, got {}",
             guard.order.len()
         );
+    }
+
+    #[tokio::test]
+    async fn api_infinite_speed_and_chat_extend_scale_points_and_enforce_15s_leaderboard_guard() {
+        let store = Arc::new(RunStore::new());
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let rooms = Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db)));
+        let app = crate::build_app(Arc::clone(&store), rooms, Arc::clone(&db), "static");
+
+        // 1. Infinite speed: start -> extend -> finish after 180s (3m) scales points linearly & logs mode="infinite"
+        let start_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"infinite":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(start_res.status(), StatusCode::OK);
+        let started: StartRunResponse =
+            serde_json::from_slice(&to_bytes(start_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(started.infinite);
+        assert_eq!(started.duration_secs, 0);
+        assert_eq!(started.words.len(), INFINITE_SPEED_INITIAL_WORDS);
+
+        let ext_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/extend")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "run_id": started.run_id }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ext_res.status(), StatusCode::OK);
+        let ext: ExtendRunResponse =
+            serde_json::from_slice(&to_bytes(ext_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(ext.words.len(), INFINITE_SPEED_EXTEND_WORDS);
+        assert_ne!(started.words.last().unwrap(), ext.words.first().unwrap());
+
+        let mut all_words = started.words.clone();
+        all_words.extend(ext.words);
+        let typed_150: Vec<String> = all_words[..150].to_vec();
+        let chars_150: u32 = typed_150.iter().map(|w| w.len() as u32 + 1).sum();
+        store.backdate_run(&started.run_id, Duration::from_secs(180));
+
+        let fin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "run_id": started.run_id,
+                            "completed_words": typed_150,
+                            "current_word": "",
+                            "elapsed_ms": 180_000,
+                            "keystrokes": { "correct": chars_150, "incorrect": 0 }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fin.status(), StatusCode::OK);
+        let cookie = fin
+            .headers()
+            .get(axum::http::header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let done: FinishRunResponse =
+            serde_json::from_slice(&to_bytes(fin.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(done.counted_for_leaderboard);
+        assert_eq!(done.points_preview, compute_base_points(chars_150, done.net_wpm, 100.0));
+        assert!(done.points_awarded >= done.points_preview);
+
+        // 2. Short (<15s) infinite chat run: awards scaled points, does NOT increment total_runs or history
+        let chat_start = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"quote_length":"infinite","infinite":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chat_start.status(), StatusCode::OK);
+        let cstarted: StartRunResponse =
+            serde_json::from_slice(&to_bytes(chat_start.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(cstarted.infinite);
+        assert_eq!(cstarted.quote_ranges.len(), 2);
+
+        let cext = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/extend")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "run_id": cstarted.run_id }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cext.status(), StatusCode::OK);
+        let cext_body: ExtendRunResponse =
+            serde_json::from_slice(&to_bytes(cext.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(cext_body.quote_range.is_some());
+        assert_eq!(cext_body.quote_range.unwrap().start_word, cstarted.words.len());
+
+        let short_typed: Vec<String> = cstarted.words[..4].to_vec();
+        let short_chars: u32 = short_typed.iter().map(|w| w.len() as u32 + 1).sum();
+        store.backdate_run(&cstarted.run_id, Duration::from_secs(6));
+        let short_fin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header(axum::http::header::COOKIE, &cookie)
+                    .body(Body::from(
+                        serde_json::json!({
+                            "run_id": cstarted.run_id,
+                            "completed_words": short_typed,
+                            "current_word": "",
+                            "elapsed_ms": 5_000,
+                            "keystrokes": { "correct": short_chars, "incorrect": 0 }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(short_fin.status(), StatusCode::OK);
+        let short_done: FinishRunResponse =
+            serde_json::from_slice(&to_bytes(short_fin.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(!short_done.counted_for_leaderboard);
+        assert!(short_done.points_awarded > 0, "short infinite run still awards honest points");
+        assert!(short_done.total_points > done.total_points);
+
+        // Profile still has total_runs == 1 (only the 180s run counted toward leaderboard/stats!)
+        let prof_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/profile")
+                    .header(axum::http::header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let prof: serde_json::Value =
+            serde_json::from_slice(&to_bytes(prof_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(prof["total_runs"], 1);
+
+        // Non-infinite run rejected by /api/runs/extend
+        let normal = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"duration_secs":30}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let nstarted: StartRunResponse =
+            serde_json::from_slice(&to_bytes(normal.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let bad_ext = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/extend")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "run_id": nstarted.run_id }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_ext.status(), StatusCode::BAD_REQUEST);
     }
 }

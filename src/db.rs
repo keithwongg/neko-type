@@ -1634,6 +1634,17 @@ impl Db {
         log: RunLogInput<'_>,
         today_days: i64,
     ) -> Result<RewardOutcome, &'static str> {
+        self.credit_run_reward_ex(player_id, base_points, log, today_days, true)
+    }
+
+    pub fn credit_run_reward_ex(
+        &self,
+        player_id: &str,
+        base_points: u32,
+        log: RunLogInput<'_>,
+        today_days: i64,
+        record_in_history: bool,
+    ) -> Result<RewardOutcome, &'static str> {
         let today = format_utc_date(today_days);
         let yesterday = format_utc_date(today_days - 1);
         let now_secs = unix_secs_now();
@@ -1650,6 +1661,7 @@ impl Db {
             &today,
             &yesterday,
             now_secs,
+            record_in_history,
         )?;
         tx.commit().map_err(|_| "db commit failed")?;
         Ok(outcome)
@@ -1692,6 +1704,7 @@ impl Db {
                     &today,
                     &yesterday,
                     now_secs,
+                    true,
                 )
                 .ok(),
             );
@@ -3437,6 +3450,7 @@ fn query_leaderboard_snapshot(
     Ok((top, ranks))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn credit_run_reward_in_tx(
     tx: &rusqlite::Transaction<'_>,
     player_id: &str,
@@ -3445,6 +3459,7 @@ fn credit_run_reward_in_tx(
     today: &str,
     yesterday: &str,
     now_secs: i64,
+    record_in_history: bool,
 ) -> Result<RewardOutcome, &'static str> {
     struct RewardRow {
         points: u32,
@@ -3486,7 +3501,7 @@ fn credit_run_reward_in_tx(
         };
         // Only record non-zero typing attempts in personal history; never bump total_runs
         // (which gates social gifting) for zero-typing or sub-50%-accuracy runs.
-        if log.net_wpm > 0 {
+        if record_in_history && log.net_wpm > 0 {
             tx.execute(
                 "INSERT INTO run_history (player_id, source, mode, duration_secs, net_wpm, raw_wpm, accuracy, laps, cat_id, points_awarded, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
@@ -3543,6 +3558,28 @@ fn credit_run_reward_in_tx(
     let house_bonus_pct = compute_house_bonus_pct(&in_house_cats, p.house_tier);
     let house_bonus_points =
         (f64::from(base_points) * (f64::from(house_bonus_pct) / 100.0)).round() as u32;
+
+    if !record_in_history {
+        let eff_streak = match p.last_daily_date.as_deref() {
+            Some(d) if d == today || d == yesterday => p.stored_streak,
+            _ => 0,
+        };
+        let points_awarded = base_points.saturating_add(house_bonus_points);
+        let new_points = p.points.saturating_add(points_awarded);
+        tx.execute(
+            "UPDATE players SET points = ?1 WHERE id = ?2",
+            params![new_points, player_id],
+        )
+        .map_err(|_| "db update failed")?;
+        return Ok(RewardOutcome {
+            points_awarded,
+            house_bonus_pct,
+            house_bonus_points,
+            daily_bonus_points: 0,
+            streak_days: eff_streak,
+            total_points: new_points,
+        });
+    }
 
     let (new_streak, new_best_streak, daily_bonus_points, new_daily_date) =
         if p.last_daily_date.as_deref() == Some(today) {

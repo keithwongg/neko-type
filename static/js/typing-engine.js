@@ -76,7 +76,8 @@ export function scoreRun(targetWords, durationSecs, completedWords, currentWord,
   };
 }
 
-export function createEngine(words, durationSecs) {
+export function createEngine(initialWords, durationSecs, { infinite = false } = {}) {
+  const words = Array.from(initialWords);
   let status = 'idle';
   let activeIndex = 0;
   const typed = [''];
@@ -136,7 +137,7 @@ export function createEngine(words, durationSecs) {
     else keystrokes.incorrect += 1;
 
     // Finish immediately on the exact last char of the last word (story, quotes, and 10s duel rounds)
-    if (activeIndex === words.length - 1 && typed[activeIndex] === target) {
+    if (!infinite && activeIndex === words.length - 1 && typed[activeIndex] === target) {
       completedWpmChars += target.length + 1;
       activeIndex = words.length;
       elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
@@ -155,6 +156,9 @@ export function createEngine(words, durationSecs) {
     if (status !== 'running') return { advanced: false, error: false, finished: false };
     const cur = typed[activeIndex];
     if (cur.length === 0) return { advanced: false, error: false, finished: false };
+    if (infinite && activeIndex + 1 >= words.length) {
+      return { advanced: false, error: false, finished: false };
+    }
 
     const exact = cur === words[activeIndex];
     if (exact) {
@@ -246,6 +250,24 @@ export function createEngine(words, durationSecs) {
     return false;
   }
 
+  function appendWords(moreWords) {
+    if (status === 'finished' || !Array.isArray(moreWords) || moreWords.length === 0) return words.length;
+    for (const w of moreWords) {
+      if (typeof w === 'string' && w.length > 0) words.push(w);
+    }
+    return words.length;
+  }
+
+  function finishNow(nowMs) {
+    if (status !== 'running') return false;
+    elapsedMs = Math.max(1000, Math.round(nowMs - startedAtMs));
+    status = 'finished';
+    syncTrackProgress();
+    const mins = elapsedMs / 60_000;
+    wpmSamples.push(Math.round((currentWpmChars() / 5) / mins));
+    return true;
+  }
+
   function getSnapshot(nowMs) {
     const curElapsed = status === 'running' && startedAtMs !== null
       ? Math.max(0, nowMs - startedAtMs)
@@ -264,6 +286,7 @@ export function createEngine(words, durationSecs) {
     return {
       status,
       durationSecs,
+      infinite,
       activeIndex,
       typed,
       remainingSecs,
@@ -297,7 +320,10 @@ export function createEngine(words, durationSecs) {
     handleBackspace,
     handleDeleteWord,
     tick,
+    appendWords,
+    finishNow,
     getActiveIndex: () => activeIndex,
+    getWordCount: () => words.length,
     getCurrentWord: currentWord,
     getSnapshot,
     getSubmission,

@@ -56,6 +56,8 @@ const quoteSourceLine = document.getElementById('quote-source-line');
 const resQuoteSource = document.getElementById('res-quote-source');
 const resGridEl = document.getElementById('res-grid');
 const resLapsBox = document.getElementById('res-laps-box');
+const resTimeBox = document.getElementById('res-time-box');
+const resTimeEl = document.getElementById('res-time');
 const resStoryBanner = document.getElementById('res-story-banner');
 const resStoryTitle = document.getElementById('res-story-title');
 const resStoryStars = document.getElementById('res-story-stars');
@@ -63,6 +65,8 @@ const resStorySub = document.getElementById('res-story-sub');
 const nextChapterBtn = document.getElementById('next-chapter-btn');
 const journeyChaptersBtn = document.getElementById('journey-chapters-btn');
 const controlsRowEl = document.getElementById('controls-row');
+const finishRunBtn = document.getElementById('finish-run-btn');
+const shortcutHintEl = document.getElementById('shortcut-hint');
 const durationNavEl = document.getElementById('duration-nav');
 const quoteLengthNavEl = document.getElementById('quote-length-nav');
 const quoteLengthButtons = Array.from(document.querySelectorAll('[data-quote-len]'));
@@ -464,17 +468,18 @@ function updateDurationButtons(dur, locked = false) {
 }
 
 async function fetchNewRun(dur) {
+  const body = dur === 0 ? { infinite: true } : { duration_secs: dur };
   const { res, data } = await fetchJson('/api/runs/start', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ duration_secs: dur }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
   return data;
 }
 
 function prefetchRun(dur) {
-  if (prefetched.has(dur)) return;
+  if (dur === 0 || prefetched.has(dur)) return;
   const p = fetchNewRun(dur)
     .then((run) => {
       if (prefetched.get(dur) === p) prefetched.set(dur, run);
@@ -509,6 +514,76 @@ function isJourneyRun() {
 
 function isQuoteRun() {
   return navMode === 'solo' && soloSubMode === 'quotes';
+}
+
+function isInfiniteRun() {
+  return Boolean(currentRun?.infinite);
+}
+
+let activeQuoteRanges = [];
+let extendingRunId = null;
+let extendCapReached = false;
+
+function syncInfiniteControls(snap = null) {
+  const inf = isInfiniteRun() && navMode === 'solo' && !isBattleTypingMode();
+  if (finishRunBtn) {
+    finishRunBtn.hidden = !inf;
+    finishRunBtn.disabled = !inf || finishing || snap?.status !== 'running';
+  }
+  if (shortcutHintEl) {
+    shortcutHintEl.textContent = inf ? 'shift + enter finish · tab + enter restart' : 'tab + enter';
+  }
+}
+
+function syncActiveQuoteSource(activeIdx) {
+  if (!isInfiniteRun() || !isQuoteRun() || activeQuoteRanges.length === 0) return;
+  let match = activeQuoteRanges[0];
+  for (let i = 1; i < activeQuoteRanges.length; i++) {
+    if (activeQuoteRanges[i].start_word <= activeIdx) match = activeQuoteRanges[i];
+    else break;
+  }
+  if (match?.quote) {
+    activeQuoteMeta = match.quote;
+    lastQuoteId = match.quote.id;
+    quoteSourceLine.textContent = `— ${match.quote.source} · ${match.quote.tier} (∞)`;
+    quoteSourceLine.hidden = false;
+  }
+}
+
+async function maybeExtendInfiniteRun() {
+  if (!isInfiniteRun() || !engine || !currentRun || finishing || extendCapReached) return;
+  const threshold = isQuoteRun() ? 25 : 40;
+  if (engine.getWordCount() - engine.getActiveIndex() > threshold) return;
+  const runId = currentRun.run_id;
+  if (extendingRunId === runId) return;
+  extendingRunId = runId;
+  try {
+    const { res, data } = await fetchJson('/api/runs/extend', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ run_id: runId }),
+    });
+    if (currentRun?.run_id !== runId || !engine || finishing) return;
+    if (res.status === 400) {
+      extendCapReached = true;
+      return;
+    }
+    if (!res.ok || !Array.isArray(data?.words) || data.words.length === 0) return;
+    engine.appendWords(data.words);
+    view.appendWords(data.words);
+    if (data.quote_range) activeQuoteRanges.push(data.quote_range);
+  } catch { /* retry on next keystroke */ } finally {
+    if (extendingRunId === runId) extendingRunId = null;
+  }
+}
+
+function endInfiniteRun() {
+  if (!isInfiniteRun() || !engine || finishing || !isInputAllowed()) return;
+  const now = performance.now();
+  if (engine.getSnapshot(now).status !== 'running') return;
+  if (engine.finishNow(now)) {
+    finishSoloRun();
+  }
 }
 
 function isBattleTypingMode() {
@@ -910,9 +985,13 @@ async function startJourneyChapter(chapterId) {
     if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
     if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'journey' || activeStoryChapter?.id !== chapterId) return;
     currentRun = data;
+    activeQuoteRanges = [];
+    extendingRunId = null;
+    extendCapReached = false;
     engine = createEngine(currentRun.words, 0);
     view.renderWords(currentRun.words);
     view.updateHud(engine.getSnapshot(performance.now()));
+    syncInfiniteControls();
     syncInputBuffer({ focus: true });
     view.setFocused(true);
     afterSoloRunLoaded();
@@ -948,10 +1027,14 @@ async function loadQuoteRun(len = quoteLength) {
   journeyBackBtn.hidden = true;
   coffeeStageWrap.hidden = false;
   controlsRowEl.hidden = false;
-  restartBtn.textContent = '↻ next quote';
+  restartBtn.textContent = len === 'infinite' ? '↻ restart ∞' : '↻ next quote';
   quoteSourceLine.textContent = '';
   quoteSourceLine.hidden = true;
   resQuoteSource.hidden = true;
+  activeQuoteRanges = [];
+  extendingRunId = null;
+  extendCapReached = false;
+  syncInfiniteControls();
   renderStoryResult(null, null);
   view.showError('');
   retryBtn.hidden = true;
@@ -967,20 +1050,29 @@ async function loadQuoteRun(len = quoteLength) {
     const { res, data } = await fetchJson('/api/runs/start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ quote_length: len, exclude_quote_id: lastQuoteId }),
+      body: JSON.stringify({
+        quote_length: len,
+        infinite: len === 'infinite',
+        exclude_quote_id: lastQuoteId,
+      }),
     });
     if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
     if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'quotes') return;
     currentRun = data;
+    activeQuoteRanges = Array.isArray(data.quote_ranges) ? [...data.quote_ranges] : [];
     activeQuoteMeta = data.quote || null;
-    if (activeQuoteMeta) {
+    if (currentRun.infinite && activeQuoteRanges.length > 0) {
+      syncActiveQuoteSource(0);
+    } else if (activeQuoteMeta) {
       lastQuoteId = activeQuoteMeta.id;
       quoteSourceLine.textContent = `— ${activeQuoteMeta.source} · ${activeQuoteMeta.tier}`;
       quoteSourceLine.hidden = false;
     }
-    engine = createEngine(currentRun.words, 0);
+    engine = createEngine(currentRun.words, 0, { infinite: Boolean(currentRun.infinite) });
     view.renderWords(currentRun.words);
-    view.updateHud(engine.getSnapshot(performance.now()));
+    const initSnap = engine.getSnapshot(performance.now());
+    view.updateHud(initSnap);
+    syncInfiniteControls(initSnap);
     syncInputBuffer({ focus: true });
     view.setFocused(true);
     afterSoloRunLoaded();
@@ -1060,8 +1152,10 @@ async function finishSoloRun() {
 
   const inStory = isJourneyRun();
   const inQuote = isQuoteRun();
+  const inInfinite = isInfiniteRun();
+  syncInfiniteControls();
   const storyChapter = inStory ? activeStoryChapter : null;
-  const quoteMeta = inQuote ? activeQuoteMeta : null;
+  const quoteMeta = inQuote && !inInfinite ? activeQuoteMeta : null;
   if (inStory) {
     journeyScene.updateTelemetry({ progress: 1, liveWpm: 0, active: false });
   }
@@ -1071,18 +1165,37 @@ async function finishSoloRun() {
   const sub = engine.getSubmission(runId);
   const samples = engine.getSnapshot(performance.now()).wpmSamples;
   const localFallback = engine.getLocalResult();
-  if (!inStory && !inQuote) prefetchRun(durationSecs);
+  if (!inStory && !inQuote && !inInfinite) prefetchRun(durationSecs);
+
+  const formatTotalDuration = (ms) => {
+    const total = Math.max(1, Math.round(ms / 1000));
+    if (total < 60) return `${total}s`;
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   const showQuoteMeta = (q) => {
     const hideLaps = inStory || inQuote;
     resLapsBox.hidden = hideLaps;
     resGridEl.classList.toggle('no-laps', hideLaps);
-    if (q) {
+    if (resTimeBox && resTimeEl) {
+      resTimeBox.hidden = !inInfinite;
+      if (inInfinite) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms);
+    }
+    if (inInfinite) {
+      resQuoteSource.hidden = true;
+      nextTestBtn.textContent = inQuote ? 'new ∞ chat ↻' : 'new ∞ speed ↻';
+    } else if (q) {
       resQuoteSource.textContent = `— ${q.source} · ${q.tier}`;
       resQuoteSource.hidden = false;
       nextTestBtn.textContent = 'next quote ↻';
     } else {
       resQuoteSource.hidden = true;
+      nextTestBtn.textContent = 'next test ↻';
     }
   };
 
@@ -1094,7 +1207,10 @@ async function finishSoloRun() {
     });
     if (!res.ok) throw new Error(`status ${res.status}`);
     if (currentRun?.run_id !== runId) return;
-    view.showResults(canonical, samples, '');
+    const shortNote = inInfinite && canonical.counted_for_leaderboard === false
+      ? 'Under 15s infinite session — points awarded (15s+ counts toward leaderboards & stats).'
+      : '';
+    view.showResults(canonical, samples, shortNote);
     renderStoryResult(canonical.story || null, storyChapter);
     showQuoteMeta(canonical.quote || quoteMeta);
     lastStealthDelta = canonical.points_awarded ?? canonical.points_preview ?? 0;
@@ -1143,7 +1259,11 @@ async function loadSoloRun(dur = durationSecs) {
   quoteSourceLine.hidden = true;
   resQuoteSource.hidden = true;
   controlsRowEl.hidden = false;
-  restartBtn.textContent = '↻ new words';
+  restartBtn.textContent = dur === 0 ? '↻ restart ∞' : '↻ new words';
+  activeQuoteRanges = [];
+  extendingRunId = null;
+  extendCapReached = false;
+  syncInfiniteControls();
   renderStoryResult(null, null);
   view.showError('');
   retryBtn.hidden = true;
@@ -1155,13 +1275,15 @@ async function loadSoloRun(dur = durationSecs) {
     const nextRun = await consumeRun(dur);
     if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
     currentRun = nextRun;
-    engine = createEngine(currentRun.words, currentRun.duration_secs);
+    engine = createEngine(currentRun.words, currentRun.duration_secs, { infinite: Boolean(currentRun.infinite) });
     view.renderWords(currentRun.words);
-    view.updateHud(engine.getSnapshot(performance.now()));
+    const initSnap = engine.getSnapshot(performance.now());
+    view.updateHud(initSnap);
+    syncInfiniteControls(initSnap);
     syncInputBuffer({ focus: true });
     view.setFocused(true);
     afterSoloRunLoaded();
-    prefetchRun(dur);
+    if (dur > 0) prefetchRun(dur);
   } catch {
     if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'free') return;
     if (navMode !== 'solo' || soloSubMode !== 'free') return;
@@ -1467,7 +1589,9 @@ function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {})
     refreshCardArt();
   } else if (target === 'battle') {
     markWelcomeSeen();
-    battle.enter({ durationSecs, roomCode });
+    const battleDur = durationSecs === 60 ? 60 : 30;
+    updateDurationButtons(battleDur, false);
+    battle.enter({ durationSecs: battleDur, roomCode });
   } else if (target === 'leaderboard') {
     markWelcomeSeen();
     leaderboard.show();
@@ -1508,6 +1632,11 @@ function handleAfterMutation(touchedIndices, hadError, finishedNow = false) {
   view.syncSnapshot(snap, touchedIndices);
   bongoCat.hit();
   syncStealthLock(snap);
+  if (isInfiniteRun()) {
+    syncInfiniteControls(snap);
+    syncActiveQuoteSource(snap.activeIndex);
+    maybeExtendInfiniteRun();
+  }
   if (stealth.isActive()) {
     lastStealthTickMs = now;
     syncStealthStatus(snap);
@@ -1589,6 +1718,13 @@ function applySyncedInput(out) {
 
 inputEl.addEventListener('keydown', (e) => {
   if (!isInputAllowed()) return;
+  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun()) {
+    if (engine.getSnapshot(performance.now()).status === 'running') {
+      e.preventDefault();
+      endInfiniteRun();
+      return;
+    }
+  }
   if (e.isComposing || e.keyCode === 229) return;
   if (e.metaKey && e.key !== 'Backspace') return;
 
@@ -1674,6 +1810,13 @@ document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
   if (stealthHintModal?.open || specialEvents.isOpen()) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun() && isInputAllowed()) {
+    if (engine?.getSnapshot(performance.now()).status === 'running') {
+      e.preventDefault();
+      endInfiniteRun();
+      return;
+    }
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key.length === 1 && e.key !== ' ' && isInputAllowed() && engine.getSnapshot(performance.now()).status !== 'finished') {
     inputEl.focus();
@@ -1700,7 +1843,7 @@ for (const btn of modeButtons) {
   });
 }
 
-const QUOTE_LENGTH_ORDER = ['all', 'short', 'medium', 'long'];
+const QUOTE_LENGTH_ORDER = ['all', 'short', 'medium', 'long', 'infinite'];
 let stealthPrevView = null;
 let lastStealthDelta = null;
 let lastStealthStory = null;
@@ -1799,6 +1942,7 @@ function highestUnlockedChapter() {
 function currentStealthModeId() {
   if (isJourneyRun()) return `journey-${activeStoryChapter.id}`;
   if (isQuoteRun()) return 'quotes';
+  if (durationSecs === 0) return 'speed-inf';
   return durationSecs === 60 ? 'speed-60' : 'speed-30';
 }
 
@@ -1884,8 +2028,8 @@ const stealth = createStealthController({
   inputEl,
   onSelectMode(modeId) {
     if (isStealthBlocked()) return;
-    if (modeId === 'speed-30' || modeId === 'speed-60') {
-      durationSecs = modeId === 'speed-60' ? 60 : 30;
+    if (modeId === 'speed-30' || modeId === 'speed-60' || modeId === 'speed-inf') {
+      durationSecs = modeId === 'speed-60' ? 60 : modeId === 'speed-inf' ? 0 : 30;
       if (navMode === 'solo' && soloSubMode === 'free') loadSoloRun(durationSecs);
       else enterSoloSubmode('free', { force: true });
     } else if (modeId === 'quotes') {
@@ -2427,6 +2571,7 @@ const reloadCurrentSolo = () => {
 };
 
 restartBtn.addEventListener('click', reloadCurrentSolo);
+finishRunBtn?.addEventListener('click', endInfiniteRun);
 nextTestBtn.addEventListener('click', reloadCurrentSolo);
 retryBtn.addEventListener('click', reloadCurrentSolo);
 

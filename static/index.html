@@ -342,12 +342,14 @@
         <nav id="duration-nav" class="mode-toggle" aria-label="Test duration">
           <button type="button" class="mode-pill active" data-duration="30" aria-pressed="true">30s</button>
           <button type="button" class="mode-pill" data-duration="60" aria-pressed="false">1m</button>
+          <button type="button" class="mode-pill" data-duration="0" aria-pressed="false" title="Infinite mode — end whenever you like">∞</button>
         </nav>
         <nav id="quote-length-nav" class="mode-toggle" aria-label="Quote length" hidden>
           <button type="button" class="mode-pill active" data-quote-len="all" aria-pressed="true">all</button>
           <button type="button" class="mode-pill" data-quote-len="short" aria-pressed="false">short</button>
           <button type="button" class="mode-pill" data-quote-len="medium" aria-pressed="false">med</button>
           <button type="button" class="mode-pill" data-quote-len="long" aria-pressed="false">long</button>
+          <button type="button" class="mode-pill" data-quote-len="infinite" aria-pressed="false" title="Infinite quotes — end whenever you like">∞</button>
         </nav>
         <button id="btn-journey-back" type="button" class="btn-ghost" hidden>← chapters</button>
       </div>
@@ -1256,10 +1258,15 @@
       <p id="quote-source-line" class="quote-source-line" hidden></p>
 
       <div id="controls-row" class="controls-row">
-        <button id="restart-btn" type="button" class="btn-restart" title="Restart test (Tab + Enter)">
-          ↻ new words
-        </button>
-        <span class="shortcut-hint">tab + enter</span>
+        <div class="controls-row-btns">
+          <button id="restart-btn" type="button" class="btn-restart" title="Restart test (Tab + Enter)">
+            ↻ new words
+          </button>
+          <button id="finish-run-btn" type="button" class="btn-primary btn-sm" hidden disabled title="Finish and score test (Shift + Enter)">
+            ✓ finish test
+          </button>
+        </div>
+        <span id="shortcut-hint" class="shortcut-hint">tab + enter</span>
       </div>
     </section>
 
@@ -1279,6 +1286,10 @@
         <div class="metric-big">
           <span class="metric-label">wpm</span>
           <span id="res-wpm" class="metric-value accent">0</span>
+        </div>
+        <div id="res-time-box" class="metric-big" hidden>
+          <span class="metric-label">time</span>
+          <span id="res-time" class="metric-value">0s</span>
         </div>
         <div class="metric-big">
           <span class="metric-label">acc</span>
