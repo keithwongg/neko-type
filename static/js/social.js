@@ -537,33 +537,78 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     });
   }
 
-  function currentCatalogItems() {
-    if (!visitData || !catalog) return [];
+  function currentCatalogSections() {
+    if (!visitData || !catalog) return { unowned: [], owned: [] };
     if (giftCat === 'decor') {
-      const set = new Set(visitData.unowned_decor);
-      return catalog.decor_items
-        .filter((d) => set.has(d.id))
-        .map((d) => ({ kind: 'item', id: d.id, name: d.name, cost: d.cost, sub: d.zone }));
+      const unownedSet = new Set(visitData.unowned_decor || []);
+      const ownedMap = visitData.owned_decor || null;
+      const activeEvs = new Set((catalog.events || []).filter((e) => e.active).map((e) => e.id));
+      const unowned = [];
+      const owned = [];
+      for (const d of catalog.decor_items || []) {
+        if ((d.cost || 0) <= 0) continue;
+        if (d.event_id && !activeEvs.has(d.event_id) && !unownedSet.has(d.id) && !(ownedMap && ownedMap[d.id] > 0)) continue;
+        if (unownedSet.has(d.id)) {
+          unowned.push({ kind: 'item', id: d.id, name: d.name, cost: d.cost, sub: d.zone, owned: false, ownedCount: 0, canSend: true });
+        } else if (ownedMap ? (ownedMap[d.id] || 0) > 0 : true) {
+          const cnt = ownedMap ? (ownedMap[d.id] || 1) : 1;
+          owned.push({
+            kind: 'item',
+            id: d.id,
+            name: d.name,
+            cost: d.cost,
+            sub: ownedMap ? `${d.zone} · owns ×${cnt}` : `${d.zone} · owned`,
+            owned: true,
+            ownedCount: cnt,
+            canSend: true,
+          });
+        }
+      }
+      return { unowned, owned };
     }
     if (giftCat === 'walls') {
-      const set = new Set(visitData.unowned_walls);
-      return catalog.wall_themes
-        .filter((w) => set.has(w.id))
-        .map((w) => ({ kind: 'wall', id: w.id, name: w.name, cost: w.cost, sub: 'wallpaper', theme: w }));
+      const unownedSet = new Set(visitData.unowned_walls || []);
+      const unowned = [];
+      const owned = [];
+      for (const w of catalog.wall_themes || []) {
+        if ((w.cost || 0) <= 0) continue;
+        if (unownedSet.has(w.id)) {
+          unowned.push({ kind: 'wall', id: w.id, name: w.name, cost: w.cost, sub: 'wallpaper', theme: w, owned: false, canSend: true });
+        } else {
+          owned.push({ kind: 'wall', id: w.id, name: w.name, cost: w.cost, sub: 'already owned', theme: w, owned: true, canSend: false });
+        }
+      }
+      return { unowned, owned };
     }
     if (giftCat === 'floors') {
-      const set = new Set(visitData.unowned_floors);
-      return catalog.floor_themes
-        .filter((f) => set.has(f.id))
-        .map((f) => ({ kind: 'floor', id: f.id, name: f.name, cost: f.cost, sub: 'flooring', theme: f }));
+      const unownedSet = new Set(visitData.unowned_floors || []);
+      const unowned = [];
+      const owned = [];
+      for (const f of catalog.floor_themes || []) {
+        if ((f.cost || 0) <= 0) continue;
+        if (unownedSet.has(f.id)) {
+          unowned.push({ kind: 'floor', id: f.id, name: f.name, cost: f.cost, sub: 'flooring', theme: f, owned: false, canSend: true });
+        } else {
+          owned.push({ kind: 'floor', id: f.id, name: f.name, cost: f.cost, sub: 'already owned', theme: f, owned: true, canSend: false });
+        }
+      }
+      return { unowned, owned };
     }
     if (giftCat === 'accessories') {
-      const set = new Set(visitData.unowned_accessories);
-      return catalog.accessories
-        .filter((a) => set.has(a.id))
-        .map((a) => ({ kind: 'accessory', id: a.id, name: a.name, cost: a.cost, sub: a.slot }));
+      const unownedSet = new Set(visitData.unowned_accessories || []);
+      const unowned = [];
+      const owned = [];
+      for (const a of catalog.accessories || []) {
+        if (a.exclusive) continue;
+        if (unownedSet.has(a.id)) {
+          unowned.push({ kind: 'accessory', id: a.id, name: a.name, cost: a.cost, sub: a.slot, owned: false, canSend: true });
+        } else {
+          owned.push({ kind: 'accessory', id: a.id, name: a.name, cost: a.cost, sub: 'already owned', owned: true, canSend: false });
+        }
+      }
+      return { unowned, owned };
     }
-    return [];
+    return { unowned: [], owned: [] };
   }
 
   function renderGiftBar() {
@@ -573,7 +618,9 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     }
     const pts = profile?.points ?? 0;
     giftBarEl.hidden = false;
-    giftBarNameEl.textContent = selectedGift.name;
+    giftBarNameEl.textContent = selectedGift.owned
+      ? `${selectedGift.name} (send another)`
+      : selectedGift.name;
     giftBarCostEl.replaceChildren(createIcon('points', { inline: true }), `${selectedGift.cost} pts`);
     giftSendBtn.textContent = sending ? 'sending…' : `send gift (${selectedGift.cost} pts)`;
     giftSendBtn.disabled = sending || !visitData.can_gift || pts < selectedGift.cost;
@@ -620,24 +667,43 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
       return;
     }
 
-    const items = currentCatalogItems();
-    if (selectedGift && !items.some((it) => it.kind === selectedGift.kind && it.id === selectedGift.id)) {
+    const { unowned, owned } = currentCatalogSections();
+    const selectable = [...unowned, ...owned].filter((it) => it.canSend);
+    if (selectedGift && !selectable.some((it) => it.kind === selectedGift.kind && it.id === selectedGift.id)) {
       selectedGift = null;
       giftNoteEl.value = '';
     }
 
     giftGridEl.replaceChildren();
-    giftEmptyEl.textContent = `Already owns all ${giftCat}!`;
-    giftEmptyEl.hidden = items.length > 0;
+    const hasAny = unowned.length > 0 || owned.length > 0;
+    giftEmptyEl.textContent = `No ${giftCat} available to gift right now.`;
+    giftEmptyEl.hidden = hasAny;
 
-    for (const item of items) {
-      const isSel = selectedGift && selectedGift.kind === item.kind && selectedGift.id === item.id;
+    const appendSectionHeader = (titleText, count, hintText = '', isSecond = false) => {
+      const head = document.createElement('div');
+      head.className = `visit-gift-section-head${isSecond ? ' is-owned-section' : ''}`;
+      const label = document.createElement('span');
+      label.className = 'field-label';
+      label.textContent = `${titleText} (${count})`;
+      head.appendChild(label);
+      if (hintText) {
+        const hint = document.createElement('span');
+        hint.className = 'visit-gift-section-hint';
+        hint.textContent = hintText;
+        head.appendChild(hint);
+      }
+      giftGridEl.appendChild(head);
+    };
+
+    const appendGiftCard = (item) => {
+      const isSel = item.canSend && selectedGift && selectedGift.kind === item.kind && selectedGift.id === item.id;
       const cardKey = `${item.kind}:${item.id}`;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `shop-card social-gift-card${isSel ? ' is-selected' : ''}`;
+      card.className = `shop-card social-gift-card${isSel ? ' is-selected' : ''}${item.owned ? (item.canSend ? ' is-owned-giftable' : ' is-owned-locked') : ''}`;
       card.dataset.giftKey = cardKey;
       card.setAttribute('aria-pressed', String(Boolean(isSel)));
+      if (!item.canSend) card.disabled = true;
 
       if (item.kind === 'item') {
         card.appendChild(createDecorPreview(item.id, 'shop-preview-canvas'));
@@ -657,23 +723,58 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
       const subEl = document.createElement('span');
       subEl.className = 'dex-sub';
       subEl.textContent = item.sub;
-      const costEl = document.createElement('span');
-      costEl.className = `social-gift-price${myPts < item.cost ? ' is-short' : ''}`;
-      costEl.replaceChildren(createIcon('points', { inline: true }), `${item.cost} pts`);
-      card.append(nameEl, subEl, costEl);
+      card.append(nameEl, subEl);
 
-      card.addEventListener('click', () => {
-        const wasSel = selectedGift && selectedGift.kind === item.kind && selectedGift.id === item.id;
-        selectedGift = wasSel ? null : { kind: item.kind, id: item.id, name: item.name, cost: item.cost };
-        const nextKey = selectedGift ? `${selectedGift.kind}:${selectedGift.id}` : '';
-        for (const el of giftGridEl.children) {
-          const on = el.dataset?.giftKey === nextKey;
-          el.classList.toggle('is-selected', on);
-          el.setAttribute('aria-pressed', String(on));
-        }
-        renderGiftBar();
-      });
+      if (item.canSend) {
+        const costEl = document.createElement('span');
+        costEl.className = `social-gift-price${myPts < item.cost ? ' is-short' : ''}`;
+        costEl.replaceChildren(createIcon('points', { inline: true }), `${item.cost} pts`);
+        card.appendChild(costEl);
+
+        card.addEventListener('click', () => {
+          const wasSel = selectedGift && selectedGift.kind === item.kind && selectedGift.id === item.id;
+          selectedGift = wasSel
+            ? null
+            : { kind: item.kind, id: item.id, name: item.name, cost: item.cost, owned: item.owned };
+          const nextKey = selectedGift ? `${selectedGift.kind}:${selectedGift.id}` : '';
+          for (const el of giftGridEl.children) {
+            if (!el.dataset?.giftKey) continue;
+            const on = el.dataset.giftKey === nextKey;
+            el.classList.toggle('is-selected', on);
+            el.setAttribute('aria-pressed', String(on));
+          }
+          renderGiftBar();
+        });
+      } else {
+        const ownedBadge = document.createElement('span');
+        ownedBadge.className = 'social-gift-owned-tag';
+        ownedBadge.textContent = 'owned';
+        card.appendChild(ownedBadge);
+      }
+
       giftGridEl.appendChild(card);
+    };
+
+    if (hasAny) {
+      appendSectionHeader('not-yet owned', unowned.length);
+      if (unowned.length === 0) {
+        const emptyRow = document.createElement('p');
+        emptyRow.className = 'room-status visit-gift-section-empty';
+        emptyRow.textContent = giftCat === 'decor'
+          ? 'Already owns at least one of every decor — you can still send extras below!'
+          : `Already owns all ${giftCat}!`;
+        giftGridEl.appendChild(emptyRow);
+      } else {
+        for (const item of unowned) appendGiftCard(item);
+      }
+
+      if (owned.length > 0) {
+        const ownedHint = giftCat === 'decor'
+          ? 'already owns — can send again'
+          : 'already unlocked (1-time item)';
+        appendSectionHeader('owned', owned.length, ownedHint, true);
+        for (const item of owned) appendGiftCard(item);
+      }
     }
 
     renderGiftBar();

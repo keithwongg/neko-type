@@ -912,7 +912,7 @@
           <div class="waiting-header">
             <div>
               <span class="room-badge">SEND A GIFT</span>
-              <p class="room-status">Unowned items credit straight to your friend's account with a Paw Mail receipt.</p>
+              <p class="room-status">Gifts credit straight to your friend's account with a Paw Mail receipt — decor can be sent again!</p>
             </div>
             <span id="visit-sender-points" class="field-label"></span>
           </div>
@@ -1004,22 +1004,22 @@
         <div id="house-panel-decor" class="house-subpanel" hidden>
           <div class="house-decor-block">
             <span class="field-label">owned furniture (select, then click room grid)</span>
-            <div id="house-decor-tray" class="wait-cat-strip"></div>
+            <div id="house-decor-tray" class="shop-grid"></div>
           </div>
           <div id="house-event-decor-block" class="house-decor-block" hidden>
             <div class="house-section-head">
               <span class="field-label">event decor</span>
               <span id="house-event-decor-badge" class="rarity-pill rarity-event" hidden></span>
             </div>
-            <div id="house-event-decor-tray" class="wait-cat-strip"></div>
+            <div id="house-event-decor-tray" class="shop-grid"></div>
           </div>
           <div class="house-decor-block">
             <span class="field-label">wallpapers</span>
-            <div id="house-wall-themes" class="wait-cat-strip"></div>
+            <div id="house-wall-themes" class="shop-grid"></div>
           </div>
           <div class="house-decor-block">
             <span class="field-label">floors</span>
-            <div id="house-floor-themes" class="wait-cat-strip"></div>
+            <div id="house-floor-themes" class="shop-grid"></div>
           </div>
         </div>
 
@@ -1380,6 +1380,37 @@
         <p id="special-event-body" class="special-event-body"></p>
         <p id="special-event-error" class="error-banner" role="alert" hidden></p>
         <button id="btn-special-event-action" type="button" class="btn-primary special-event-action-btn">awesome, thanks!</button>
+      </div>
+    </dialog>
+
+    <dialog id="redesign-notice-modal" class="redesign-notice-modal" aria-labelledby="redesign-notice-title" aria-describedby="redesign-notice-body">
+      <div class="redesign-notice-inner">
+        <span class="room-badge redesign-notice-badge">UPDATE</span>
+        <h3 id="redesign-notice-title" class="redesign-notice-title">NEKO CAT REDESIGN</h3>
+
+        <div class="redesign-compare" role="img" aria-label="Comparison from old Mochi cat sprite to new redesigned Mochi cat sprite">
+          <div class="redesign-compare-slot">
+            <div class="redesign-compare-box">
+              <canvas id="redesign-old-mochi" class="redesign-mochi-old" width="16" height="12" aria-hidden="true"></canvas>
+            </div>
+            <span class="redesign-compare-label">old</span>
+          </div>
+          <span class="redesign-compare-arrow" aria-hidden="true">→</span>
+          <div class="redesign-compare-slot is-new">
+            <div class="redesign-compare-box">
+              <canvas id="redesign-new-mochi" class="redesign-mochi-new" width="22" height="21" aria-hidden="true"></canvas>
+            </div>
+            <span class="redesign-compare-label">new</span>
+          </div>
+        </div>
+
+        <div id="redesign-notice-body" class="redesign-notice-body">
+          <p>After much consideration and experimentation, I'm happy to settle on a redesign that can portray unique features while maintaining the pixel style feel. Hope you all like the new design! Open an issue at: <a href="https://github.com/keithwongg/neko-type/issues" target="_blank" rel="noopener noreferrer">https://github.com/keithwongg/neko-type/issues</a> if you have design suggestions or complaints.</p>
+          <p>Thanks for playing Neko Type. Enjoy!</p>
+          <p class="redesign-notice-signoff">Cheers,<br /><strong>NekoMaster</strong></p>
+        </div>
+
+        <button id="btn-redesign-notice-close" type="button" class="btn-primary redesign-notice-btn">awesome, let's play!</button>
       </div>
     </dialog>
   </main>

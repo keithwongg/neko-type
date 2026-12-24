@@ -15,6 +15,7 @@ import { createIcon } from './icons.js';
 import { fetchJson } from './http.js';
 import { createHouseController } from './house.js';
 import { createSpecialEventsController } from './special-events.js';
+import { createRedesignNoticeController, isExistingPlayerForRedesign } from './redesign-notice.js';
 import { createStatsController } from './stats.js';
 import { createOnboardingController } from './onboarding.js';
 import { createTrainController, renderDrillResults } from './train.js';
@@ -318,6 +319,8 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
   if (accountChanged) specialEvents.resetForAccount();
   specialEvents.setCatalog(catalogData);
   specialEvents.syncPending(prof.pending_special_events || []);
+  redesignNotice.setProfile(prof);
+  if (navMode !== 'guide') redesignNotice.maybeOpen(prof);
   if (stealth.isActive()) {
     stealth.syncNav(navOpts());
     syncStealthStatus();
@@ -1704,6 +1707,19 @@ const specialEvents = createSpecialEventsController({
     || Boolean(document.querySelector('dialog[open]')),
 });
 
+const redesignNotice = createRedesignNoticeController({
+  hasSeenWelcome,
+  isBlocked: () => navMode === 'guide'
+    || stealth.isActive()
+    || onboarding.isActive()
+    || specialEvents.isOpen()
+    || (engine?.getSnapshot(performance.now()).status === 'running')
+    || Boolean(document.querySelector('dialog[open]')),
+  onClosed: () => {
+    setTimeout(() => onboarding.maybeStartAutoTour(), 0);
+  },
+});
+
 let onboardingPersistEpoch = 0;
 
 const stats = createStatsController({
@@ -1800,11 +1816,18 @@ const onboarding = createOnboardingController({
 });
 
 document.getElementById('special-event-modal')?.addEventListener('close', () => {
-  setTimeout(() => onboarding.maybeStartAutoTour(), 0);
+  setTimeout(() => {
+    redesignNotice.maybeOpen();
+    if (!redesignNotice.isOpen()) onboarding.maybeStartAutoTour();
+  }, 0);
 });
 
 function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {}) {
+  const prevNav = navMode;
   navMode = target;
+  if (prevNav === 'guide' && target !== 'guide' && profileData && !isExistingPlayerForRedesign(profileData, { hasSeenWelcome: hasSeenWelcome() })) {
+    redesignNotice.markSeen();
+  }
   if (target !== 'guide') {
     lastAppNav = target;
   }
@@ -1916,13 +1939,16 @@ function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {})
     if (!skipProfileRefresh) refreshProfile();
   }
   syncStealthLock();
-  if (target !== 'guide' && target !== 'battle' && target !== 'stats' && !onboarding.isActive()) {
+  if (target !== 'guide' && target !== 'battle') {
+    redesignNotice.maybeOpen();
+  }
+  if (target !== 'guide' && target !== 'battle' && target !== 'stats' && !redesignNotice.isOpen() && !onboarding.isActive()) {
     onboarding.maybeStartAutoTour();
   }
 }
 
 function isInputAllowed() {
-  if (onboarding.isActive()) return false;
+  if (onboarding.isActive() || redesignNotice.isOpen()) return false;
   if (navMode !== 'solo' && navMode !== 'battle') return false;
   if (!engine || finishing) return false;
   if (isBattleTypingMode() && battleTypingLocked) return false;
@@ -2130,7 +2156,7 @@ stageEl.addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
-  if (stealthHintModal?.open || specialEvents.isOpen() || onboarding.isActive()) return;
+  if (stealthHintModal?.open || specialEvents.isOpen() || redesignNotice.isOpen() || onboarding.isActive()) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun() && !isSoulsLikeRun() && isInputAllowed()) {
     if (engine?.getSnapshot(performance.now()).status === 'running') {
@@ -2483,7 +2509,8 @@ function exitStealth() {
   syncThemeColor();
   syncAppIcon();
   specialEvents.maybeOpenNext();
-  onboarding.maybeStartAutoTour();
+  redesignNotice.maybeOpen();
+  if (!redesignNotice.isOpen()) onboarding.maybeStartAutoTour();
 }
 
 const APP_ICON_IDS = ['paw', 'paw-dark', 'code', 'sheet', 'chat', 'spark', 'note'];
@@ -2831,6 +2858,9 @@ async function saveLandingNameIfChanged() {
 }
 
 async function enterPlayFromLanding() {
+  if (!isExistingPlayerForRedesign(profileData, { hasSeenWelcome: hasSeenWelcome() })) {
+    redesignNotice.markSeen();
+  }
   await saveLandingNameIfChanged();
   markWelcomeSeen();
   switchNav('play');

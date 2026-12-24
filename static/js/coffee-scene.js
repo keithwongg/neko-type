@@ -211,9 +211,9 @@ function drawCoffeeScene(ctx, { leftCat, rightCat, leftOutfit = null, rightOutfi
   const rightBob = talking ? (speakerRight ? (mouthOpen ? -2 : 0) : (mouthOpen ? 0 : -1)) : 0;
   const idleFrame = Math.floor(animTime * 2) % 2;
 
-  // Draw Left Cat (equipped cat, seated facing right, 2x crisp pixel scale)
-  const leftX = 93;
-  const leftY = 52 + leftBob;
+  // Draw Left Cat (equipped cat, seated facing right, 2x crisp pixel scale for 22x21)
+  const leftX = 87;
+  const leftY = 32 + leftBob;
   ctx.save();
   ctx.translate(leftX, leftY);
   ctx.scale(2, 2);
@@ -221,14 +221,14 @@ function drawCoffeeScene(ctx, { leftCat, rightCat, leftOutfit = null, rightOutfi
   ctx.restore();
   if (speakerLeft && mouthOpen) {
     ctx.fillStyle = '#2b1e16';
-    ctx.fillRect(leftX + 26, leftY + 11, 4, 4);
+    ctx.fillRect(leftX + 27, leftY + 23, 4, 4);
     ctx.fillStyle = '#f28482';
-    ctx.fillRect(leftX + 27, leftY + 12, 2, 2);
+    ctx.fillRect(leftX + 28, leftY + 24, 2, 2);
   }
 
-  // Draw Right Cat (companion cat, seated facing left, 2x crisp pixel scale)
-  const rightX = 235;
-  const rightY = 52 + rightBob;
+  // Draw Right Cat (companion cat, seated facing left, 2x crisp pixel scale for 22x21)
+  const rightX = 229;
+  const rightY = 32 + rightBob;
   ctx.save();
   ctx.translate(rightX, rightY);
   ctx.scale(2, 2);
@@ -236,9 +236,9 @@ function drawCoffeeScene(ctx, { leftCat, rightCat, leftOutfit = null, rightOutfi
   ctx.restore();
   if (speakerRight && mouthOpen) {
     ctx.fillStyle = '#2b1e16';
-    ctx.fillRect(rightX + 2, rightY + 11, 4, 4);
+    ctx.fillRect(rightX + 13, rightY + 23, 4, 4);
     ctx.fillStyle = '#f28482';
-    ctx.fillRect(rightX + 3, rightY + 12, 2, 2);
+    ctx.fillRect(rightX + 14, rightY + 24, 2, 2);
   }
 
   // Foreground wooden coffee table (sits cleanly between the two cats)

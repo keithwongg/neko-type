@@ -1,13 +1,13 @@
-import { drawCat, getCat, STARTER_CAT } from './cat-sprites.js';
+import { drawCat, getCat, poseFrameCount, STARTER_CAT } from './cat-sprites.js';
 import { createFrameLoop } from './frame-loop.js';
 import { drawWeapon } from './weapons.js';
 
 const W = 360;
 const H = 96;
 const FLOOR_Y = 68;
-const LEFT_BASE_X = 128;
+const LEFT_BASE_X = 116;
 const RIGHT_BASE_X = 198;
-const CAT_Y = 47;
+const CAT_Y = 28;
 const MAX_SPARKS = 24;
 const PARRY_DURATION = 0.22;
 const IAI_DURATION = 0.78;
@@ -262,7 +262,7 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
       const curElapsed = IAI_DURATION - iaiTimer;
       if (!iaiFlashSparked && curElapsed >= 0.16 && prevElapsed < 0.44) {
         iaiFlashSparked = true;
-        spawnSparks(RIGHT_BASE_X + 16, CAT_Y + 11, 14, ['#7cf7ff', '#ffffff', '#ffe156']);
+        spawnSparks(RIGHT_BASE_X + 22, CAT_Y + 22, 14, ['#7cf7ff', '#ffffff', '#ffe156']);
       }
     }
     if (failed && failTimer < FAIL_DURATION) failTimer = Math.min(FAIL_DURATION, failTimer + dt);
@@ -344,7 +344,7 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
           const ap = Math.max(0, p - i * 0.18);
           afterimages.push({ x: Math.round(LEFT_BASE_X + (atkBehind - LEFT_BASE_X) * ap), alpha: 0.42 - i * 0.1 });
         }
-        trailBanner = { fromX: LEFT_BASE_X + 16, toX: leftX + 16, y: CAT_Y + 10 };
+        trailBanner = { fromX: LEFT_BASE_X + 22, toX: leftX + 22, y: CAT_Y + 22 };
       } else if (iaiT < 0.44) {
         const p = (iaiT - 0.16) / 0.28;
         leftX = atkBehind;
@@ -354,11 +354,11 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
         rightPose = 'stumble';
         bossBlink = Math.floor(iaiT * 30) % 2 === 0;
         bossAngle = -0.55;
-        iaiFx = { cy: CAT_Y + 11, progress: p };
+        iaiFx = { cy: CAT_Y + 22, progress: p };
         callout = {
           text: `IAI! ×${(iaiMultTenths / 10).toFixed(1)}`,
-          cx: RIGHT_BASE_X + 16,
-          y: CAT_Y - 10 - p * 12,
+          cx: RIGHT_BASE_X + 22,
+          y: Math.max(12, CAT_Y + 4 - p * 10),
           color: iaiMultTenths >= 17 ? '#ffe156' : '#7cf7ff',
           alpha: 1,
         };
@@ -371,8 +371,8 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
         rightPose = p < 0.55 ? 'stumble' : 'idle';
         callout = {
           text: `IAI! ×${(iaiMultTenths / 10).toFixed(1)}`,
-          cx: RIGHT_BASE_X + 16,
-          y: CAT_Y - 22 - p * 6,
+          cx: RIGHT_BASE_X + 22,
+          y: Math.max(10, CAT_Y - 6 - p * 4),
           color: iaiMultTenths >= 17 ? '#ffe156' : '#7cf7ff',
           alpha: 1 - p,
         };
@@ -406,8 +406,8 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
 
     // Ground shadows under both cats
     ctx.fillStyle = 'rgba(10, 6, 18, 0.52)';
-    ctx.fillRect(leftX + 3, FLOOR_Y + 1, 26, 4);
-    ctx.fillRect(rightX + 3, FLOOR_Y + 1, 26, 4);
+    ctx.fillRect(leftX + 6, FLOOR_Y + 1, 32, 4);
+    ctx.fillRect(rightX + 6, FLOOR_Y + 1, 32, 4);
 
     // Dash trail & afterimages during Iai draw-cut
     if (trailBanner) {
@@ -431,7 +431,7 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
     ctx.scale(2, 2);
     drawCat(ctx, {
       pose: leftPose,
-      frame: leftPose === 'idle' ? idleBob : (parryCount % 2),
+      frame: leftPose === 'idle' ? idleBob : (parryCount % poseFrameCount(leftPose)),
       cat: playerCat,
       x: 0,
       y: 0,
@@ -446,7 +446,7 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
       ctx.scale(2, 2);
       drawCat(ctx, {
         pose: rightPose,
-        frame: rightPose === 'idle' ? ((idleBob + 1) % 2) : (parryCount % 2),
+        frame: rightPose === 'idle' ? ((idleBob + 1) % 2) : (parryCount % poseFrameCount(rightPose)),
         cat: BOSS_CAT,
         x: 0,
         y: 0,
@@ -459,8 +459,8 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
 
     // Player's Katana (gleams Iai cyan once accuracy streak is active!)
     drawWeapon(ctx, 'katana', {
-      x: leftX + 28,
-      y: leftY + 15,
+      x: leftX + 34,
+      y: leftY + 28,
       flipX: false,
       scale: 1.45,
       angle: playerAngle,
@@ -470,8 +470,8 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
 
     // Boss Cinder Knight's Sword (pulses ember-crimson when winding up or breaking guard)
     drawWeapon(ctx, 'sword', {
-      x: rightX + 4,
-      y: rightY + 15,
+      x: rightX + 10,
+      y: rightY + 28,
       flipX: true,
       scale: 1.55,
       angle: bossAngle,
@@ -481,19 +481,19 @@ export function createSoulsScene(canvas, badgeEl, initialCat = STARTER_CAT) {
       ctx.save();
       ctx.globalAlpha = failed ? Math.max(0, 1 - failP) : (0.35 + 0.45 * Math.abs(Math.sin(animTime * 10))) * idleThreat;
       ctx.fillStyle = '#ff4252';
-      ctx.fillRect(rightX - 10, rightY - 2, 16, 3);
-      ctx.fillRect(rightX - 4, rightY - 8, 3, 15);
+      ctx.fillRect(rightX - 4, rightY + 12, 16, 3);
+      ctx.fillRect(rightX + 2, rightY + 6, 3, 15);
       ctx.restore();
     }
 
     // Full-screen anime Iai slash, parry clash starburst, or crimson guard-break slash
-    const clashX = Math.round((leftX + 34 + rightX - 2) / 2);
+    const clashX = Math.round((leftX + 40 + rightX + 4) / 2);
     if (iaiFx) {
       drawIaiEffect(ctx, iaiFx);
     } else if (parryTimer > 0 && iaiTimer === 0) {
       drawParryFlash(ctx, clashX, clashY, parryP);
     } else if (failed && failP < 0.75) {
-      drawCrimsonSlash(ctx, leftX + 20, leftY + 11, failP / 0.75);
+      drawCrimsonSlash(ctx, leftX + 24, leftY + 22, failP / 0.75);
     }
 
     if (callout) {

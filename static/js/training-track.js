@@ -177,8 +177,8 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
       ctx.fillStyle = row % 2 === 0 ? '#fffaf2' : '#3b2b20';
       ctx.fillRect(47, 23 + row * 2, 2, 2);
     }
-    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: 52, y: 18, flipX: false });
-    drawCat(ctx, { pose: 'run', frame: 2, cat: rival, x: 26, y: 1, flipX: true });
+    drawCat(ctx, { pose: 'run', frame: 2, cat: chosenCat, x: 50, y: 12, flipX: false });
+    drawCat(ctx, { pose: 'run', frame: 4, cat: rival, x: 24, y: 0, flipX: true });
     return;
   }
 
@@ -202,14 +202,14 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
     ctx.fillRect(10, 6, 10, 2);
     ctx.fillRect(12, 5, 6, 2);
     // Surf trail + cat
-    const catX = 62;
-    const catY = 17;
+    const catX = 58;
+    const catY = 12;
     const cols = [chosenCat.trail[0], '#54d0e0', '#fff7df'];
     for (let b = 0; b < cols.length; b++) {
       ctx.fillStyle = cols[b];
-      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+      ctx.fillRect(0, catY + 11 + b, catX + 4, 1);
     }
-    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    drawCat(ctx, { pose: 'run', frame: 2, cat: chosenCat, x: catX, y: catY, flipX: false });
     return;
   }
 
@@ -239,14 +239,14 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
     ctx.fillRect(0, 18, pw, ph - 18);
     ctx.fillStyle = '#4f557d';
     for (let x = 4; x < pw; x += 12) ctx.fillRect(x, 26, 6, 1);
-    const catX = 62;
-    const catY = 17;
+    const catX = 58;
+    const catY = 12;
     const cols = [chosenCat.trail[0], '#6ce5ff', '#ff7eb6'];
     for (let b = 0; b < cols.length; b++) {
       ctx.fillStyle = cols[b];
-      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+      ctx.fillRect(0, catY + 11 + b, catX + 4, 1);
     }
-    drawCat(ctx, { pose: 'sprint', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    drawCat(ctx, { pose: 'sprint', frame: 3, cat: chosenCat, x: catX, y: catY, flipX: false });
     return;
   }
 
@@ -269,14 +269,14 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
     ctx.fillRect(0, 17, pw, ph - 17);
     ctx.fillStyle = '#33281c';
     ctx.fillRect(0, 25, pw, 5);
-    const catX = 62;
-    const catY = 17;
+    const catX = 58;
+    const catY = 12;
     const cols = [chosenCat.trail[0], '#65d67a', '#fde68a'];
     for (let b = 0; b < cols.length; b++) {
       ctx.fillStyle = cols[b];
-      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+      ctx.fillRect(0, catY + 11 + b, catX + 4, 1);
     }
-    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    drawCat(ctx, { pose: 'run', frame: 2, cat: chosenCat, x: catX, y: catY, flipX: false });
     return;
   }
 
@@ -298,14 +298,14 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
     ctx.fillRect(0, 17, pw, ph - 17);
     ctx.fillStyle = '#d0dfec';
     ctx.fillRect(0, 25, pw, 5);
-    const catX = 62;
-    const catY = 17;
+    const catX = 58;
+    const catY = 12;
     const cols = [chosenCat.trail[0], '#7dd3fc', '#ffffff'];
     for (let b = 0; b < cols.length; b++) {
       ctx.fillStyle = cols[b];
-      ctx.fillRect(0, catY + 5 + b, catX + 2, 1);
+      ctx.fillRect(0, catY + 11 + b, catX + 4, 1);
     }
-    drawCat(ctx, { pose: 'run', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+    drawCat(ctx, { pose: 'run', frame: 2, cat: chosenCat, x: catX, y: catY, flipX: false });
     return;
   }
 
@@ -333,8 +333,8 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
     ctx.fillRect(44, 16, 8, 2);
     ctx.fillStyle = '#fff9d9';
     ctx.fillRect(47, 16, 2, 2);
-    drawCat(ctx, { pose: 'sprint', frame: 0, cat: chosenCat, x: 18, y: 12, flipX: false });
-    drawCat(ctx, { pose: 'sprint', frame: 1, cat: rival, x: 62, y: 12, flipX: true });
+    drawCat(ctx, { pose: 'sprint', frame: 2, cat: chosenCat, x: 16, y: 9, flipX: false });
+    drawCat(ctx, { pose: 'sprint', frame: 3, cat: rival, x: 58, y: 9, flipX: true });
     return;
   }
 
@@ -345,21 +345,21 @@ export function renderStylePreview(canvas, style, catId = 'mochi') {
   for (const [sx, sy] of [[8, 6], [24, 26], [42, 5], [72, 28], [86, 8], [16, 22], [60, 4]]) {
     ctx.fillRect(sx, sy, 1, 1);
   }
-  const catX = 62;
-  const catY = 11;
+  const catX = 58;
+  const catY = 6;
   const colors = chosenCat.trail;
-  let xEnd = catX + 3;
+  let xEnd = catX + 4;
   while (xEnd > 0) {
     const col = Math.floor((xEnd - 1) / 5);
     const xStart = Math.max(0, col * 5);
     const wave = (col & 1) === 0 ? 0 : 1;
     for (let b = 0; b < colors.length; b++) {
       ctx.fillStyle = colors[b];
-      ctx.fillRect(xStart, catY + 3 + b + wave, xEnd - xStart, 1);
+      ctx.fillRect(xStart, catY + 8 + b + wave, xEnd - xStart, 1);
     }
     xEnd = xStart;
   }
-  drawCat(ctx, { pose: 'sprint', frame: 0, cat: chosenCat, x: catX, y: catY, flipX: false });
+  drawCat(ctx, { pose: 'sprint', frame: 3, cat: chosenCat, x: catX, y: catY, flipX: false });
 }
 
 export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null, initialCat = STARTER_CAT) {
@@ -513,7 +513,7 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
     renderParticles(dt);
 
     ctx.fillStyle = 'rgba(43, 30, 22, 0.32)';
-    ctx.fillRect(Math.round(pos.x - 5), Math.round(pos.y + 3), 10, 2);
+    ctx.fillRect(Math.round(pos.x - 6), Math.round(pos.y + 3), 12, 2);
 
     drawCat(ctx, {
       pose,
@@ -593,7 +593,7 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
       const { r, isYou, pos, pose, frame } = item;
       const cat = getCat(r.cat_id);
       ctx.fillStyle = 'rgba(43, 30, 22, 0.3)';
-      ctx.fillRect(Math.round(pos.x - 5), Math.round(pos.y + 3), 10, 2);
+      ctx.fillRect(Math.round(pos.x - 6), Math.round(pos.y + 3), 12, 2);
 
       drawCat(ctx, {
         pose,
@@ -609,7 +609,7 @@ export function createTrainingTrack(canvas, lapLabelEl, standingsStripEl = null,
       // Tiny golden pointer above YOUR cat so you never lose it during overtakes
       if (isYou) {
         const mx = Math.round(pos.x);
-        const my = Math.round(pos.y - SPRITE_H);
+        const my = Math.max(2, Math.round(pos.y - SPRITE_H + 2));
         ctx.fillStyle = '#3b2b20';
         ctx.fillRect(mx - 2, my - 1, 5, 2);
         ctx.fillStyle = '#f5b841';

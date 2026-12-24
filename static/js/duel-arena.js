@@ -4,9 +4,9 @@ import { drawWeapon } from './weapons.js';
 
 const W = 360;
 const H = 128;
-const LEFT_BASE_X = 76;
-const RIGHT_BASE_X = 252;
-const STAGE_Y = 82;
+const LEFT_BASE_X = 70;
+const RIGHT_BASE_X = 246;
+const STAGE_Y = 62;
 const CAT_SCALE = 2;
 const MAX_SPARKS = 40;
 const DEFAULT_MAX_HP = 5;
@@ -298,14 +298,14 @@ export function drawDuelFrame(ctx, state) {
         lPose = 'stumble';
         rPose = 'stumble';
         if (t < 0.65) {
-          slash = { cx: W / 2, cy: STAGE_Y + 12, p: (t - 0.34) / 0.31, crit: false };
+          slash = { cx: W / 2, cy: STAGE_Y + 24, p: (t - 0.34) / 0.31, crit: false };
         }
-        floatingText = { text: 'CLASH!', cx: W / 2, y: STAGE_Y - 12 - p * 14, color: '#9ee8ff' };
+        floatingText = { text: 'CLASH!', cx: W / 2, y: STAGE_Y - 2 - p * 14, color: '#9ee8ff' };
       }
     } else {
       const atkIsLeft = action.attackerSide === 'left';
       const atkStart = atkIsLeft ? LEFT_BASE_X : RIGHT_BASE_X;
-      const atkStrike = atkIsLeft ? RIGHT_BASE_X - 28 : LEFT_BASE_X + 28;
+      const atkStrike = atkIsLeft ? RIGHT_BASE_X - 36 : LEFT_BASE_X + 36;
       const defStart = atkIsLeft ? RIGHT_BASE_X : LEFT_BASE_X;
       const defDir = atkIsLeft ? 1 : -1;
       const knockDist = action.crit ? 26 : 16;
@@ -314,9 +314,9 @@ export function drawDuelFrame(ctx, state) {
         const p = t / 0.34;
         const ax = atkStart + (atkStrike - atkStart) * (p * p);
         trailBanner = {
-          fromX: atkStart + 16,
-          toX: ax + 16,
-          y: STAGE_Y + 12,
+          fromX: atkStart + 22,
+          toX: ax + 22,
+          y: STAGE_Y + 24,
           color: action.crit ? 'rgba(255, 213, 74, 0.55)' : 'rgba(255, 245, 224, 0.38)',
         };
         setSide(atkIsLeft, { x: ax, y: STAGE_Y - Math.sin(p * Math.PI) * 7, pose: 'sprint', angle: -0.5 + p * 0.4 });
@@ -333,12 +333,12 @@ export function drawDuelFrame(ctx, state) {
           flash: p < 0.48 && blink ? 'blink' : null,
         });
         if (p < 0.55) {
-          slash = { cx: (atkIsLeft ? rx : lx) + 16, cy: STAGE_Y + 11, p: p / 0.55, crit: action.crit };
+          slash = { cx: (atkIsLeft ? rx : lx) + 22, cy: STAGE_Y + 24, p: p / 0.55, crit: action.crit };
         }
         floatingText = {
           text: action.crit ? `CRIT! -${action.damage}` : `-${action.damage}`,
-          cx: (atkIsLeft ? rx : lx) + 16,
-          y: STAGE_Y - 12 - p * 18,
+          cx: (atkIsLeft ? rx : lx) + 22,
+          y: STAGE_Y - 2 - p * 18,
           color: action.crit ? '#ffe05c' : '#ff7b89',
         };
       } else {
@@ -357,7 +357,7 @@ export function drawDuelFrame(ctx, state) {
         });
         if (action.ko) {
           setSide(atkIsLeft, { y: STAGE_Y - Math.abs(Math.sin(animTime * 9)) * 5 });
-          floatingText = { text: 'KO!', cx: (atkIsLeft ? rx : lx) + 16, y: STAGE_Y - 16, color: '#ffe05c' };
+          floatingText = { text: 'KO!', cx: (atkIsLeft ? rx : lx) + 22, y: STAGE_Y - 6, color: '#ffe05c' };
         }
       }
     }
@@ -383,9 +383,9 @@ export function drawDuelFrame(ctx, state) {
   }
 
   ctx.fillStyle = 'rgba(34, 18, 12, 0.44)';
-  ctx.fillRect(Math.round(lx + 5), STAGE_Y + 20, 22, 3);
+  ctx.fillRect(Math.round(lx + 7), STAGE_Y + 40, 30, 3);
   if (right) {
-    ctx.fillRect(Math.round(rx + 5), STAGE_Y + 20, 22, 3);
+    ctx.fillRect(Math.round(rx + 7), STAGE_Y + 40, 30, 3);
   }
 
   const lFrame = Math.floor(animTime * (lPose === 'idle' ? 2.4 : 11)) % poseFrameCount(lPose);
@@ -407,15 +407,15 @@ export function drawDuelFrame(ctx, state) {
     });
     if (!lKo) {
       drawWeapon(ctx, 'sword', {
-        x: lx + 24,
-        y: ly + 13 + (action ? 0 : idleBob),
+        x: lx + 34,
+        y: ly + 28 + (action ? 0 : idleBob),
         flipX: false,
         scale: 1,
         angle: lWeaponAngle,
         animTime,
       });
     } else {
-      drawDizzyStars(ctx, lx + 16, ly - 2, animTime);
+      drawDizzyStars(ctx, lx + 22, ly + 2, animTime);
     }
   };
 
@@ -434,15 +434,15 @@ export function drawDuelFrame(ctx, state) {
     });
     if (!rKo) {
       drawWeapon(ctx, 'sword', {
-        x: rx + 8,
-        y: ry + 13 + (action ? 0 : -idleBob),
+        x: rx + 10,
+        y: ry + 28 + (action ? 0 : -idleBob),
         flipX: true,
         scale: 1,
         angle: rWeaponAngle,
         animTime,
       });
     } else {
-      drawDizzyStars(ctx, rx + 16, ry - 2, animTime);
+      drawDizzyStars(ctx, rx + 22, ry + 2, animTime);
     }
   };
 

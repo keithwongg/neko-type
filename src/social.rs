@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -130,6 +130,7 @@ pub struct VisitPayload {
     pub floor_theme: String,
     pub placements: Vec<Placement>,
     pub cats: Vec<VisitCat>,
+    pub owned_decor: HashMap<String, u32>,
     pub unowned_decor: Vec<&'static str>,
     pub unowned_walls: Vec<&'static str>,
     pub unowned_floors: Vec<&'static str>,
@@ -908,14 +909,19 @@ impl Db {
             .collect();
 
         let mut owned_decor_keys = HashSet::new();
+        let mut owned_decor = HashMap::new();
         let mut decor_stmt = conn
-            .prepare("SELECT item_id FROM player_decor WHERE player_id = ?1 AND owned_count > 0")
+            .prepare("SELECT item_id, owned_count FROM player_decor WHERE player_id = ?1 AND owned_count > 0")
             .map_err(|_| db_err())?;
-        for key in decor_stmt
-            .query_map(params![friend_id], |r| r.get::<_, String>(0))
+        for row in decor_stmt
+            .query_map(params![friend_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
             .map_err(|_| db_err())?
             .flatten()
         {
+            let (key, count) = row;
+            if catalog::find_decor(&key).is_some_and(|d| d.cost > 0 && catalog::is_decor_available(d)) {
+                owned_decor.insert(key.clone(), count);
+            }
             owned_decor_keys.insert(key);
         }
 
@@ -962,6 +968,7 @@ impl Db {
             floor_theme,
             placements,
             cats,
+            owned_decor,
             unowned_decor,
             unowned_walls,
             unowned_floors,
@@ -1031,15 +1038,15 @@ impl Db {
                             .optional()
                             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db query failed"))?
                             .unwrap_or(0);
-                        if owned > 0 {
-                            return Err((StatusCode::CONFLICT, "friend already owns this item"));
+                        if owned >= 999 {
+                            return Err((StatusCode::BAD_REQUEST, "friend already owns the maximum of this item"));
                         }
                         if sender_points < def.cost {
                             return Err((StatusCode::BAD_REQUEST, "not enough Neko Points"));
                         }
                         tx.execute(
                             "INSERT INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)
-                             ON CONFLICT(player_id, item_id) DO UPDATE SET owned_count = 1",
+                             ON CONFLICT(player_id, item_id) DO UPDATE SET owned_count = owned_count + 1",
                             params![friend_id, def.id],
                         )
                         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "db insert failed"))?;
@@ -1652,6 +1659,9 @@ mod tests {
         let decor: Vec<&str> = v["unowned_decor"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert!(!decor.contains(&"cushion") && !decor.contains(&"bowl"));
         assert!(decor.contains(&"plant"));
+        assert_eq!(v["owned_decor"]["cushion"], 1);
+        assert_eq!(v["owned_decor"]["bowl"], 1);
+        assert!(v["owned_decor"].get("plant").is_none());
         let walls: Vec<&str> = v["unowned_walls"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert!(!walls.contains(&"cream") && walls.contains(&"matcha"));
         let floors: Vec<&str> = v["unowned_floors"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
@@ -1691,9 +1701,26 @@ mod tests {
         }, day1).unwrap();
 
         set_points_and_runs(&db, &a, 2_000, 5);
+        // Decor items can be gifted again even when friend already owns them (stacking owned_count)
+        let before_plant = get_points(&db, &a);
+        let res_plant_1 = db.send_visit_mail_at(&a, &b, &SendMailRequest {
+            gift_kind: Some("item".into()),
+            gift_id: Some("plant".into()),
+            gift_points: None,
+            message: None,
+        }, day1).unwrap();
+        assert_eq!(res_plant_1.sender_points, before_plant - 80);
+        let res_plant_2 = db.send_visit_mail_at(&a, &b, &SendMailRequest {
+            gift_kind: Some("item".into()),
+            gift_id: Some("plant".into()),
+            gift_points: None,
+            message: Some("another one!".into()),
+        }, day1).unwrap();
+        assert_eq!(res_plant_2.sender_points, before_plant - 160);
+
+        // Unique unlocks (wall, floor, accessory) still reject duplicates with 409
         for (kind, id, cost) in [
-            ("item", "plant", 80u32),
-            ("wall", "matcha", 120),
+            ("wall", "matcha", 120u32),
             ("floor", "tatami", 140),
             ("accessory", "beanie", 80),
         ] {
@@ -1705,7 +1732,6 @@ mod tests {
                 message: None,
             }, day1).unwrap();
             assert_eq!(res.sender_points, before - cost);
-            // Duplicate -> 409
             let dup = db.send_visit_mail_at(&a, &b, &SendMailRequest {
                 gift_kind: Some(kind.into()),
                 gift_id: Some(id.into()),
@@ -1715,7 +1741,7 @@ mod tests {
             assert_eq!(dup.0, StatusCode::CONFLICT);
         }
         let b_prof = db.get_profile(&b, day1 / 86_400).unwrap();
-        assert_eq!(b_prof.owned_decor.get("plant").copied(), Some(1));
+        assert_eq!(b_prof.owned_decor.get("plant").copied(), Some(2));
         assert!(b_prof.owned_walls.contains(&"matcha".to_string()));
         assert!(b_prof.owned_floors.contains(&"tatami".to_string()));
         assert!(b_prof.owned_accessories.contains(&"beanie".to_string()));
@@ -1723,7 +1749,7 @@ mod tests {
         let spend_sum: u32 = db.lock_read()
             .query_row("SELECT COALESCE(SUM(amount), 0) FROM point_spends WHERE player_id = ?1 AND reason = 'gift'", params![a], |r| r.get(0))
             .unwrap();
-        assert_eq!(spend_sum, 80 + 120 + 140 + 80);
+        assert_eq!(spend_sum, 80 + 80 + 120 + 140 + 80);
 
         // Points gift: 500 ok, does not log point_spends
         let a_before = get_points(&db, &a);
@@ -1750,7 +1776,7 @@ mod tests {
         db.remove_friend(&a, &b).unwrap();
         let b_after_rm = db.get_profile(&b, day1 / 86_400).unwrap();
         assert_eq!(b_after_rm.points, 600);
-        assert_eq!(b_after_rm.owned_decor.get("plant").copied(), Some(1));
+        assert_eq!(b_after_rm.owned_decor.get("plant").copied(), Some(2));
         assert!(b_after_rm.owned_walls.contains(&"matcha".to_string()));
         assert!(b_after_rm.owned_floors.contains(&"tatami".to_string()));
         assert!(b_after_rm.owned_accessories.contains(&"beanie".to_string()));

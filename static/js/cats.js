@@ -49,7 +49,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   let profile = null;
   let catStats = {};
   let selectedCatId = null;
-  let previewPose = 'run'; // 'run' | 'idle'
+  let previewPose = 'run'; // 'run' | 'idle' | 'sleep'
   let active = false;
   let animTime = 0;
 
@@ -373,7 +373,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     const owned = ownedEntry(selectedCatId);
     if (!owned) return;
     const cat = getCat(owned.cat_id);
-    const fps = previewPose === 'run' ? 6 : 2;
+    const fps = previewPose === 'run' ? 11 : previewPose === 'sleep' ? 1.5 : 2;
     const frame = Math.floor(animTime * fps) % poseFrameCount(previewPose);
     detailCtx.clearRect(0, 0, SPRITE_W, SPRITE_H);
     drawCat(detailCtx, {
@@ -381,7 +381,7 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
       frame,
       cat,
       x: 0,
-      y: 1,
+      y: 0,
       flipX: false,
       outfit: { hat_id: owned.hat_id, necklace_id: owned.necklace_id },
       glow: false,
@@ -423,7 +423,8 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   });
 
   poseToggleBtn.addEventListener('click', () => {
-    previewPose = previewPose === 'run' ? 'idle' : 'run';
+    const order = ['run', 'idle', 'sleep'];
+    previewPose = order[(order.indexOf(previewPose) + 1) % order.length];
     poseToggleBtn.textContent = `pose: ${previewPose}`;
     drawPreviewFrame();
   });

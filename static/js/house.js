@@ -1068,13 +1068,18 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
       } else {
         const a = d.actor;
         const cat = getCat(a.catId);
-        const pose = a.state === 'walk' || a.state === 'climb_up' || a.state === 'climb_down' ? 'run' : 'idle';
-        const fps = pose === 'run' ? 6 : 1.8;
+        const pose = a.state === 'nap'
+          ? 'sleep'
+          : (a.state === 'walk' || a.state === 'climb_up' || a.state === 'climb_down')
+            ? 'run'
+            : 'idle';
+        const fps = pose === 'run' ? 8 : pose === 'sleep' ? 1.4 : 1.8;
         const frame = Math.floor(animTime * fps) % poseFrameCount(pose);
 
         if (a.state !== 'ride') {
           targetCtx.fillStyle = 'rgba(43, 30, 22, 0.22)';
-          targetCtx.fillRect(Math.round(a.x - 5), Math.round(a.y + 2), 10, 2);
+          const sw = pose === 'sleep' ? 14 : 12;
+          targetCtx.fillRect(Math.round(a.x - sw / 2), Math.round(a.y + 1), sw, 2);
         }
 
         drawCat(targetCtx, {
@@ -1091,7 +1096,7 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
 
         if (a.isVisitor) {
           const vx = Math.round(a.x);
-          const vy = Math.round(a.y - SPRITE_H - 2);
+          const vy = Math.round(a.y - SPRITE_H - 1);
           targetCtx.fillStyle = '#2b1e16';
           targetCtx.fillRect(vx - 3, vy - 2, 7, 2);
           targetCtx.fillRect(vx - 2, vy, 5, 1);
@@ -1101,14 +1106,6 @@ export function createHouseStage(canvas, { drawOverlay = null, onClick = null } 
           targetCtx.fillRect(vx - 2, vy - 1, 5, 1);
           targetCtx.fillRect(vx - 1, vy, 3, 1);
           targetCtx.fillRect(vx, vy + 1, 1, 1);
-        }
-
-        if (a.state === 'nap') {
-          const zOff = Math.floor((animTime * 2) % 4);
-          targetCtx.fillStyle = '#4a3728';
-          targetCtx.fillRect(Math.round(a.x + 5), Math.round(a.y - 12 - zOff), 3, 1);
-          targetCtx.fillRect(Math.round(a.x + 6), Math.round(a.y - 11 - zOff), 1, 1);
-          targetCtx.fillRect(Math.round(a.x + 5), Math.round(a.y - 10 - zOff), 3, 1);
         }
       }
     }
@@ -1565,7 +1562,13 @@ export function createHouseController({ onProfileRefresh }) {
     for (const tray of [decorTrayEl, eventDecorTrayEl]) {
       if (!tray) continue;
       for (const chip of tray.children) {
-        chip.classList.toggle('selected', chip.dataset.decorId === selectedItemId);
+        const isSel = chip.dataset.decorId === selectedItemId;
+        chip.classList.toggle('selected', isSel);
+        const pill = chip.querySelector?.('.house-decor-action');
+        if (pill) {
+          pill.className = `house-decor-action ${isSel ? 'btn-dex-equipped' : 'btn-dex-equip'}`;
+          pill.textContent = isSel ? 'placing…' : (chip.dataset.decorFree === '0' ? 'all placed' : 'place');
+        }
       }
     }
   }
@@ -1574,19 +1577,23 @@ export function createHouseController({ onProfileRefresh }) {
     const placed = profile.placements.filter((p) => p.item_id === def.id).length;
     const left = Math.max(0, owned - placed);
     const spanTag = (def.span_x || 1) > 1 ? ` · ${def.span_x} sq` : '';
+    const isSel = selectedItemId === def.id;
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `decor-chip${selectedItemId === def.id ? ' selected' : ''}`;
-    const label = document.createElement('span');
-    label.className = 'decor-chip-text';
+    btn.className = `shop-card decor-chip${def.event_id ? ' shop-card-event' : ''}${isSel ? ' selected' : ''}`;
     const title = document.createElement('strong');
+    title.className = 'dex-name';
     title.textContent = def.name;
     const meta = document.createElement('small');
+    meta.className = 'dex-sub';
     meta.textContent = `${def.zone}${spanTag} · ${left}/${owned} free`;
-    label.append(title, meta);
-    btn.append(createDecorPreview(def.id, 'decor-preview-canvas'), label);
+    const pill = document.createElement('span');
+    pill.className = `house-decor-action ${isSel ? 'btn-dex-equipped' : 'btn-dex-equip'}`;
+    pill.textContent = isSel ? 'placing…' : (left === 0 ? 'all placed' : 'place');
+    btn.append(createDecorPreview(def.id, 'decor-preview-canvas'), title, meta, pill);
     btn.dataset.decorId = def.id;
+    btn.dataset.decorFree = String(left);
     btn.addEventListener('click', () => {
       selectedItemId = selectedItemId === def.id ? null : def.id;
       if (selectedItemId && !editMode) {
@@ -1622,7 +1629,7 @@ export function createHouseController({ onProfileRefresh }) {
       }
     }
     if (!anyRegularOwned) {
-      decorTrayEl.innerHTML = '<span class="room-status">Buy furniture in the Shop tab to decorate!</span>';
+      decorTrayEl.innerHTML = '<span class="room-status shop-grid-empty">Buy furniture in the Shop tab to decorate!</span>';
     }
     if (eventDecorBlockEl && eventDecorTrayEl) {
       const showEventBlock = anyEventOwned || hasActiveEventDecor;
@@ -1635,11 +1642,11 @@ export function createHouseController({ onProfileRefresh }) {
         eventDecorBadgeEl.hidden = !activeEv;
       }
       if (showEventBlock && !anyEventOwned) {
-        eventDecorTrayEl.innerHTML = '<span class="room-status">Buy seasonal event decor in the Decor Shop!</span>';
+        eventDecorTrayEl.innerHTML = '<span class="room-status shop-grid-empty">Buy seasonal event decor in the Decor Shop!</span>';
       }
     }
 
-    // Wall & Floor themes
+    // Wall & Floor themes (shop-card tiles matching Decor Shop)
     const renderThemes = (el, list, ownedArr, activeId, kind) => {
       el.replaceChildren();
       for (const th of list) {
@@ -1647,11 +1654,18 @@ export function createHouseController({ onProfileRefresh }) {
         const isAct = activeId === th.id;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `theme-chip${isAct ? ' selected' : ''}`;
+        btn.className = `shop-card theme-chip${isAct ? ' selected' : ''}`;
         const sw = createThemeSwatch(kind, th, 'theme-swatch', 24, 18);
-        const tx = document.createElement('span');
-        tx.textContent = isOwned ? th.name : `${th.name} (${th.cost} pts)`;
-        btn.append(sw, tx);
+        const name = document.createElement('span');
+        name.className = 'dex-name';
+        name.textContent = th.name;
+        const meta = document.createElement('span');
+        meta.className = 'dex-sub';
+        meta.textContent = isOwned ? (isAct ? 'currently applied' : 'owned') : `${th.cost} pts`;
+        const pill = document.createElement('span');
+        pill.className = `house-decor-action ${isAct ? 'btn-dex-equipped' : 'btn-dex-equip'}`;
+        pill.textContent = isAct ? 'active' : (isOwned ? 'apply' : `buy · ${th.cost} pts`);
+        btn.append(sw, name, meta, pill);
         btn.disabled = !isOwned && profile.points < th.cost;
         btn.addEventListener('click', async () => {
           showError('');

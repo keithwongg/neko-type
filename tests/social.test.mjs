@@ -743,3 +743,86 @@ test('Paw Mail renders visual previews for all gift kinds and visit shop uses ca
     h.cleanup();
   }
 });
+
+test('visit gift panel segregates not-yet owned (top) and owned (bottom) and lets owned decor be gifted again', async () => {
+  const h = createSocialHarness();
+  try {
+    const catalog = {
+      house_tiers: [{ tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 }],
+      wall_themes: [
+        { id: 'cream', name: 'Cream', cost: 0, primary: '#fff', secondary: '#eee' },
+        { id: 'brick', name: 'Warm Brick', cost: 150, primary: '#b86', secondary: '#d9c' },
+        { id: 'sakura', name: 'Sakura Stripes', cost: 160, primary: '#f9e', secondary: '#f0c' },
+      ],
+      floor_themes: [{ id: 'oak', name: 'Oak', cost: 0, primary: '#d7a', secondary: '#c69' }],
+      decor_items: [
+        { id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80 },
+        { id: 'cushion', name: 'Cozy Cushion', zone: 'floor', cost: 60 },
+      ],
+      accessories: [
+        { id: 'beanie', name: 'Cozy Beanie', slot: 'hat', cost: 80, exclusive: false },
+        { id: 'beret', name: 'Cafe Beret', slot: 'hat', cost: 100, exclusive: false },
+      ],
+    };
+    const sentPayloads = [];
+    h.setFetch((url, opts) => {
+      if (url === '/api/social/overview') return Promise.resolve(jsonResp(200, { friends: [sampleVisit().friend], incoming: [], outgoing: [], unread_mail: 0, social_unread: 0 }));
+      if (url.startsWith('/api/social/players')) return Promise.resolve(jsonResp(200, { players: [] }));
+      if (url === '/api/social/visit/ffff9999') {
+        return Promise.resolve(jsonResp(200, sampleVisit({
+          unowned_decor: ['plant'],
+          owned_decor: { cushion: 2 },
+          unowned_walls: ['brick'],
+          unowned_accessories: ['beanie'],
+        })));
+      }
+      if (url === '/api/social/visit/ffff9999/send' && opts?.method === 'POST') {
+        sentPayloads.push(JSON.parse(opts.body));
+        return Promise.resolve(jsonResp(200, { mail_id: 9, sender_points: 440, points_gifted_today: 0, points_remaining_today: 675, expires_at: 999 }));
+      }
+      return Promise.resolve(jsonResp(200, {}));
+    });
+
+    h.ctrl.setData(catalog, h.profileB);
+    h.ctrl.show();
+    await flush();
+    h.findButtons(h.byId.get('social-friends-list'), (b) => b.textContent === 'visit')[0].click();
+    await flush();
+
+    // Decor tab: top section 'not-yet owned (1)' has Monstera Plant, bottom section 'owned (1)' has Cozy Cushion (owns ×2) and IS selectable
+    const grid = h.byId.get('visit-gift-grid');
+    const heads = grid.children.filter((el) => el.classList.contains('visit-gift-section-head'));
+    assert.equal(heads.length, 2);
+    assert.match(h.allText(heads[0]), /not-yet owned \(1\)/i);
+    assert.match(h.allText(heads[1]), /owned \(1\)/i);
+
+    const decorBtns = h.findButtons(grid, () => true);
+    assert.equal(decorBtns.length, 2);
+    assert.equal(decorBtns[0].dataset.giftKey, 'item:plant');
+    assert.equal(decorBtns[0].disabled, false);
+    assert.equal(decorBtns[1].dataset.giftKey, 'item:cushion');
+    assert.equal(decorBtns[1].disabled, false);
+    assert.ok(h.allText(decorBtns[1]).includes('owns ×2'));
+
+    // Clicking owned decor item selects and sends it cleanly
+    decorBtns[1].click();
+    assert.equal(h.byId.get('visit-gift-bar').hidden, false);
+    assert.ok(h.byId.get('visit-gift-bar-name').textContent.includes('Cozy Cushion'));
+    h.byId.get('btn-visit-gift-send').click();
+    await flush();
+    await flush();
+    assert.deepEqual(sentPayloads[0], { gift_kind: 'item', gift_id: 'cushion' });
+
+    // Walls tab: shows Warm Brick in not-yet owned (clickable) and Sakura Stripes in owned (disabled, marked owned)
+    h.giftTabBtns.find((b) => b.dataset.giftCat === 'walls').click();
+    const wallBtns = h.findButtons(grid, () => true);
+    assert.equal(wallBtns.length, 2);
+    assert.equal(wallBtns[0].dataset.giftKey, 'wall:brick');
+    assert.equal(wallBtns[0].disabled, false);
+    assert.equal(wallBtns[1].dataset.giftKey, 'wall:sakura');
+    assert.equal(wallBtns[1].disabled, true);
+    assert.ok(h.allText(wallBtns[1]).includes('owned'));
+  } finally {
+    h.cleanup();
+  }
+});

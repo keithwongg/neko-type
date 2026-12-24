@@ -611,8 +611,8 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
             ? [cat.trail[0], '#7dd3fc', '#ffffff']
             : cat.trail;
     const totalH = colors.length * bandH;
-    const startY = Math.round(catY + (SPRITE_H - totalH) / 2) + (theme === 'space' ? 0 : 2);
-    const tailX = Math.round(catX + 3);
+    const startY = Math.round(catY + (SPRITE_H - totalH) / 2) + (theme === 'space' ? 1 : 3);
+    const tailX = Math.round(catX + 4);
     const segW = 6;
 
     // Grid-aligned stepped ribbon streaming unbroken all the way back to x = 0
@@ -806,7 +806,7 @@ export function createRaceTrack(canvas, rankBadgeEl, labelsEl) {
           : theme === 'mountain'
             ? 'rgba(42, 62, 86, 0.24)'
             : 'rgba(10, 10, 22, 0.42)';
-        ctx.fillRect(Math.round(catX + 3), Math.round(laneCy + SPRITE_H / 2 - 1), 10, 2);
+        ctx.fillRect(Math.round(catX + 4), Math.round(laneCy + SPRITE_H / 2 - 1), 14, 2);
       }
 
       if (emitSpark && r.effectiveWpm >= 50) {
