@@ -41,13 +41,13 @@ const ALL_30_CAT_IDS = [
   'prismatic', 'santa',
 ];
 
-const ALL_9_HATS = [
+const ALL_10_HATS = [
   'beanie', 'beret', 'straw_hat', 'party_hat', 'top_hat',
-  'witch_hat', 'chef_hat', 'royal_crown', 'traveler_cap',
+  'witch_hat', 'chef_hat', 'royal_crown', 'traveler_cap', 'santa_hat',
 ];
 
-const ALL_6_NECKS = [
-  'red_collar', 'bell_collar', 'bowtie', 'scarf_neck', 'pearl_necklace', 'star_pendant',
+const ALL_7_NECKS = [
+  'red_collar', 'bell_collar', 'bowtie', 'scarf_neck', 'pearl_necklace', 'star_pendant', 'santa_beard',
 ];
 
 test('22x21 cat-sprites engine renders all 30 cats across all 5 poses with strict bounds and distinct visuals', async () => {
@@ -110,15 +110,15 @@ test('22x21 cat-sprites engine renders all 30 cats across all 5 poses with stric
   assert.ok(astralColors.has('#ffe24a'), 'Astral halo must include radiant gold core #ffe24a');
 });
 
-test('all 9 hats, 6 necklaces, custom fallback cats, legacy mochi, silhouette, and Bongo Cat render cleanly', async () => {
+test('all 10 hats, 7 necklaces, custom fallback cats, legacy mochi, silhouette, and Bongo Cat render cleanly', async () => {
   globalThis.document = { createElement: () => makeRecordingCanvas() };
   globalThis.window = { matchMedia: () => ({ matches: false }) };
 
   const sprites = await import(`../static/js/cat-sprites.js?redesign2=${Date.now()}`);
   const mochi = sprites.STARTER_CAT;
 
-  for (const hatId of ALL_9_HATS) {
-    for (const pose of ['idle', 'run', 'sleep']) {
+  for (const hatId of ALL_10_HATS) {
+    for (const pose of ['idle', 'run', 'sleep', 'stumble']) {
       const sc = makeRecordingCanvas(30, 30);
       sprites.drawCat(sc.ctx, { pose, frame: 2, cat: mochi, outfit: { hat_id: hatId, necklace_id: null }, glow: false });
       const off = sc.draws[0].src;
@@ -131,17 +131,46 @@ test('all 9 hats, 6 necklaces, custom fallback cats, legacy mochi, silhouette, a
     assert.ok(prev.rects.length >= 10, `accessory preview for ${hatId} should paint pixels`);
   }
 
-  for (const neckId of ALL_6_NECKS) {
-    const sc = makeRecordingCanvas(30, 30);
-    sprites.drawCat(sc.ctx, { pose: 'run', frame: 3, cat: mochi, outfit: { hat_id: null, necklace_id: neckId }, glow: false });
-    const off = sc.draws[0].src;
-    for (const r of off.rects) {
-      assert.ok(r.x >= 0 && r.x < 22 && r.y >= 0 && r.y < 21, `necklace ${neckId} clipped on run`);
+  for (const neckId of ALL_7_NECKS) {
+    for (const pose of ['idle', 'run', 'sprint', 'sleep', 'stumble']) {
+      const sc = makeRecordingCanvas(30, 30);
+      sprites.drawCat(sc.ctx, { pose, frame: 3, cat: mochi, outfit: { hat_id: null, necklace_id: neckId }, glow: false });
+      const off = sc.draws[0].src;
+      for (const r of off.rects) {
+        assert.ok(r.x >= 0 && r.x < 22 && r.y >= 0 && r.y < 21, `necklace ${neckId} clipped on ${pose}`);
+      }
     }
     const prev = makeRecordingCanvas();
     sprites.renderAccessoryPreview(prev, neckId);
     assert.ok(prev.rects.length >= 6, `accessory preview for ${neckId} should paint pixels`);
   }
+
+  // Santa Hat + Santa Beard worn together stay in bounds and alter both 22x21 and 38x24 Bongo Cat sprites
+  const bareIdle = makeRecordingCanvas(30, 30);
+  sprites.drawCat(bareIdle.ctx, { pose: 'idle', frame: 0, cat: mochi, outfit: { hat_id: null, necklace_id: null }, glow: false });
+  const santaCombo = makeRecordingCanvas(30, 30);
+  sprites.drawCat(santaCombo.ctx, { pose: 'idle', frame: 0, cat: mochi, outfit: { hat_id: 'santa_hat', necklace_id: 'santa_beard' }, glow: false });
+  assert.ok(santaCombo.draws[0].src.rects.length > bareIdle.draws[0].src.rects.length + 30, 'santa_hat + santa_beard must paint onto cat sprite');
+  for (const r of santaCombo.draws[0].src.rects) {
+    assert.ok(r.x >= 0 && r.x < 22 && r.y >= 0 && r.y < 21, `santa combo clipped at (${r.x},${r.y})`);
+  }
+
+  sprites.hydrateProfileOutfits([{ cat_id: 'mochi', hat_id: null, necklace_id: null }]);
+  const bareBongoCv = makeRecordingCanvas();
+  const bareBongo = sprites.createBongoCat(bareBongoCv, mochi);
+  const bareBongoRects = bareBongoCv.draws.at(-1).src.rects.length;
+  bareBongo.reset();
+
+  sprites.hydrateProfileOutfits([{ cat_id: 'mochi', hat_id: 'santa_hat', necklace_id: 'santa_beard' }]);
+  const santaBongoCv = makeRecordingCanvas();
+  const santaBongo = sprites.createBongoCat(santaBongoCv, mochi);
+  const santaBongoOff = santaBongoCv.draws.at(-1).src;
+  assert.ok(santaBongoOff.rects.length >= bareBongoRects + 10, 'bongo cat must render both santa_hat and santa_beard');
+  for (const r of santaBongoOff.rects) {
+    assert.ok(r.x >= 0 && r.x + r.w <= 38 && r.y >= 0 && r.y + r.h <= 24, `santa bongo out of bounds at (${r.x},${r.y})`);
+  }
+  santaBongo.reset();
+  sprites.hydrateProfileOutfits([]);
 
   // Custom / ad-hoc cat (e.g. Cinder Knight boss) renders cleanly via fallback palette derivation
   const bossCat = {

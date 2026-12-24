@@ -333,6 +333,7 @@ const WEARABLE_HATS = {
   chef_hat:     { pal: { o: '#3b2e26', w: '#ffffff', c: '#e6ddd1' },               rows: [[0, 8, 'oo.oo'], [1, 7, 'owwowwo'], [2, 7, 'owwwwwwo'], [3, 7, 'owwwwwwo'], [4, 8, 'occcco'], [5, 8, 'owwwwo'], [6, 8, 'oooooo']] },
   royal_crown:  { pal: { o: '#3b2609', g: '#f5b82e', h: '#ffe58f', r: '#e0483e' }, rows: [[1, 7, 'o..oo..o'], [2, 7, 'oh.hh.ho'], [3, 7, 'ohgggggo'], [4, 7, 'ogggrggo'], [5, 7, 'oooooooo']] },
   traveler_cap: { pal: { o: '#1e2b18', g: '#5c724a', d: '#3d4d31', y: '#f5b82e', l: '#bde0fe' }, rows: [[2, 8, 'oooooo'], [3, 7, 'oggggggo'], [4, 7, 'ogylyygo'], [5, 7, 'ogggggddoo'], [6, 7, 'oooooooooo']] },
+  santa_hat:    { pal: { o: '#3b1d24', r: '#d93848', h: '#f25c6b', w: '#ffffff', c: '#e6ddd8' }, rows: [[1, 9, 'oooo'], [2, 8, 'ohhrro'], [3, 6, 'owohrrro'], [4, 6, 'wcorrrrrro'], [5, 7, 'owwwwwwwwo'], [6, 7, 'oooooooooo']] },
 };
 
 const WEARABLE_NECKS = {
@@ -342,6 +343,7 @@ const WEARABLE_NECKS = {
   scarf_neck:     { pal: { o: '#2e1a10', r: '#c44536', w: '#fff5e4' }, rows: [[11, 6, 'orrwrrwo'], [12, 6, 'orwrrwro'], [13, 6, 'orwo....'], [14, 6, 'ooo.....']] },
   pearl_necklace: { pal: { o: '#52657a', w: '#ffffff', c: '#d8e6f2' }, rows: [[11, 7, 'owcwcwcwo'], [12, 9, 'owowo']] },
   star_pendant:   { pal: { o: '#1c1a3b', b: '#483d8b', g: '#ffd166', w: '#ffffff' }, rows: [[11, 7, 'obbbbbbo'], [12, 9, 'ogwgo'], [13, 10, 'ogo']] },
+  santa_beard:    { pal: { o: '#4a5568', w: '#ffffff', c: '#dce6f2', s: '#b8c7db' }, rows: [[10, 7, 'ocwsswco'], [11, 6, 'owwwwwwwwo'], [12, 6, 'ocwwwwwwco'], [13, 7, 'occwwcco'], [14, 8, 'oooooo']] },
 };
 
 // =========================================================================
@@ -1186,6 +1188,16 @@ function drawBongoHat(ctx, hatId) {
       ctx.fillRect(19, 2, 1, 1);
       ctx.fillRect(22, 2, 1, 1);
       break;
+    case 'santa_hat':
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(18, 1, 7, 2);
+      ctx.fillRect(17, 0, 5, 1);
+      ctx.fillStyle = '#b02432';
+      ctx.fillRect(16, 1, 2, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(17, 3, 8, 1);
+      ctx.fillRect(15, 1, 2, 2);
+      break;
   }
 }
 
@@ -1225,6 +1237,17 @@ function drawBongoNecklace(ctx, necklaceId) {
       ctx.fillStyle = '#ffd166';
       ctx.fillRect(16, 13, 3, 1);
       ctx.fillRect(17, 12, 1, 3);
+      break;
+    case 'santa_beard':
+      ctx.fillStyle = '#4a5568';
+      ctx.fillRect(12, 14, 10, 1);
+      ctx.fillRect(14, 15, 6, 1);
+      ctx.fillStyle = '#dce6f2';
+      ctx.fillRect(12, 12, 10, 2);
+      ctx.fillRect(14, 14, 6, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(13, 11, 8, 3);
+      ctx.fillRect(15, 14, 4, 1);
       break;
   }
 }

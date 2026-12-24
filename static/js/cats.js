@@ -44,6 +44,9 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
   const auraGridEl = document.getElementById('cat-aura-grid');
   const hatsGridEl = document.getElementById('cat-hats-grid');
   const necklacesGridEl = document.getElementById('cat-necklaces-grid');
+  const eventAccSectionEl = document.getElementById('cat-event-acc-section');
+  const eventAccBadgeEl = document.getElementById('cat-event-acc-badge');
+  const eventAccGridEl = document.getElementById('cat-event-acc-grid');
 
   let catalog = null;
   let profile = null;
@@ -191,6 +194,59 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     }
   }
 
+  function buildAccessoryCard(acc, ownedCat, ownedAccSet, showSlot = false) {
+    const slot = acc.slot;
+    const isOwned = ownedAccSet.has(acc.id);
+    const currentId = slot === 'hat' ? ownedCat.hat_id : ownedCat.necklace_id;
+    const isWorn = currentId === acc.id;
+
+    const card = document.createElement('div');
+    card.className = `acc-card${acc.event_id ? ' acc-card-event' : ''}${isWorn ? ' is-worn' : ''}`;
+
+    const cv = document.createElement('canvas');
+    cv.className = 'acc-preview-canvas';
+    renderAccessoryPreview(cv, acc.id);
+
+    const nm = document.createElement('span');
+    nm.className = 'dex-name';
+    nm.textContent = acc.name;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    if (isWorn) {
+      btn.className = 'btn-dex-equipped';
+      btn.textContent = 'wearing';
+      btn.disabled = true;
+    } else if (isOwned) {
+      btn.className = 'btn-dex-equip';
+      btn.textContent = 'wear';
+      btn.addEventListener('click', () => {
+        const nextHat = slot === 'hat' ? acc.id : ownedCat.hat_id;
+        const nextNeck = slot === 'necklace' ? acc.id : ownedCat.necklace_id;
+        saveOutfit(ownedCat.cat_id, nextHat, nextNeck);
+      });
+    } else if (acc.exclusive) {
+      btn.className = 'btn-dex-equip';
+      btn.textContent = 'journey ch.8';
+      btn.disabled = true;
+    } else {
+      btn.className = 'btn-dex-equip';
+      btn.textContent = `buy · ${acc.cost} pts`;
+      btn.disabled = profile.points < acc.cost;
+      btn.addEventListener('click', () => buyAndEquipAccessory(ownedCat.cat_id, acc));
+    }
+
+    if (showSlot) {
+      const sub = document.createElement('span');
+      sub.className = 'dex-sub';
+      sub.textContent = slot === 'necklace' ? 'neck & face' : slot;
+      card.append(cv, nm, sub, btn);
+    } else {
+      card.append(cv, nm, btn);
+    }
+    return card;
+  }
+
   function renderSlotGrid(container, slot, items, ownedCat) {
     container.replaceChildren();
     const ownedAccSet = new Set(profile.owned_accessories || []);
@@ -219,47 +275,33 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
     container.appendChild(noneCard);
 
     for (const acc of items) {
+      container.appendChild(buildAccessoryCard(acc, ownedCat, ownedAccSet, false));
+    }
+  }
+
+  function renderEventAccessories(items, ownedCat) {
+    if (!eventAccSectionEl || !eventAccGridEl) return;
+    eventAccGridEl.replaceChildren();
+    const ownedAccSet = new Set(profile.owned_accessories || []);
+    const activeEvents = new Map(
+      (catalog.events || []).filter((e) => e.active).map((e) => [e.id, e]),
+    );
+    let eventLabel = '';
+    let count = 0;
+
+    for (const acc of items) {
+      const ev = activeEvents.get(acc.event_id);
       const isOwned = ownedAccSet.has(acc.id);
-      const isWorn = currentId === acc.id;
+      if (!ev && !isOwned) continue;
+      if (ev && !eventLabel) eventLabel = ev.season_label || ev.title || '';
+      count += 1;
+      eventAccGridEl.appendChild(buildAccessoryCard(acc, ownedCat, ownedAccSet, true));
+    }
 
-      const card = document.createElement('div');
-      card.className = `acc-card${isWorn ? ' is-worn' : ''}`;
-
-      const cv = document.createElement('canvas');
-      cv.className = 'acc-preview-canvas';
-      renderAccessoryPreview(cv, acc.id);
-
-      const nm = document.createElement('span');
-      nm.className = 'dex-name';
-      nm.textContent = acc.name;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      if (isWorn) {
-        btn.className = 'btn-dex-equipped';
-        btn.textContent = 'wearing';
-        btn.disabled = true;
-      } else if (isOwned) {
-        btn.className = 'btn-dex-equip';
-        btn.textContent = 'wear';
-        btn.addEventListener('click', () => {
-          const nextHat = slot === 'hat' ? acc.id : ownedCat.hat_id;
-          const nextNeck = slot === 'necklace' ? acc.id : ownedCat.necklace_id;
-          saveOutfit(ownedCat.cat_id, nextHat, nextNeck);
-        });
-      } else if (acc.exclusive) {
-        btn.className = 'btn-dex-equip';
-        btn.textContent = 'journey ch.8';
-        btn.disabled = true;
-      } else {
-        btn.className = 'btn-dex-equip';
-        btn.textContent = `buy · ${acc.cost} pts`;
-        btn.disabled = profile.points < acc.cost;
-        btn.addEventListener('click', () => buyAndEquipAccessory(ownedCat.cat_id, acc));
-      }
-
-      card.append(cv, nm, btn);
-      container.appendChild(card);
+    eventAccSectionEl.hidden = count === 0;
+    if (eventAccBadgeEl) {
+      eventAccBadgeEl.textContent = eventLabel;
+      eventAccBadgeEl.hidden = !eventLabel;
     }
   }
 
@@ -363,8 +405,9 @@ export function createCatsController({ onProfileRefresh, onEquipCat }) {
 
     renderAuraGrid(owned, cat, runs);
     const accs = catalog.accessories || [];
-    renderSlotGrid(hatsGridEl, 'hat', accs.filter((a) => a.slot === 'hat'), owned);
-    renderSlotGrid(necklacesGridEl, 'necklace', accs.filter((a) => a.slot === 'necklace'), owned);
+    renderSlotGrid(hatsGridEl, 'hat', accs.filter((a) => a.slot === 'hat' && !a.event_id), owned);
+    renderSlotGrid(necklacesGridEl, 'necklace', accs.filter((a) => a.slot === 'necklace' && !a.event_id), owned);
+    renderEventAccessories(accs.filter((a) => a.event_id), owned);
     drawPreviewFrame();
   }
 

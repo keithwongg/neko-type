@@ -680,3 +680,73 @@ test('cats with 100+ tests support customizable Default / Friendship / Mixed aur
 
   hydrateProfileOutfits([]);
 });
+
+test('wardrobe separates event accessories into their own Event Accessories section and hides unowned retired items', async () => {
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('id="cat-event-acc-section"') > html.indexOf('id="cat-necklaces-grid"'),
+    'event accessories section must appear below necklaces');
+
+  const env = installMockEnv();
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+  const { createCatsController } = await import('../static/js/cats.js');
+  const catsCtrl = createCatsController({ onProfileRefresh: async () => {}, onEquipCat() {} });
+
+  const accs = [
+    { id: 'beanie', name: 'Cozy Beanie', slot: 'hat', cost: 80, exclusive: false },
+    { id: 'santa_hat', name: 'Santa Hat', slot: 'hat', cost: 180, exclusive: false, event_id: 'xmas-2026' },
+    { id: 'red_collar', name: 'Classic Collar', slot: 'necklace', cost: 70, exclusive: false },
+    { id: 'santa_beard', name: 'Santa Beard', slot: 'necklace', cost: 150, exclusive: false, event_id: 'xmas-2026' },
+  ];
+
+  // Active event: regular grids exclude event items; Event Accessories section shows both + season badge
+  const activeCatalog = {
+    ...BASE_CATALOG,
+    events: [{ id: 'xmas-2026', active: true, season_label: 'Christmas 2026' }],
+    accessories: accs,
+  };
+  const prof = makeProfile({
+    points: 500,
+    owned_accessories: ['santa_hat'],
+    cats: [{ cat_id: 'mochi', count: 1, in_house: true, hat_id: null, necklace_id: null, runs: 0, friendship_bonus_pct: 0 }],
+  });
+  catsCtrl.setData(activeCatalog, prof);
+  catsCtrl.show();
+  env.getEl('cats-owned-grid').children[0].click();
+
+  const hatCardsActive = env.getEl('cat-hats-grid').children;
+  const neckCardsActive = env.getEl('cat-necklaces-grid').children;
+  const eventSection = env.getEl('cat-event-acc-section');
+  const eventBadge = env.getEl('cat-event-acc-badge');
+  const eventCardsActive = env.getEl('cat-event-acc-grid').children;
+
+  assert.ok(!hatCardsActive.some((c) => walk(c).some((n) => n.textContent === 'Santa Hat')), 'regular hats grid must not mix in event hats');
+  assert.ok(!neckCardsActive.some((c) => walk(c).some((n) => n.textContent === 'Santa Beard')), 'regular necklaces grid must not mix in event accessories');
+  assert.equal(eventSection.hidden, false);
+  assert.equal(eventBadge.hidden, false);
+  assert.equal(eventBadge.textContent, 'Christmas 2026');
+  assert.ok(eventCardsActive.some((c) => c.className.includes('acc-card-event') && walk(c).some((n) => n.textContent === 'Santa Hat')));
+  assert.ok(eventCardsActive.some((c) => c.className.includes('acc-card-event') && walk(c).some((n) => n.textContent === 'Santa Beard')));
+
+  // Inactive event with owned Santa Hat: section stays visible with only owned Santa Hat (unowned Santa Beard hidden)
+  const retiredCatalog = {
+    ...BASE_CATALOG,
+    events: [{ id: 'xmas-2026', active: false, season_label: 'Christmas 2026' }],
+    accessories: accs,
+  };
+  catsCtrl.setData(retiredCatalog, prof);
+  assert.equal(eventSection.hidden, false);
+  assert.equal(eventBadge.hidden, true);
+  const eventCardsRetired = env.getEl('cat-event-acc-grid').children;
+  assert.ok(eventCardsRetired.some((c) => walk(c).some((n) => n.textContent === 'Santa Hat')), 'owned event hat stays visible after event ends');
+  assert.ok(!eventCardsRetired.some((c) => walk(c).some((n) => n.textContent === 'Santa Beard')), 'unowned retired event beard is hidden');
+
+  // Inactive event with zero owned event accessories: entire Event Accessories section hides
+  const profNone = makeProfile({
+    points: 500,
+    owned_accessories: [],
+    cats: [{ cat_id: 'mochi', count: 1, in_house: true, hat_id: null, necklace_id: null, runs: 0, friendship_bonus_pct: 0 }],
+  });
+  catsCtrl.setData(retiredCatalog, profNone);
+  assert.equal(eventSection.hidden, true);
+  catsCtrl.hide();
+});

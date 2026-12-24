@@ -600,12 +600,22 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     }
     if (giftCat === 'accessories') {
       const unownedSet = new Set(visitData.unowned_accessories || []);
+      const activeEvs = new Set((catalog.events || []).filter((e) => e.active).map((e) => e.id));
       const unowned = [];
       const owned = [];
       for (const a of catalog.accessories || []) {
         if (a.exclusive) continue;
+        if (a.event_id && !activeEvs.has(a.event_id) && !unownedSet.has(a.id)) continue;
         if (unownedSet.has(a.id)) {
-          unowned.push({ kind: 'accessory', id: a.id, name: a.name, cost: a.cost, sub: a.slot, owned: false, canSend: true });
+          unowned.push({
+            kind: 'accessory',
+            id: a.id,
+            name: a.name,
+            cost: a.cost,
+            sub: a.slot === 'necklace' ? 'neck & face' : a.slot,
+            owned: false,
+            canSend: true,
+          });
         } else {
           owned.push({ kind: 'accessory', id: a.id, name: a.name, cost: a.cost, sub: 'already owned', owned: true, canSend: false });
         }

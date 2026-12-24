@@ -184,6 +184,8 @@ pub struct AccessoryDef {
     pub slot: &'static str,
     pub cost: u32,
     pub exclusive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -547,23 +549,25 @@ pub const DECOR_ITEMS: &[DecorDef] = &[
 ];
 
 pub const ACCESSORIES: &[AccessoryDef] = &[
-    // 8 Purchasable Hats + 1 Journey Ch. 8 Exclusive Hat
-    AccessoryDef { id: "beanie", name: "Cozy Beanie", slot: "hat", cost: 80, exclusive: false },
-    AccessoryDef { id: "beret", name: "Cafe Beret", slot: "hat", cost: 100, exclusive: false },
-    AccessoryDef { id: "straw_hat", name: "Sun Straw Hat", slot: "hat", cost: 120, exclusive: false },
-    AccessoryDef { id: "party_hat", name: "Party Cone", slot: "hat", cost: 120, exclusive: false },
-    AccessoryDef { id: "top_hat", name: "Dapper Top Hat", slot: "hat", cost: 160, exclusive: false },
-    AccessoryDef { id: "witch_hat", name: "Starry Witch Hat", slot: "hat", cost: 200, exclusive: false },
-    AccessoryDef { id: "chef_hat", name: "Bakery Chef Hat", slot: "hat", cost: 220, exclusive: false },
-    AccessoryDef { id: "royal_crown", name: "Mini Gold Crown", slot: "hat", cost: 320, exclusive: false },
-    AccessoryDef { id: "traveler_cap", name: "Explorer Cap", slot: "hat", cost: 0, exclusive: true },
-    // 6 Necklaces
-    AccessoryDef { id: "red_collar", name: "Classic Collar", slot: "necklace", cost: 70, exclusive: false },
-    AccessoryDef { id: "bell_collar", name: "Golden Bell", slot: "necklace", cost: 100, exclusive: false },
-    AccessoryDef { id: "bowtie", name: "Cozy Bowtie", slot: "necklace", cost: 120, exclusive: false },
-    AccessoryDef { id: "scarf_neck", name: "Knit Scarf", slot: "necklace", cost: 150, exclusive: false },
-    AccessoryDef { id: "pearl_necklace", name: "Pearl Strand", slot: "necklace", cost: 220, exclusive: false },
-    AccessoryDef { id: "star_pendant", name: "Starlight Pendant", slot: "necklace", cost: 280, exclusive: false },
+    // 8 Purchasable Hats + 1 Journey Ch. 8 Exclusive Hat + Event Hats
+    AccessoryDef { id: "beanie", name: "Cozy Beanie", slot: "hat", cost: 80, exclusive: false, event_id: None },
+    AccessoryDef { id: "beret", name: "Cafe Beret", slot: "hat", cost: 100, exclusive: false, event_id: None },
+    AccessoryDef { id: "straw_hat", name: "Sun Straw Hat", slot: "hat", cost: 120, exclusive: false, event_id: None },
+    AccessoryDef { id: "party_hat", name: "Party Cone", slot: "hat", cost: 120, exclusive: false, event_id: None },
+    AccessoryDef { id: "top_hat", name: "Dapper Top Hat", slot: "hat", cost: 160, exclusive: false, event_id: None },
+    AccessoryDef { id: "witch_hat", name: "Starry Witch Hat", slot: "hat", cost: 200, exclusive: false, event_id: None },
+    AccessoryDef { id: "chef_hat", name: "Bakery Chef Hat", slot: "hat", cost: 220, exclusive: false, event_id: None },
+    AccessoryDef { id: "royal_crown", name: "Mini Gold Crown", slot: "hat", cost: 320, exclusive: false, event_id: None },
+    AccessoryDef { id: "traveler_cap", name: "Explorer Cap", slot: "hat", cost: 0, exclusive: true, event_id: None },
+    AccessoryDef { id: "santa_hat", name: "Santa Hat", slot: "hat", cost: 180, exclusive: false, event_id: Some("xmas-2026") },
+    // 6 Necklaces + Event Neck/Face Accessories
+    AccessoryDef { id: "red_collar", name: "Classic Collar", slot: "necklace", cost: 70, exclusive: false, event_id: None },
+    AccessoryDef { id: "bell_collar", name: "Golden Bell", slot: "necklace", cost: 100, exclusive: false, event_id: None },
+    AccessoryDef { id: "bowtie", name: "Cozy Bowtie", slot: "necklace", cost: 120, exclusive: false, event_id: None },
+    AccessoryDef { id: "scarf_neck", name: "Knit Scarf", slot: "necklace", cost: 150, exclusive: false, event_id: None },
+    AccessoryDef { id: "pearl_necklace", name: "Pearl Strand", slot: "necklace", cost: 220, exclusive: false, event_id: None },
+    AccessoryDef { id: "star_pendant", name: "Starlight Pendant", slot: "necklace", cost: 280, exclusive: false, event_id: None },
+    AccessoryDef { id: "santa_beard", name: "Santa Beard", slot: "necklace", cost: 150, exclusive: false, event_id: Some("xmas-2026") },
 ];
 
 pub const STORY_CHAPTERS: &[StoryChapterDef] = &[
@@ -702,6 +706,13 @@ pub fn is_decor_available(d: &DecorDef) -> bool {
 
 pub fn is_theme_available(t: &ThemeDef) -> bool {
     match t.event_id {
+        None => true,
+        Some(eid) => EVENTS.iter().any(|e| e.id == eid && e.active),
+    }
+}
+
+pub fn is_accessory_available(a: &AccessoryDef) -> bool {
+    match a.event_id {
         None => true,
         Some(eid) => EVENTS.iter().any(|e| e.id == eid && e.active),
     }
@@ -1098,9 +1109,30 @@ mod tests {
         };
         assert!(is_special_event_active(&timed, "2026-12-25"));
         assert!(!is_special_event_active(&timed, "2026-12-26"));
-        assert_eq!(ACCESSORIES.len(), 15);
-        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 9);
-        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "necklace").count(), 6);
+        assert_eq!(ACCESSORIES.len(), 17);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "hat").count(), 10);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.slot == "necklace").count(), 7);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.event_id.is_none()).count(), 15);
+        assert_eq!(ACCESSORIES.iter().filter(|a| a.event_id == Some("xmas-2026")).count(), 2);
+        let santa_hat = find_accessory("santa_hat").expect("santa_hat in catalog");
+        assert_eq!(santa_hat.slot, "hat");
+        assert_eq!(santa_hat.cost, 180);
+        assert_eq!(santa_hat.event_id, Some("xmas-2026"));
+        assert!(is_accessory_available(santa_hat));
+        let santa_beard = find_accessory("santa_beard").expect("santa_beard in catalog");
+        assert_eq!(santa_beard.slot, "necklace");
+        assert_eq!(santa_beard.cost, 150);
+        assert_eq!(santa_beard.event_id, Some("xmas-2026"));
+        assert!(is_accessory_available(santa_beard));
+        let retired_acc = AccessoryDef {
+            id: "old_hat",
+            name: "Old Hat",
+            slot: "hat",
+            cost: 100,
+            exclusive: false,
+            event_id: Some("past-event"),
+        };
+        assert!(!is_accessory_available(&retired_acc));
         assert_eq!(STORY_CHAPTERS.len(), 8);
         for (idx, ch) in STORY_CHAPTERS.iter().enumerate() {
             assert_eq!(ch.id as usize, idx + 1);

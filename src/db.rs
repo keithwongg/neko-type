@@ -2842,6 +2842,9 @@ impl Db {
         if def.exclusive {
             return Err("unlock this item by completing Solo Journey");
         }
+        if !catalog::is_accessory_available(def) {
+            return Err("event accessory is no longer available");
+        }
         let now = unix_secs_now();
 
         let mut conn = self.lock_write();
@@ -4357,10 +4360,13 @@ fn compute_badges<'a>(
         + catalog::FLOOR_THEMES.iter().filter(|f| f.event_id.is_none() && floors.contains(f.id)).count() as u64
         + catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none() && decor.contains(d.id)).count() as u64;
 
-    let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
+    let shop_acc_total = catalog::ACCESSORIES
+        .iter()
+        .filter(|a| !a.exclusive && a.event_id.is_none())
+        .count() as u64;
     let shop_acc_owned = catalog::ACCESSORIES
         .iter()
-        .filter(|a| !a.exclusive && accs.contains(a.id))
+        .filter(|a| !a.exclusive && a.event_id.is_none() && accs.contains(a.id))
         .count() as u64;
 
     let cat_master = non_event_owned == non_event_total;
@@ -4806,6 +4812,19 @@ mod tests {
 
         // Exclusive Journey reward cannot be purchased in shop
         assert!(db.buy_accessory(&pid, "traveler_cap").is_err());
+
+        // Christmas event accessories can be bought and worn together (hat + necklace slots)
+        db.credit_run_reward(&pid, 500, log("solo", 30, 80, 96.0), 20_800).unwrap();
+        let pts_before_xmas = db.get_profile(&pid, 20_800).unwrap().points;
+        let pts_after_sh = db.buy_accessory(&pid, "santa_hat").unwrap();
+        assert_eq!(pts_before_xmas - pts_after_sh, 180);
+        let pts_after_sb = db.buy_accessory(&pid, "santa_beard").unwrap();
+        assert_eq!(pts_after_sh - pts_after_sb, 150);
+        db.set_cat_outfit(&pid, "mochi", Some("santa_hat"), Some("santa_beard")).unwrap();
+        assert_eq!(
+            db.get_cat_outfit(&pid, "mochi"),
+            (Some("santa_hat".to_string()), Some("santa_beard".to_string()))
+        );
     }
 
     #[test]
@@ -5510,7 +5529,7 @@ mod tests {
         let non_event_floors_total = catalog::FLOOR_THEMES.iter().filter(|f| f.event_id.is_none()).count();
         let non_event_decor_total = catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()).count();
         let house_total = 1 + (non_event_walls_total + non_event_floors_total + non_event_decor_total) as u64;
-        let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
+        let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive && a.event_id.is_none()).count() as u64;
         assert_eq!(badge("cat_master"), BadgeProgress { id: "cat_master", unlocked: false, current: 1, target: non_event_total });
         assert_eq!(badge("architect"), BadgeProgress { id: "architect", unlocked: false, current: 4, target: house_total });
         assert_eq!(badge("completionist"), BadgeProgress { id: "completionist", unlocked: false, current: 5, target: non_event_total + house_total + shop_acc_total });
@@ -5562,10 +5581,10 @@ mod tests {
         }
         assert!(badge("architect").unlocked);
 
-        // Completionist: all 14 non-exclusive accessories unlock it without exclusive traveler_cap
+        // Completionist: all 14 non-exclusive non-event accessories unlock it without exclusive traveler_cap or event santa_hat/santa_beard
         {
             let conn = db.conn.lock().unwrap();
-            for a in catalog::ACCESSORIES.iter().filter(|a| !a.exclusive) {
+            for a in catalog::ACCESSORIES.iter().filter(|a| !a.exclusive && a.event_id.is_none()) {
                 conn.execute("INSERT OR IGNORE INTO player_accessories (player_id, accessory_id, purchased_at) VALUES (?1, ?2, 1)", params![pid, a.id]).unwrap();
             }
         }

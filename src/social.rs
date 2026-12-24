@@ -954,7 +954,7 @@ impl Db {
             .collect();
         let unowned_accessories = catalog::ACCESSORIES
             .iter()
-            .filter(|a| !a.exclusive && !owned_accs.contains(a.id))
+            .filter(|a| !a.exclusive && catalog::is_accessory_available(a) && !owned_accs.contains(a.id))
             .map(|a| a.id)
             .collect();
 
@@ -1100,6 +1100,9 @@ impl Db {
                             .ok_or((StatusCode::BAD_REQUEST, "unknown accessory"))?;
                         if def.exclusive {
                             return Err((StatusCode::BAD_REQUEST, "exclusive items cannot be gifted"));
+                        }
+                        if !catalog::is_accessory_available(def) {
+                            return Err((StatusCode::BAD_REQUEST, "event accessory is no longer available"));
                         }
                         let owned: Option<i64> = tx
                             .query_row(
@@ -1674,6 +1677,7 @@ mod tests {
         assert!(!floors.contains(&"oak") && floors.contains(&"tatami"));
         let accs: Vec<&str> = v["unowned_accessories"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert!(!accs.contains(&"traveler_cap") && accs.contains(&"beanie"));
+        assert!(accs.contains(&"santa_hat") && accs.contains(&"santa_beard"));
         assert_eq!(v["points_daily_limit"], 675);
         assert_eq!(v["gift_min_runs"], 5);
         assert_eq!(v["can_gift"], false);
