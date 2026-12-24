@@ -108,6 +108,17 @@ test('22x21 cat-sprites engine renders all 30 cats across all 5 poses with stric
   const astralColors = new Set(astralScene.draws[0].src.rects.map((r) => r.color));
   assert.ok(astralColors.has('#b86d04'), 'Astral halo must include burnished amber-gold rim #b86d04');
   assert.ok(astralColors.has('#ffe24a'), 'Astral halo must include radiant gold core #ffe24a');
+
+  // Kitsune's fox-plume tail stays solidly connected on run frame 5 (no detached tail gap) and has no hollow notch on idle
+  const kit = { id: 'kitsune', name: 'Kitsune', rarity: 'epic', palette: sprites.STARTER_CAT.palette, trail: [] };
+  const kitRun5 = makeRecordingCanvas(40, 40);
+  sprites.drawCat(kitRun5.ctx, { pose: 'run', frame: 5, cat: kit, glow: false });
+  const run5Coords = new Set(kitRun5.draws[0].src.rects.map((r) => `${r.x},${r.y}`));
+  assert.ok(run5Coords.has('5,14') && run5Coords.has('4,14'), 'Kitsune run frame 5 tail must connect seamlessly to hip');
+  const kitIdle0 = makeRecordingCanvas(40, 40);
+  sprites.drawCat(kitIdle0.ctx, { pose: 'idle', frame: 0, cat: kit, glow: false });
+  const idle0Coords = new Set(kitIdle0.draws[0].src.rects.map((r) => `${r.x},${r.y}`));
+  assert.ok(idle0Coords.has('4,16'), 'Kitsune idle tail must have a solid plush contour with no hollow notch');
 });
 
 test('all 10 hats, 7 necklaces, custom fallback cats, legacy mochi, silhouette, and Bongo Cat render cleanly', async () => {
