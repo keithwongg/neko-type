@@ -409,6 +409,63 @@ test('pure-sword 1v1 duel sends no weapon fields, omits practice methods, and ro
   }
 });
 
+test('battle submit forwards pair_stats from typingHost submission', async () => {
+  const env = setupBattleEnv('/room/PAIR01');
+  const { createBattleController } = await import('../static/js/battle.js');
+  const battle = createBattleController({
+    typingHost: {
+      prepareBattleWords() {},
+      startBattleTyping() {},
+      lockBattleTyping() {},
+      clearBattleTyping() {},
+      forceCollectSubmission() {
+        return {
+          completed_words: ['the', 'cat'],
+          current_word: '',
+          elapsed_ms: 4000,
+          keystrokes: { correct: 7, incorrect: 0 },
+          pair_stats: { th: [1, 0, 120], ca: [1, 0, 140] },
+        };
+      },
+    },
+    onDurationLock() {},
+    onCatChange() {},
+    onProfileRefresh() {},
+    onBackToPlay() {},
+  });
+  try {
+    battle.enter({ durationSecs: 10, roomCode: 'PAIR01' });
+    const sock = env.getSocket();
+    sock.emit('open');
+    sock.emit('message', { data: JSON.stringify({ type: 'welcome', you_id: 'p1' }) });
+    sock.emit('message', {
+      data: JSON.stringify({
+        type: 'room_state',
+        code: 'PAIR01',
+        is_public: false,
+        duration_secs: 10,
+        race_style: 'duel',
+        phase: 'racing',
+        host_id: 'p1',
+        wait_remaining_ms: 0,
+        countdown_secs: 0,
+        round: 1,
+        words: ['the', 'cat'],
+        racers: [
+          { id: 'p1', name: 'Mochi', cat_id: 'mochi', is_bot: false, ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+          { id: 'p2', name: 'Kuro', cat_id: 'midnight', is_bot: false, ready: true, spectating: false, hp: 5, max_hp: 5, connected: true },
+        ],
+      }),
+    });
+    sock.emit('message', { data: JSON.stringify({ type: 'race_ending' }) });
+    const subMsg = sock.sent.find((m) => m.type === 'submit');
+    assert.ok(subMsg, 'expected submit message');
+    assert.deepEqual(subMsg.pair_stats, { th: [1, 0, 120], ca: [1, 0, 140] });
+  } finally {
+    battle.exit();
+  }
+});
+
 test('host promotion during finished phase reveals rematch button for new host', async () => {
   const env = setupBattleEnv('/room/FIN01');
   const { createBattleController } = await import('../static/js/battle.js');

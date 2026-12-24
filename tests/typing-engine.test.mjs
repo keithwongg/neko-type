@@ -863,3 +863,65 @@ test('souls-scene renders ruins duel arena, parries on each keystroke, triggers 
     globalThis.cancelAnimationFrame = prevCancel;
   }
 });
+
+test('passive bigram telemetry tracks hits, misses, clamps pauses, and resets cleanly', () => {
+  // Basic within-word hits + no cross-word pair
+  const e1 = createEngine(['cat', 'dog'], 30);
+  e1.handleChar('c', 1000);
+  e1.handleChar('a', 1120);
+  e1.handleChar('t', 1270);
+  e1.handleSpace(1350);
+  e1.handleChar('d', 1500);
+  e1.handleChar('o', 9500); // 8000ms pause -> clamped to 2000ms
+  e1.handleChar('g', 9505); // 5ms -> clamped to 20ms
+  assert.deepEqual(e1.getPairStats(), {
+    ca: [1, 0, 120],
+    at: [1, 0, 150],
+    do: [1, 0, 2000],
+    og: [1, 0, 20],
+  });
+  assert.equal(e1.getPairStats().td, undefined, 'Space must not create cross-word pair');
+  assert.deepEqual(e1.getSubmission('run-1').pair_stats, e1.getPairStats());
+
+  // Uppercase lowercases cleanly; punctuation resets prevCorrectChar
+  const e2 = createEngine(['The', "it's"], 30);
+  e2.handleChar('T', 100);
+  e2.handleChar('h', 210);
+  e2.handleChar('e', 330);
+  e2.handleSpace(400);
+  e2.handleChar('i', 500);
+  e2.handleChar('t', 600);
+  e2.handleChar("'", 700);
+  e2.handleChar('s', 800);
+  assert.deepEqual(e2.getPairStats(), {
+    th: [1, 0, 110],
+    he: [1, 0, 120],
+    it: [1, 0, 100],
+  });
+  assert.equal(e2.getPairStats().ts, undefined, 'Punctuation must reset prevCorrectChar');
+
+  // Review Focus #4: typo records miss on expected pair & resets prevCorrectChar; backspace/deleteWord reset
+  const e3 = createEngine(['cat', 'bar'], 30);
+  e3.handleChar('c', 100);
+  e3.handleChar('x', 220); // miss on 'ca'
+  e3.handleChar('t', 320); // recovery keystroke must NOT record 'at' or 'xt'
+  e3.handleBackspace();
+  e3.handleBackspace();
+  e3.handleChar('a', 450); // after backspace prevCorrectChar is null -> no 'ca' hit
+  e3.handleChar('t', 550); // 'a' was correct so 'at' records hit
+  e3.handleDeleteWord();
+  e3.handleChar('c', 700);
+  assert.deepEqual(e3.getPairStats(), {
+    ca: [0, 1, 0],
+    at: [1, 0, 100],
+  });
+
+  // Souls-like instant fail on typo still captures the missed pair
+  const e4 = createEngine(['cat', 'dog'], 0, { infinite: true, soulsLike: true });
+  e4.handleChar('c', 100);
+  const res = e4.handleChar('x', 240);
+  assert.equal(res.finished, true);
+  assert.equal(res.failReason, 'typo');
+  assert.deepEqual(e4.getPairStats(), { ca: [0, 1, 0] });
+  assert.deepEqual(e4.getSubmission('souls-1').pair_stats, { ca: [0, 1, 0] });
+});

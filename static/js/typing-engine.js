@@ -151,6 +151,49 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
   let lastSampleSec = 0;
   let completedWpmChars = 0;
   let maxTrackChars = 0;
+  const pairStats = new Map();
+  let prevCorrectChar = null;
+  let prevCorrectMs = 0;
+
+  function lowerAsciiLetter(ch) {
+    if (!ch || ch.length !== 1) return null;
+    const code = ch.charCodeAt(0);
+    if (code >= 97 && code <= 122) return ch;
+    if (code >= 65 && code <= 90) return String.fromCharCode(code + 32);
+    return null;
+  }
+
+  function recordPairSample(expectedLower, isCorrect, nowMs) {
+    if (prevCorrectChar && expectedLower) {
+      const pair = prevCorrectChar + expectedLower;
+      let entry = pairStats.get(pair);
+      if (!entry) {
+        entry = [0, 0, 0];
+        pairStats.set(pair, entry);
+      }
+      if (isCorrect) {
+        const dt = Math.max(20, Math.min(2000, Math.round(nowMs - prevCorrectMs)));
+        entry[0] += 1;
+        entry[2] += dt;
+      } else {
+        entry[1] += 1;
+      }
+    }
+    if (isCorrect && expectedLower) {
+      prevCorrectChar = expectedLower;
+      prevCorrectMs = nowMs;
+    } else {
+      prevCorrectChar = null;
+    }
+  }
+
+  function getPairStats() {
+    const out = {};
+    for (const [k, v] of pairStats.entries()) {
+      if (v[0] > 0 || v[1] > 0) out[k] = [v[0], v[1], v[2]];
+    }
+    return out;
+  }
 
   function recordKeystroke(isCorrect) {
     if (isCorrect) keystrokes.correct += 1;
@@ -260,6 +303,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     status = 'running';
     startedAtMs = nowMs;
     lastActivityMs = nowMs;
+    prevCorrectChar = null;
     recordWpmPoint(nowMs);
     return true;
   }
@@ -291,6 +335,8 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       return { accepted: false, error: true };
     }
     const isCorrect = cur.length < target.length && ch === target[cur.length];
+    const expectedLower = cur.length < target.length ? lowerAsciiLetter(target[cur.length]) : null;
+    recordPairSample(expectedLower, isCorrect, nowMs);
     if (soulsLike && !isCorrect) {
       failReason = 'typo';
       elapsedMs = Math.max(0, Math.round(nowMs - startedAtMs));
@@ -333,6 +379,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     if (infinite && activeIndex + 1 >= words.length) {
       return { advanced: false, error: false, finished: false };
     }
+    prevCorrectChar = null;
 
     const exact = cur === words[activeIndex];
     if (soulsLike && !exact) {
@@ -380,6 +427,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
 
   function handleBackspace() {
     if (status !== 'running' || soulsLike) return { changed: false, steppedBack: false };
+    prevCorrectChar = null;
     const cur = typed[activeIndex];
     if (cur.length > 0) {
       typed[activeIndex] = cur.slice(0, -1);
@@ -400,6 +448,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
 
   function handleDeleteWord() {
     if (status !== 'running' || soulsLike) return { changed: false, steppedBack: false };
+    prevCorrectChar = null;
     if (typed[activeIndex].length > 0) {
       typed[activeIndex] = '';
       syncTrackProgress();
@@ -529,6 +578,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
       elapsed_ms: Math.round(elapsedMs),
       keystrokes: { ...keystrokes },
       dirty_words: dirtyList,
+      pair_stats: getPairStats(),
     };
   }
 
@@ -552,6 +602,7 @@ export function createEngine(initialWords, durationSecs, { infinite = false, str
     getActiveIndex: () => activeIndex,
     getWordCount: () => words.length,
     getCurrentWord: currentWord,
+    getPairStats,
     getSnapshot,
     getSubmission,
     getLocalResult,

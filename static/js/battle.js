@@ -522,6 +522,7 @@ export function createBattleController({ typingHost, onDurationLock, onCatChange
       current_word: sub.current_word,
       elapsed_ms: sub.elapsed_ms,
       keystrokes: sub.keystrokes,
+      pair_stats: sub.pair_stats || {},
     });
   }
 
