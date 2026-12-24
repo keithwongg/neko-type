@@ -16,6 +16,7 @@ import { fetchJson } from './http.js';
 import { createHouseController } from './house.js';
 import { createSpecialEventsController } from './special-events.js';
 import { createStatsController } from './stats.js';
+import { createTrainController, renderDrillResults } from './train.js';
 import { wireSyncControls } from './sync-ui.js';
 import { createStealthController, isStealthBlockedState, sanitizeStealthSkin, shouldShowStealthHint } from './stealth.js';
 
@@ -42,6 +43,12 @@ const soulsStageWrap = document.getElementById('souls-stage-wrap');
 const soloSubmodeBar = document.getElementById('solo-submode-bar');
 const soloSubmodeButtons = Array.from(document.querySelectorAll('[data-solo-submode]'));
 const soloTrainPanel = document.getElementById('solo-train-panel');
+const trainDrillBannerEl = document.getElementById('train-drill-banner');
+const trainDrillBadgeEl = document.getElementById('train-drill-badge');
+const trainDrillPairsEl = document.getElementById('train-drill-pairs');
+const trainBackBtn = document.getElementById('btn-train-back');
+const resultTrainPairsEl = document.getElementById('result-train-pairs');
+const trainBoardBtn = document.getElementById('btn-train-board');
 const journeyBackBtn = document.getElementById('btn-journey-back');
 const journeyMapPanel = document.getElementById('journey-map-panel');
 const journeyProgressBadge = document.getElementById('journey-progress-badge');
@@ -530,6 +537,19 @@ function isSoulsLikeRun() {
   return navMode === 'solo' && soloSubMode === 'souls';
 }
 
+function isTrainRun() {
+  return navMode === 'solo' && soloSubMode === 'train';
+}
+
+let lastTrainConfig = { mode: 'auto', pairs: [], words: 25 };
+
+function hideTrainChrome() {
+  soloTrainPanel.hidden = true;
+  if (trainDrillBannerEl) trainDrillBannerEl.hidden = true;
+  if (trainBoardBtn) trainBoardBtn.hidden = true;
+  renderDrillResults(resultTrainPairsEl, []);
+}
+
 let activeQuoteRanges = [];
 let extendingRunId = null;
 let extendCapReached = false;
@@ -942,7 +962,7 @@ function openJourneyMap() {
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
   soulsStageWrap.hidden = true;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
   quoteSourceLine.hidden = true;
@@ -977,7 +997,7 @@ async function startJourneyChapter(chapterId) {
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
   soulsStageWrap.hidden = true;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = false;
   journeyBackBtn.hidden = false;
@@ -1041,7 +1061,7 @@ async function loadQuoteRun(len = quoteLength) {
   quoteLengthNavEl.hidden = false;
   soloTrackWrap.hidden = true;
   soulsStageWrap.hidden = true;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -1124,8 +1144,8 @@ function startTickLoop() {
         liveWpm: snap.liveWpm,
         active: snap.status === 'running',
       });
-    } else if (isQuoteRun()) {
-      // Coffee-chat talking state is driven directly by keystrokes (coffeeScene.hit)
+    } else if (isQuoteRun() || isTrainRun()) {
+      // Coffee-chat talking is keystroke-driven; Train drills use a clean no-track layout.
     } else if (isSoulsLikeRun()) {
       const idleThreat = snap.idleMs >= 2500 ? Math.min(1, (snap.idleMs - 2500) / 2500) : 0;
       soulsScene.setIdleThreat(idleThreat);
@@ -1178,6 +1198,7 @@ async function finishSoloRun() {
   const inStory = isJourneyRun();
   const inQuote = isQuoteRun();
   const inSouls = isSoulsLikeRun() || Boolean(currentRun?.souls_like);
+  const inTrain = isTrainRun() || Boolean(currentRun?.train_mode);
   const inInfinite = isInfiniteRun();
   syncInfiniteControls();
   const storyChapter = inStory ? activeStoryChapter : null;
@@ -1193,7 +1214,7 @@ async function finishSoloRun() {
   const samples = finSnap.wpmSamples;
   const failReason = finSnap.failReason;
   const localFallback = engine.getLocalResult();
-  if (!inStory && !inQuote && !inInfinite && !inSouls) prefetchRun(durationSecs);
+  if (!inStory && !inQuote && !inInfinite && !inSouls && !inTrain) prefetchRun(durationSecs);
 
   const formatTotalDuration = (ms, floorSecs = false) => {
     const total = floorSecs ? Math.max(0, Math.floor(ms / 1000)) : Math.max(1, Math.round(ms / 1000));
@@ -1206,16 +1227,23 @@ async function finishSoloRun() {
       : `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  const showQuoteMeta = (q) => {
-    const hideLaps = inStory || inQuote || inSouls;
+  const showQuoteMeta = (q, pairSummary = []) => {
+    const hideLaps = inStory || inQuote || inSouls || inTrain;
     resLapsBox.hidden = hideLaps;
     resGridEl.classList.toggle('no-laps', hideLaps);
     if (resTimeBox && resTimeEl) {
-      resTimeBox.hidden = !(inInfinite || inSouls);
+      resTimeBox.hidden = !(inInfinite || inSouls || inTrain);
       if (inSouls) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms, true);
-      else if (inInfinite) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms);
+      else if (inInfinite || inTrain) resTimeEl.textContent = formatTotalDuration(sub.elapsed_ms);
     }
-    if (inSouls) {
+    if (trainDrillBannerEl) trainDrillBannerEl.hidden = true;
+    if (trainBoardBtn) trainBoardBtn.hidden = !inTrain;
+    renderDrillResults(resultTrainPairsEl, inTrain ? pairSummary : []);
+
+    if (inTrain) {
+      resQuoteSource.hidden = true;
+      nextTestBtn.textContent = 'drill again ↻';
+    } else if (inSouls) {
       resQuoteSource.hidden = true;
       nextTestBtn.textContent = 'try again ↻';
     } else if (inInfinite) {
@@ -1240,7 +1268,9 @@ async function finishSoloRun() {
     if (!res.ok) throw new Error(`status ${res.status}`);
     if (currentRun?.run_id !== runId) return;
     let shortNote = '';
-    if (inSouls) {
+    if (inTrain) {
+      shortNote = 'Train drill — base points only (excluded from leaderboards).';
+    } else if (inSouls) {
       const durText = formatTotalDuration(sub.elapsed_ms, true);
       const reason = failReason === 'idle' ? 'Ended by 5s idle stall' : 'Ended on first typo';
       if (canonical.counted_for_leaderboard === false) {
@@ -1255,7 +1285,7 @@ async function finishSoloRun() {
     }
     view.showResults(canonical, samples, shortNote);
     renderStoryResult(canonical.story || null, storyChapter);
-    showQuoteMeta(canonical.quote || quoteMeta);
+    showQuoteMeta(canonical.quote || quoteMeta, canonical.pair_summary || []);
     lastStealthDelta = canonical.points_awarded ?? canonical.points_preview ?? 0;
     lastStealthStory = canonical.story || null;
     lastStealthAcc = canonical.accuracy;
@@ -1267,7 +1297,7 @@ async function finishSoloRun() {
     if (currentRun?.run_id !== runId) return;
     view.showResults(localFallback, samples, 'Offline or session expired — showing local score.');
     renderStoryResult(null, storyChapter);
-    showQuoteMeta(quoteMeta);
+    showQuoteMeta(quoteMeta, []);
     lastStealthDelta = localFallback.points_preview ?? 0;
     lastStealthStory = null;
     lastStealthAcc = localFallback.accuracy;
@@ -1296,7 +1326,7 @@ async function loadSoulsLikeRun() {
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
   soulsStageWrap.hidden = false;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -1363,7 +1393,7 @@ async function loadSoloRun(dur = durationSecs) {
   soloTrackWrap.hidden = false;
   coffeeStageWrap.hidden = true;
   soulsStageWrap.hidden = true;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -1501,7 +1531,96 @@ const battle = createBattleController({
   },
 });
 
+const train = createTrainController({
+  container: soloTrainPanel,
+  onStartDrill: (cfg) => loadTrainDrill(cfg),
+});
+
+async function loadTrainDrill(cfg = lastTrainConfig) {
+  const safeCfg = {
+    mode: cfg?.mode === 'custom' && Array.isArray(cfg.pairs) && cfg.pairs.length > 0 ? 'custom' : 'auto',
+    pairs: Array.isArray(cfg?.pairs) ? [...cfg.pairs] : [],
+    words: cfg?.words === 50 ? 50 : 25,
+  };
+  lastTrainConfig = safeCfg;
+  const seq = ++soloRunReqSeq;
+  stopTickLoop();
+  track.stop();
+  journeyScene.stop();
+  coffeeScene.stop();
+  soulsScene.stop();
+  finishing = false;
+  resetStealthRunMeta();
+  activeStoryChapter = null;
+  activeQuoteMeta = null;
+  nextUnlockedChapterId = null;
+
+  durationNavEl.hidden = true;
+  quoteLengthNavEl.hidden = true;
+  soloTrackWrap.hidden = true;
+  coffeeStageWrap.hidden = true;
+  soulsStageWrap.hidden = true;
+  hideTrainChrome();
+  journeyMapPanel.hidden = true;
+  journeyTrackWrap.hidden = true;
+  journeyBackBtn.hidden = true;
+  quoteSourceLine.hidden = true;
+  resQuoteSource.hidden = true;
+  controlsRowEl.hidden = false;
+  restartBtn.textContent = '↻ new drill';
+  activeQuoteRanges = [];
+  extendingRunId = null;
+  extendCapReached = false;
+  syncInfiniteControls();
+  renderStoryResult(null, null);
+  view.showError('');
+  retryBtn.hidden = true;
+  view.showTypingView();
+  bongoCat.reset();
+
+  try {
+    const { res, data } = await fetchJson('/api/runs/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        train_mode: true,
+        train_pairs: safeCfg.mode === 'custom' ? safeCfg.pairs : [],
+        train_words: safeCfg.words,
+      }),
+    });
+    if (!res.ok) throw new Error(data.error || `start failed (${res.status})`);
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'train') return;
+    currentRun = data;
+    const pairs = Array.isArray(data.train_pairs) ? data.train_pairs : [];
+    if (trainDrillBannerEl) {
+      trainDrillBannerEl.hidden = false;
+      if (trainDrillBadgeEl) {
+        trainDrillBadgeEl.textContent = `${data.train_calibration ? 'CALIBRATION' : 'DRILL'} · ${data.words.length} WORDS`;
+      }
+      if (trainDrillPairsEl) {
+        trainDrillPairsEl.textContent = pairs.map((p) => p.toUpperCase()).join(' · ');
+      }
+    }
+    engine = createEngine(currentRun.words, 0, { infinite: false, streakBonus: false, soulsLike: false });
+    view.renderWords(currentRun.words);
+    const initSnap = engine.getSnapshot(performance.now());
+    view.updateHud(initSnap);
+    syncInfiniteControls(initSnap);
+    syncInputBuffer({ focus: true });
+    view.setFocused(true);
+    afterSoloRunLoaded();
+  } catch (err) {
+    if (seq !== soloRunReqSeq || navMode !== 'solo' || soloSubMode !== 'train') return;
+    engine = null;
+    if (trainDrillBannerEl) trainDrillBannerEl.hidden = true;
+    view.showError(err.message || 'Could not start training drill.');
+    retryBtn.hidden = false;
+    markStealthOffline();
+  }
+}
+
 function openTrainPanel() {
+  soloRunReqSeq += 1;
   stopTickLoop();
   track.stop();
   journeyScene.stop();
@@ -1526,6 +1645,7 @@ function openTrainPanel() {
   journeyBackBtn.hidden = true;
   quoteSourceLine.hidden = true;
   resQuoteSource.hidden = true;
+  hideTrainChrome();
   soloTrainPanel.hidden = false;
   document.getElementById('typing-section').hidden = true;
   document.getElementById('results-card').hidden = true;
@@ -1533,6 +1653,8 @@ function openTrainPanel() {
   view.showError('');
   retryBtn.hidden = true;
   inputEl.blur();
+  train.resetConfirmState();
+  train.open();
 }
 
 const leaderboard = createLeaderboardController();
@@ -1643,7 +1765,7 @@ function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {})
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
   soulsStageWrap.hidden = true;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -2475,7 +2597,7 @@ function openSoloHub() {
   soloTrackWrap.hidden = true;
   coffeeStageWrap.hidden = true;
   soulsStageWrap.hidden = true;
-  soloTrainPanel.hidden = true;
+  hideTrainChrome();
   journeyMapPanel.hidden = true;
   journeyTrackWrap.hidden = true;
   journeyBackBtn.hidden = true;
@@ -2669,6 +2791,8 @@ for (const btn of soloSubmodeButtons) {
 
 journeyBackBtn.addEventListener('click', () => openJourneyMap());
 journeyChaptersBtn.addEventListener('click', () => openJourneyMap());
+trainBackBtn?.addEventListener('click', () => openTrainPanel());
+trainBoardBtn?.addEventListener('click', () => openTrainPanel());
 nextChapterBtn.addEventListener('click', () => {
   if (nextUnlockedChapterId) startJourneyChapter(nextUnlockedChapterId);
 });
@@ -2677,6 +2801,7 @@ const reloadCurrentSolo = () => {
   if (isJourneyRun()) startJourneyChapter(activeStoryChapter.id);
   else if (isQuoteRun()) loadQuoteRun(quoteLength);
   else if (isSoulsLikeRun()) loadSoulsLikeRun();
+  else if (isTrainRun()) loadTrainDrill(lastTrainConfig);
   else loadSoloRun(durationSecs);
 };
 

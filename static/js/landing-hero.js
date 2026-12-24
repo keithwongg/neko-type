@@ -391,29 +391,38 @@ export function renderCardArt(canvas, kind, catId = 'mochi') {
   }
 
   if (kind === 'solo-train') {
-    // Twilight dojo with target dummy and cat swinging katana
-    ctx.fillStyle = '#241835'; ctx.fillRect(0, 0, CARD_W, 24);
-    ctx.fillStyle = '#47254a'; ctx.fillRect(0, 24, CARD_W, 14);
-    ctx.fillStyle = '#6e4530'; ctx.fillRect(0, 38, CARD_W, 26);
-    ctx.fillStyle = '#533221';
-    for (let y = 46; y < CARD_H; y += 8) ctx.fillRect(0, y, CARD_W, 1);
-    // Wooden shoji beams
-    ctx.fillStyle = '#2e1d26';
-    ctx.fillRect(16, 0, 4, 38); ctx.fillRect(140, 0, 4, 38); ctx.fillRect(0, 36, CARD_W, 2);
-    // Training dummy post + bullseye target
-    ctx.fillStyle = '#3b2417'; ctx.fillRect(114, 18, 10, 34); ctx.fillRect(102, 28, 34, 6);
-    ctx.fillStyle = '#d4a373'; ctx.fillRect(112, 12, 14, 12);
-    ctx.fillStyle = '#e85d5d'; ctx.fillRect(113, 15, 12, 3); // headband
-    ctx.fillStyle = '#fffaf2'; ctx.fillRect(114, 27, 10, 10);
-    ctx.fillStyle = '#e85d5d'; ctx.fillRect(116, 29, 6, 6);
-    ctx.fillStyle = '#ffe05c'; ctx.fillRect(118, 31, 2, 2);
-    // Cat lunging with katana + cyan parry spark
-    ctx.save(); ctx.translate(46, 24); ctx.scale(2, 2);
-    drawCat(ctx, { pose: 'sprint', frame: 0, cat, x: 0, y: 0, flipX: false });
+    // Cozy pixel typing dojo desk with glowing mastery heatmap keyboard & cat practicing
+    ctx.fillStyle = '#241c2c'; ctx.fillRect(0, 0, CARD_W, 38);
+    ctx.fillStyle = '#33263e'; ctx.fillRect(10, 6, CARD_W - 20, 28);
+    // Warm desk lamp & cone of golden glow
+    ctx.fillStyle = '#d98c3f'; ctx.fillRect(126, 6, 14, 6);
+    ctx.fillStyle = '#8b5a2b'; ctx.fillRect(132, 12, 3, 26);
+    ctx.fillStyle = 'rgba(255, 222, 130, 0.16)'; ctx.fillRect(108, 12, 40, 28);
+    // Warm wood desk surface
+    ctx.fillStyle = '#7c4f33'; ctx.fillRect(0, 38, CARD_W, 26);
+    ctx.fillStyle = '#996544'; ctx.fillRect(0, 38, CARD_W, 3);
+    ctx.fillStyle = '#623d26'; ctx.fillRect(0, 56, CARD_W, 8);
+    // Glowing mastery heatmap keyboard on desk (coral/amber/mint keys)
+    ctx.fillStyle = '#1f1826'; ctx.fillRect(72, 43, 66, 16);
+    ctx.fillStyle = '#34293d'; ctx.fillRect(74, 45, 62, 12);
+    const keyColors = ['#66c792', '#f2b84b', '#e86a6a', '#66c792', '#66c792', '#f2b84b', '#e86a6a', '#66c792', '#66c792'];
+    for (let row = 0; row < 2; row += 1) {
+      for (let col = 0; col < 9; col += 1) {
+        ctx.fillStyle = keyColors[(col + row * 3) % keyColors.length];
+        ctx.fillRect(76 + col * 6 + row * 2, 47 + row * 5, 4, 3);
+      }
+    }
+    // Mini mastery bar badge on wall
+    ctx.fillStyle = '#201828'; ctx.fillRect(76, 12, 42, 14);
+    ctx.fillStyle = '#e86a6a'; ctx.fillRect(80, 16, 10, 6);
+    ctx.fillStyle = '#f2b84b'; ctx.fillRect(92, 16, 10, 6);
+    ctx.fillStyle = '#66c792'; ctx.fillRect(104, 16, 10, 6);
+    // Player's cat perched eagerly at the desk
+    ctx.save(); ctx.translate(22, 22); ctx.scale(2, 2);
+    drawCat(ctx, { pose: 'run', frame: 0, cat, x: 0, y: 0, flipX: false });
     ctx.restore();
-    drawWeapon(ctx, 'katana', { x: 80, y: 36, angle: -0.45, aura: 'iai', animTime: 0.4 });
-    drawSparkle(ctx, 94, 30, '#7cf7ff', true);
-    drawSparkle(ctx, 100, 22, '#ffffff', false);
+    drawSparkle(ctx, 64, 32, '#ffd166', true);
+    drawSparkle(ctx, 118, 30, '#66c792', false);
     return;
   }
 

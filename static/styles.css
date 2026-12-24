@@ -4992,7 +4992,323 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
 .train-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+
+.train-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.train-kb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.train-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.train-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-soft);
+}
+
+.train-weak-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.train-empty-note {
+  font-size: 0.82rem;
+  color: var(--subtle);
+}
+
+.train-pair-chip {
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 90ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+button.train-pair-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--border);
+}
+
+.train-pair-chip.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.train-pair-chip.is-weak,
+.train-key.is-weak,
+.train-legend-item.is-weak {
+  background: #fde2e1;
+  border-color: #c84646;
+  color: #7d1d1d;
+}
+
+.train-pair-chip.is-watch,
+.train-key.is-watch,
+.train-legend-item.is-watch {
+  background: #fef1cf;
+  border-color: #b7791f;
+  color: #6b4308;
+}
+
+.train-pair-chip.is-strong,
+.train-key.is-strong,
+.train-legend-item.is-strong {
+  background: #dcf5e6;
+  border-color: #2f855a;
+  color: #164e32;
+}
+
+.train-pair-chip.is-untested,
+.train-key.is-untested,
+.train-legend-item.is-untested {
+  background: var(--bg);
+  border-color: var(--border-soft);
+  color: var(--subtle);
+}
+
+body.dark .train-pair-chip.is-weak,
+body.dark .train-key.is-weak,
+body.dark .train-legend-item.is-weak {
+  background: #4b1d20;
+  border-color: #e87a7a;
+  color: #ffd7d7;
+}
+
+body.dark .train-pair-chip.is-watch,
+body.dark .train-key.is-watch,
+body.dark .train-legend-item.is-watch {
+  background: #473615;
+  border-color: #e6b84c;
+  color: #ffefc2;
+}
+
+body.dark .train-pair-chip.is-strong,
+body.dark .train-key.is-strong,
+body.dark .train-legend-item.is-strong {
+  background: #173d2b;
+  border-color: #5cc48e;
+  color: #d2f9e3;
+}
+
+body.cb .train-pair-chip.is-weak,
+body.cb .train-key.is-weak,
+body.cb .train-legend-item.is-weak {
+  background: #fce0d4;
+  border-color: #c44a14;
+  color: #6e2304;
+}
+
+body.cb .train-pair-chip.is-watch,
+body.cb .train-key.is-watch,
+body.cb .train-legend-item.is-watch {
+  background: #fdf1c8;
+  border-color: #9e7300;
+  color: #543b00;
+}
+
+body.cb .train-pair-chip.is-strong,
+body.cb .train-key.is-strong,
+body.cb .train-legend-item.is-strong {
+  background: #d7ecfa;
+  border-color: #1668a8;
+  color: #0b3a63;
+}
+
+body.dark.cb .train-pair-chip.is-weak,
+body.dark.cb .train-key.is-weak,
+body.dark.cb .train-legend-item.is-weak {
+  background: #4f2210;
+  border-color: #f08354;
+  color: #ffe0d1;
+}
+
+body.dark.cb .train-pair-chip.is-strong,
+body.dark.cb .train-key.is-strong,
+body.dark.cb .train-legend-item.is-strong {
+  background: #12334f;
+  border-color: #62b6f0;
+  color: #d6effc;
+}
+
+.train-qwerty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 2px solid var(--border-soft);
+  background: var(--surface-2);
+}
+
+.train-qwerty-row {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+
+.train-qwerty-row-1 {
+  padding-left: 14px;
+}
+
+.train-qwerty-row-2 {
+  padding-left: 28px;
+}
+
+.train-key {
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 2px solid var(--border-soft);
+  box-shadow: 0 2px 0 var(--shadow);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 90ms ease, border-color 120ms ease;
+}
+
+.train-key:hover {
+  transform: translateY(-1px);
+  border-color: var(--border);
+}
+
+.train-key.is-active {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 1px;
+  transform: translateY(-1px);
+}
+
+.train-key-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--border-soft);
+  background: var(--bg);
+}
+
+.train-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.train-custom-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.train-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1.5px dashed var(--border-soft);
+}
+
+.train-reset-btn.is-armed {
+  color: var(--error);
+  border-color: var(--error);
+  font-weight: 800;
+}
+
+.train-drill-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+
+.train-drill-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.train-drill-pairs {
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.train-res-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--border-soft);
+}
+
+.train-res-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+@media (max-width: 560px) {
+  .train-qwerty {
+    padding: 8px 4px;
+  }
+  .train-qwerty-row {
+    gap: 3px;
+  }
+  .train-qwerty-row-1 {
+    padding-left: 8px;
+  }
+  .train-qwerty-row-2 {
+    padding-left: 16px;
+  }
+  .train-key {
+    width: 28px;
+    height: 32px;
+    font-size: 0.72rem;
+  }
 }
 
 /* Events: dismissible top & landing banners, leaderboard winner panel, race-loss modal */

@@ -1213,6 +1213,14 @@
       <button id="retry-btn" type="button" class="btn-secondary" hidden>Retry</button>
     </div>
 
+    <div id="train-drill-banner" class="train-drill-banner" hidden>
+      <div class="train-drill-meta">
+        <span id="train-drill-badge" class="room-badge">DRILL · 25 WORDS</span>
+        <span id="train-drill-pairs" class="train-drill-pairs"></span>
+      </div>
+      <button id="btn-train-back" type="button" class="btn-ghost btn-sm">← mastery</button>
+    </div>
+
     <!-- Cozy Milk-Tea Typing Notebook Card -->
     <section id="typing-section" class="typing-card" hidden>
       <div class="hud-row">
@@ -1313,9 +1321,12 @@
         </div>
       </div>
 
+      <div id="result-train-pairs" class="train-res-pairs" hidden></div>
+
       <p id="res-note" class="results-note" hidden></p>
 
       <div class="results-actions">
+        <button id="btn-train-board" type="button" class="btn-secondary" hidden>← mastery board</button>
         <button id="journey-chapters-btn" type="button" class="btn-secondary" hidden>all chapters</button>
         <button id="next-test-btn" type="button" class="btn-primary">next test ↻</button>
         <button id="next-chapter-btn" type="button" class="btn-primary" hidden>next chapter →</button>
