@@ -11,7 +11,6 @@ const BOT_NAMES: [&str; 6] = [
     "KuroBot",
     "PuddingBot",
 ];
-pub const BOT_HESITATION_FACTOR: f64 = 0.913;
 
 #[derive(Clone, Debug)]
 pub struct BotState {
@@ -117,33 +116,12 @@ pub fn new_duel_bot_state<R: Rng + ?Sized>(rng: &mut R) -> BotState {
     }
 }
 
-pub fn new_practice_bot_state<R: Rng + ?Sized>(target_wpm: u32, rng: &mut R) -> BotState {
-    BotState {
-        base_wpm: f64::from(target_wpm) / BOT_HESITATION_FACTOR,
-        accuracy: roll_duel_accuracy(rng),
-        phase: rng.gen_range(0.0..std::f64::consts::TAU),
-        freq: rng.gen_range(0.5..=0.9),
-        pause_phase: rng.gen_range(0.0..std::f64::consts::TAU),
-        chars_f64: 0.0,
-    }
-}
-
 pub fn reset_duel_bot_round<R: Rng + ?Sized>(bot: &mut BotState, rng: &mut R) {
     bot.accuracy = roll_duel_accuracy(rng);
     bot.phase = rng.gen_range(0.0..std::f64::consts::TAU);
     bot.freq = rng.gen_range(0.5..=0.9);
     bot.pause_phase = rng.gen_range(0.0..std::f64::consts::TAU);
     bot.chars_f64 = 0.0;
-}
-
-pub fn duel_bot_parry_chance(bot: &BotState) -> u8 {
-    if bot.base_wpm <= 70.0 {
-        40
-    } else if bot.base_wpm <= 90.0 {
-        60
-    } else {
-        80
-    }
 }
 
 pub fn finalize_bot_score_with_elapsed(bot: &BotState, elapsed_secs: f64) -> BotFinalScore {
@@ -211,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn randomizes_three_tiers_preserves_duel_speed_and_scales_practice_dummy() {
+    fn randomizes_three_tiers_and_preserves_duel_speed() {
         let mut rng = StdRng::seed_from_u64(19);
         let (mut easy, mut med, mut hard) = (0usize, 0usize, 0usize);
         for _ in 0..300 {
@@ -219,13 +197,10 @@ mod tests {
             assert!((50.0..=110.0).contains(&b.base_wpm));
             if b.base_wpm <= 70.0 {
                 easy += 1;
-                assert_eq!(duel_bot_parry_chance(&b), 40);
             } else if b.base_wpm <= 90.0 {
                 med += 1;
-                assert_eq!(duel_bot_parry_chance(&b), 60);
             } else {
                 hard += 1;
-                assert_eq!(duel_bot_parry_chance(&b), 80);
             }
         }
         assert!(easy >= 50 && med >= 50 && hard >= 50);
@@ -237,15 +212,5 @@ mod tests {
         reset_duel_bot_round(&mut duel, &mut rng);
         assert_eq!(duel.base_wpm, orig);
         assert_eq!(duel.chars_f64, 0.0);
-
-        let mut dummy = new_practice_bot_state(80, &mut rng);
-        assert!((dummy.base_wpm - 80.0 / BOT_HESITATION_FACTOR).abs() < 0.01);
-        let mut t = 0.0;
-        for _ in 0..400 {
-            t += 0.15;
-            step_bot(&mut dummy, t, 0.15, 5000);
-        }
-        let s = finalize_bot_score(&dummy, 60);
-        assert!((66..=94).contains(&s.net_wpm));
     }
 }

@@ -13,10 +13,7 @@ use tokio::sync::broadcast;
 
 use crate::bots::{self, BotState};
 use crate::db::{self, Db, SYNC_ALPHABET};
-use crate::duel::{
-    can_attempt_parry, pick_duel_winner, resolve_exchange, AttackKind, FighterState, Weapon,
-    DUEL_MAX_HP, KATANA_MAX_PARRIES,
-};
+use crate::duel::{resolve_exchange, AttackKind, FighterState, DUEL_MAX_HP};
 use crate::profile;
 use crate::quotes::{self, QuoteDef};
 use crate::runs::{self, FinishRunRequest, Keystrokes};
@@ -30,22 +27,14 @@ const PRIVATE_MAX_BOTS: usize = 3;
 const DUEL_ROUND_SECS: u16 = 10;
 const DUEL_INTERMISSION_MS: u64 = 2_400;
 const DUEL_NEXT_COUNTDOWN_SECS: u64 = 2;
-const PARRY_QTE_DELAY_MIN_MS: u64 = 600;
-const PARRY_QTE_DELAY_MAX_MS: u64 = 1_200;
-const PARRY_QTE_WINDOW_MS: u64 = 300;
-const PARRY_QTE_STRAY_GRACE_MS: u64 = 250;
-const PARRY_QTE_TAIL_GRACE_MS: u64 = 100;
-const PRACTICE_MIN_WPM: u32 = 20;
-const PRACTICE_MAX_WPM: u32 = 160;
 const PING_COOLDOWN_SECS: u64 = 5;
-// ponytail: sized for a 256mb VM; raise when upgrading RAM (and move DummyBot practice client-side if solo practice crowds it)
+// ponytail: sized for a 256mb VM; raise when upgrading RAM
 const MAX_ACTIVE_ROOMS: usize = 500;
 const MAX_WS_CONNECTIONS: usize = 1_200;
 const MAX_WS_PER_IP: usize = 15;
 const MAX_WS_MSGS_PER_SEC: u32 = 30;
 const CREATE_PRIVATE_MAX_PER_MIN: usize = 5;
 const JOIN_PRIVATE_MAX_PER_MIN: usize = 30;
-const START_PRACTICE_MAX_PER_MIN: usize = 15;
 const JOIN_PUBLIC_MAX_PER_MIN: usize = 20;
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SUBMIT_ELAPSED_GRACE_MS: u64 = 2_500;
@@ -61,16 +50,6 @@ struct DuelRoundScore {
     accuracy: f64,
     points_preview: u32,
     clean_chars: bool,
-    finished_prompt: bool,
-}
-
-#[derive(Clone, Debug)]
-struct PendingDuelExchange {
-    active_indices: Vec<usize>,
-    scores: Vec<DuelRoundScore>,
-    f0: Option<FighterState>,
-    f1: Option<FighterState>,
-    defender_slot: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -92,13 +71,6 @@ enum Phase {
         started_at: Instant,
         race_started_at: Instant,
     },
-    DuelParryQte {
-        started_at: Instant,
-        delay_ms: u64,
-        window_ms: u64,
-        defender_id: String,
-        pending: PendingDuelExchange,
-    },
     DuelIntermission {
         started_at: Instant,
         ko: bool,
@@ -114,7 +86,7 @@ impl Phase {
             Phase::Waiting { .. } => "waiting",
             Phase::Countdown { .. } => "countdown",
             Phase::Racing { .. } | Phase::Collecting { .. } => "racing",
-            Phase::DuelParryQte { .. } | Phase::DuelIntermission { .. } => "duel_intermission",
+            Phase::DuelIntermission { .. } => "duel_intermission",
             Phase::Finished { .. } => "finished",
         }
     }
@@ -128,7 +100,6 @@ struct SubmittedScore {
     laps: f64,
     points_preview: u32,
     clean_chars: bool,
-    finished_prompt: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -142,11 +113,6 @@ struct Racer {
     badge_id: Option<String>,
     is_bot: bool,
     connected: bool,
-    weapon: Weapon,
-    iai_armed: bool,
-    parries_left: u8,
-    hammer_streak: u8,
-    marked: bool,
     ready: bool,
     spectating: bool,
     temp_bot: bool,
@@ -168,7 +134,6 @@ struct Racer {
 struct RoomInner {
     code: String,
     is_public: bool,
-    practice_dummy_wpm: Option<u32>,
     duration_secs: u16,
     race_style: String,
     phase: Phase,
@@ -218,7 +183,6 @@ pub struct RoomHub {
     active_ws_per_ip: Mutex<HashMap<String, usize>>,
     create_private_limiter: profile::LinkRateLimiter,
     join_private_limiter: profile::LinkRateLimiter,
-    practice_limiter: profile::LinkRateLimiter,
     public_join_limiter: profile::LinkRateLimiter,
     public_wait_secs: u64,
     countdown_secs: u64,
@@ -293,8 +257,6 @@ enum ClientMsg {
         cat_id: String,
         #[serde(default)]
         race_style: Option<String>,
-        #[serde(default)]
-        weapon: Option<String>,
     },
     CreatePrivate {
         duration_secs: u16,
@@ -302,22 +264,11 @@ enum ClientMsg {
         cat_id: String,
         #[serde(default)]
         race_style: Option<String>,
-        #[serde(default)]
-        weapon: Option<String>,
     },
     JoinPrivate {
         code: String,
         name: String,
         cat_id: String,
-        #[serde(default)]
-        weapon: Option<String>,
-    },
-    StartPractice {
-        name: String,
-        cat_id: String,
-        #[serde(default)]
-        weapon: Option<String>,
-        dummy_wpm: u32,
     },
     UpdateProfile {
         name: String,
@@ -325,9 +276,6 @@ enum ClientMsg {
     },
     SetStyle {
         race_style: String,
-    },
-    SetWeapon {
-        weapon: String,
     },
     SetReady {
         ready: bool,
@@ -348,9 +296,6 @@ enum ClientMsg {
         elapsed_ms: u64,
         keystrokes: Keystrokes,
     },
-    ParryPress {
-        round: u32,
-    },
     Leave,
 }
 
@@ -363,11 +308,6 @@ struct RacerSummary {
     necklace_id: Option<String>,
     badge_id: Option<String>,
     is_bot: bool,
-    weapon: Weapon,
-    iai_armed: bool,
-    parries_left: u8,
-    hammer_streak: u8,
-    marked: bool,
     ready: bool,
     spectating: bool,
     chars: u32,
@@ -389,11 +329,6 @@ pub struct DuelFighterResult {
     pub id: String,
     pub name: String,
     pub cat_id: String,
-    pub weapon: Weapon,
-    pub iai_armed: bool,
-    pub parries_left: u8,
-    pub hammer_streak: u8,
-    pub marked: bool,
     pub hp: u8,
     pub max_hp: u8,
     pub net_wpm: u32,
@@ -431,8 +366,6 @@ enum ServerMsg {
     RoomState {
         code: String,
         is_public: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        is_practice: bool,
         duration_secs: u16,
         race_style: String,
         phase: &'static str,
@@ -450,14 +383,6 @@ enum ServerMsg {
         racers: Vec<TickRacer>,
     },
     RaceEnding,
-    DuelParryQte {
-        round: u32,
-        attacker_id: String,
-        defender_id: String,
-        attacker_weapon: Weapon,
-        delay_ms: u64,
-        window_ms: u64,
-    },
     DuelRoundResult {
         round: u32,
         winner_id: Option<String>,
@@ -466,13 +391,6 @@ enum ServerMsg {
         crit: bool,
         ko: bool,
         attack_kind: AttackKind,
-        attacker_weapon: Option<Weapon>,
-        defender_weapon: Option<Weapon>,
-        parried: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        parry_missed: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        marked_hit: bool,
         fighters: Vec<DuelFighterResult>,
     },
     ReadyPing {
@@ -559,11 +477,6 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
             necklace_id: r.necklace_id.clone(),
             badge_id: r.badge_id.clone(),
             is_bot: r.is_bot,
-            weapon: r.weapon,
-            iai_armed: r.iai_armed,
-            parries_left: r.parries_left,
-            hammer_streak: r.hammer_streak,
-            marked: r.marked,
             ready: r.ready,
             spectating: r.spectating,
             chars: r.chars,
@@ -577,7 +490,6 @@ fn room_state_json(inner: &RoomInner, now: Instant) -> String {
     to_json(&ServerMsg::RoomState {
         code: inner.code.clone(),
         is_public: inner.is_public,
-        is_practice: inner.practice_dummy_wpm.is_some(),
         duration_secs: inner.duration_secs,
         race_style: inner.race_style.clone(),
         phase: inner.phase.as_str(),
@@ -604,10 +516,6 @@ fn start_countdown_locked(
             inner.round = 1;
             for r in inner.racers.iter_mut() {
                 r.hp = DUEL_MAX_HP;
-                r.iai_armed = false;
-                r.parries_left = KATANA_MAX_PARRIES;
-                r.hammer_streak = 0;
-                r.marked = false;
                 r.rounds_won = 0;
                 r.total_damage = 0;
                 r.best_round_wpm = 0;
@@ -626,16 +534,13 @@ fn start_countdown_locked(
         inner.words = batch;
         inner.last_results = None;
 
-        let practice_wpm = inner.practice_dummy_wpm;
         let is_first_round = inner.round == 1;
         for r in inner.racers.iter_mut() {
             r.chars = 0;
             r.wpm = 0;
             r.submitted = None;
             if r.is_bot && !r.spectating {
-                if let Some(target_wpm) = practice_wpm {
-                    r.bot = Some(bots::new_practice_bot_state(target_wpm, &mut rng));
-                } else if is_first_round || r.bot.is_none() {
+                if is_first_round || r.bot.is_none() {
                     r.bot = Some(bots::new_duel_bot_state(&mut rng));
                 } else if let Some(ref mut bot) = r.bot {
                     bots::reset_duel_bot_round(bot, &mut rng);
@@ -686,11 +591,6 @@ fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
     } else {
         bots::new_bot_state(&mut rng)
     };
-    let weapon = if inner.is_duel() {
-        Weapon::random(&mut rng)
-    } else {
-        Weapon::Sword
-    };
     inner.racers.push(Racer {
         id,
         player_id: None,
@@ -701,11 +601,6 @@ fn spawn_bot_locked(inner: &mut RoomInner, temp_bot: bool) {
         badge_id: None,
         is_bot: true,
         connected: true,
-        weapon,
-        iai_armed: false,
-        parries_left: KATANA_MAX_PARRIES,
-        hammer_streak: 0,
-        marked: false,
         ready: true,
         spectating: false,
         temp_bot,
@@ -925,21 +820,17 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 accuracy: sub.accuracy,
                 points_preview: sub.points_preview,
                 clean_chars: sub.clean_chars,
-                finished_prompt: sub.finished_prompt,
             }
         } else if let Some(ref bot) = r.bot {
             let s = bots::finalize_bot_score_with_elapsed(
                 bot,
                 round_elapsed_secs.min(f64::from(dur_secs)),
             );
-            let cap = inner.max_chars;
-            let finished = cap > 0 && usize::try_from(r.chars).unwrap_or(0) >= cap;
             DuelRoundScore {
                 wpm: s.net_wpm,
                 accuracy: s.accuracy,
                 points_preview: s.points_preview,
                 clean_chars: s.accuracy >= 100.0,
-                finished_prompt: finished,
             }
         } else {
             // Unsubmitted human racers cannot win duel rounds off forged Progress ticks
@@ -948,130 +839,10 @@ fn resolve_duel_round_locked(inner: &mut RoomInner, now: Instant, round_elapsed_
                 accuracy: 0.0,
                 points_preview: 0,
                 clean_chars: false,
-                finished_prompt: false,
             }
         };
         scores.push(score);
     }
-
-    let (mut f0, mut f1) = if active_indices.len() >= 2 {
-        let i0 = active_indices[0];
-        let i1 = active_indices[1];
-        (
-            Some(FighterState {
-                weapon: inner.racers[i0].weapon,
-                hp: inner.racers[i0].hp,
-                iai_armed: inner.racers[i0].iai_armed,
-                parries_left: inner.racers[i0].parries_left,
-                hammer_streak: inner.racers[i0].hammer_streak,
-                marked: inner.racers[i0].marked,
-                wpm: scores[0].wpm,
-                accuracy: scores[0].accuracy,
-                clean_chars: scores[0].clean_chars,
-                finished_prompt: scores[0].finished_prompt,
-                parry_success: false,
-            }),
-            Some(FighterState {
-                weapon: inner.racers[i1].weapon,
-                hp: inner.racers[i1].hp,
-                iai_armed: inner.racers[i1].iai_armed,
-                parries_left: inner.racers[i1].parries_left,
-                hammer_streak: inner.racers[i1].hammer_streak,
-                marked: inner.racers[i1].marked,
-                wpm: scores[1].wpm,
-                accuracy: scores[1].accuracy,
-                clean_chars: scores[1].clean_chars,
-                finished_prompt: scores[1].finished_prompt,
-                parry_success: false,
-            }),
-        )
-    } else {
-        (None, None)
-    };
-
-    if let (Some(ref mut a), Some(ref mut b)) = (&mut f0, &mut f1) {
-        if let Some((wi, li)) = pick_duel_winner(a, b) {
-            let eligible = if wi == 0 {
-                can_attempt_parry(a, b)
-            } else {
-                can_attempt_parry(b, a)
-            };
-            if eligible {
-                let ai = active_indices[wi];
-                let di = active_indices[li];
-                let mut rng = rand::thread_rng();
-                if inner.racers[di].is_bot {
-                    let chance = inner.racers[di]
-                        .bot
-                        .as_ref()
-                        .map(bots::duel_bot_parry_chance)
-                        .unwrap_or(50);
-                    let ok = rng.gen_range(0..100) < chance;
-                    if li == 0 {
-                        a.parry_success = ok;
-                    } else {
-                        b.parry_success = ok;
-                    }
-                } else {
-                    let delay_ms = rng.gen_range(PARRY_QTE_DELAY_MIN_MS..=PARRY_QTE_DELAY_MAX_MS);
-                    let attacker_id = inner.racers[ai].id.clone();
-                    let defender_id = inner.racers[di].id.clone();
-                    let attacker_weapon = inner.racers[ai].weapon;
-                    let round = inner.round;
-                    let pending = PendingDuelExchange {
-                        active_indices,
-                        scores,
-                        f0,
-                        f1,
-                        defender_slot: li,
-                    };
-                    inner.phase = Phase::DuelParryQte {
-                        started_at: now,
-                        delay_ms,
-                        window_ms: PARRY_QTE_WINDOW_MS,
-                        defender_id: defender_id.clone(),
-                        pending,
-                    };
-                    return to_json(&ServerMsg::DuelParryQte {
-                        round,
-                        attacker_id,
-                        defender_id,
-                        attacker_weapon,
-                        delay_ms,
-                        window_ms: PARRY_QTE_WINDOW_MS,
-                    });
-                }
-            }
-        }
-    }
-
-    finish_duel_round_locked(
-        inner,
-        now,
-        PendingDuelExchange {
-            active_indices,
-            scores,
-            f0,
-            f1,
-            defender_slot: 0,
-        },
-        false,
-    )
-}
-
-fn finish_duel_round_locked(
-    inner: &mut RoomInner,
-    now: Instant,
-    pending: PendingDuelExchange,
-    parry_missed: bool,
-) -> String {
-    let PendingDuelExchange {
-        active_indices,
-        scores,
-        f0,
-        f1,
-        ..
-    } = pending;
 
     for (&idx, sc) in active_indices.iter().zip(scores.iter()) {
         let r = &mut inner.racers[idx];
@@ -1087,39 +858,36 @@ fn finish_duel_round_locked(
     let mut damage: u8 = 0;
     let mut crit = false;
     let mut attack_kind = AttackKind::Clash;
-    let mut attacker_weapon: Option<Weapon> = None;
-    let mut defender_weapon: Option<Weapon> = None;
-    let mut parried = false;
-    let mut marked_hit = false;
 
-    if let (Some(ref a), Some(ref b)) = (f0, f1) {
-        let out = resolve_exchange(a, b);
+    if active_indices.len() >= 2 {
+        let i0 = active_indices[0];
+        let i1 = active_indices[1];
+        let f0 = FighterState {
+            hp: inner.racers[i0].hp,
+            wpm: scores[0].wpm,
+            accuracy: scores[0].accuracy,
+            clean_chars: scores[0].clean_chars,
+        };
+        let f1 = FighterState {
+            hp: inner.racers[i1].hp,
+            wpm: scores[1].wpm,
+            accuracy: scores[1].accuracy,
+            clean_chars: scores[1].clean_chars,
+        };
+        let out = resolve_exchange(&f0, &f1);
         attack_kind = out.attack_kind;
         damage = out.damage;
         crit = out.crit;
-        parried = out.parried;
-        marked_hit = out.marked_hit;
-
         for (slot, fo) in out.fighters.iter().enumerate() {
-            let r = &mut inner.racers[active_indices[slot]];
-            r.hp = fo.hp;
-            r.iai_armed = fo.iai_armed;
-            r.parries_left = fo.parries_left;
-            r.hammer_streak = fo.hammer_streak;
-            r.marked = fo.marked;
+            inner.racers[active_indices[slot]].hp = fo.hp;
         }
-
         if let (Some(wi), Some(li)) = (out.winner_idx, out.loser_idx) {
             let ai = active_indices[wi];
             let di = active_indices[li];
-            attacker_weapon = Some(inner.racers[ai].weapon);
-            defender_weapon = Some(inner.racers[di].weapon);
             winner_id = Some(inner.racers[ai].id.clone());
             loser_id = Some(inner.racers[di].id.clone());
-            if !out.parried {
-                inner.racers[ai].rounds_won += 1;
-                inner.racers[ai].total_damage += u32::from(out.damage);
-            }
+            inner.racers[ai].rounds_won += 1;
+            inner.racers[ai].total_damage += u32::from(out.damage);
         }
     }
 
@@ -1133,11 +901,6 @@ fn finish_duel_round_locked(
                 id: r.id.clone(),
                 name: r.name.clone(),
                 cat_id: r.cat_id.clone(),
-                weapon: r.weapon,
-                iai_armed: r.iai_armed,
-                parries_left: r.parries_left,
-                hammer_streak: r.hammer_streak,
-                marked: r.marked,
                 hp: r.hp,
                 max_hp: DUEL_MAX_HP,
                 net_wpm: sc.wpm,
@@ -1155,11 +918,6 @@ fn finish_duel_round_locked(
         crit,
         ko,
         attack_kind,
-        attacker_weapon,
-        defender_weapon,
-        parried,
-        parry_missed,
-        marked_hit,
         fighters,
     })
 }
@@ -1208,17 +966,14 @@ fn finalize_duel_match_plan(inner: &mut RoomInner, now: Instant) -> PendingFinal
             .then_with(|| b.net_wpm.cmp(&a.net_wpm))
     });
 
-    let is_practice = inner.practice_dummy_wpm.is_some();
     let today_days = db::utc_days_now();
     let mut rewards = Vec::new();
     for (idx, s) in standings.iter_mut().enumerate() {
         s.rank = idx + 1;
-        if !is_practice {
-            if s.rank == 1 && s.hp > 0 {
-                s.points_preview = s.points_preview.saturating_add(30);
-            } else if s.rounds_won > 0 {
-                s.points_preview = s.points_preview.saturating_add(10);
-            }
+        if s.rank == 1 && s.hp > 0 {
+            s.points_preview = s.points_preview.saturating_add(30);
+        } else if s.rounds_won > 0 {
+            s.points_preview = s.points_preview.saturating_add(10);
         }
         if !s.is_bot && s.net_wpm > 0 {
             if let Some(racer) = inner.racers.iter().find(|r| r.id == s.id) {
@@ -1228,8 +983,8 @@ fn finalize_duel_match_plan(inner: &mut RoomInner, now: Instant) -> PendingFinal
                         db::BattleRewardInput {
                             player_id: pid.clone(),
                             base_points: s.points_preview,
-                            source: if is_practice { "solo" } else { "battle" },
-                            mode: Some(if is_practice { "train" } else { "duel" }),
+                            source: "battle",
+                            mode: Some("duel"),
                             duration_secs: 0,
                             net_wpm: s.net_wpm,
                             raw_wpm: s.raw_wpm.max(s.net_wpm),
@@ -1320,30 +1075,6 @@ impl Room {
         };
 
         let connected_humans = inner.racers.iter().filter(|r| !r.is_bot && r.connected).count();
-
-        if let Phase::DuelParryQte {
-            started_at,
-            delay_ms,
-            window_ms,
-            ..
-        } = inner.phase
-        {
-            if connected_humans == 0 {
-                action.prune_room = true;
-                return action;
-            }
-            let elapsed_ms = now.saturating_duration_since(started_at).as_millis() as u64;
-            if elapsed_ms > delay_ms + window_ms + PARRY_QTE_TAIL_GRACE_MS {
-                if let Phase::DuelParryQte { pending, .. } =
-                    std::mem::replace(&mut inner.phase, Phase::Finished { empty_since: None })
-                {
-                    action
-                        .broadcasts
-                        .push(finish_duel_round_locked(&mut inner, now, pending, true));
-                }
-            }
-            return action;
-        }
 
         match inner.phase.clone() {
             Phase::Waiting {
@@ -1443,7 +1174,6 @@ impl Room {
                                     laps: s.laps,
                                     points_preview: s.points_preview,
                                     clean_chars: s.accuracy >= 100.0,
-                                    finished_prompt: true,
                                 });
                             }
                         }
@@ -1511,7 +1241,6 @@ impl Room {
                     }
                 }
             }
-            Phase::DuelParryQte { .. } => unreachable!("handled before phase clone"),
             Phase::DuelIntermission { started_at, ko } => {
                 if connected_humans == 0 {
                     action.prune_room = true;
@@ -1578,10 +1307,6 @@ impl RoomHub {
                 Duration::from_secs(60),
                 JOIN_PRIVATE_MAX_PER_MIN,
             ),
-            practice_limiter: profile::LinkRateLimiter::with_limits(
-                Duration::from_secs(60),
-                START_PRACTICE_MAX_PER_MIN,
-            ),
             public_join_limiter: profile::LinkRateLimiter::with_limits(
                 Duration::from_secs(60),
                 JOIN_PUBLIC_MAX_PER_MIN,
@@ -1632,10 +1357,6 @@ impl RoomHub {
         self.join_private_limiter.check_and_record(ip, now)
     }
 
-    fn allow_start_practice(&self, ip: &str, now: Instant) -> bool {
-        self.practice_limiter.check_and_record(ip, now)
-    }
-
     fn allow_join_public(&self, ip: &str, now: Instant) -> bool {
         self.public_join_limiter.check_and_record(ip, now)
     }
@@ -1669,7 +1390,7 @@ impl RoomHub {
         };
         let Some(room) = room else { return false };
         let inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-        !inner.is_public && inner.practice_dummy_wpm.is_none()
+        !inner.is_public
     }
 
     fn room_has_no_connected_humans(room: &Room) -> bool {
@@ -1739,7 +1460,6 @@ impl RoomHub {
             inner: Mutex::new(RoomInner {
                 code: code.clone(),
                 is_public,
-                practice_dummy_wpm: None,
                 duration_secs,
                 race_style: race_style.clone(),
                 phase: Phase::Waiting {
@@ -1776,11 +1496,10 @@ impl RoomHub {
         name: &str,
         cat_id: &str,
         race_style: Option<&str>,
-        weapon: Option<&str>,
         spawn_ticker: bool,
     ) -> JoinResult {
         let resolved = self.resolve_human_cat(player_id.as_deref(), cat_id);
-        self.join_public_with_cat(duration_secs, player_id, name, resolved, race_style, weapon, spawn_ticker)
+        self.join_public_with_cat(duration_secs, player_id, name, resolved, race_style, spawn_ticker)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1791,7 +1510,6 @@ impl RoomHub {
         name: &str,
         (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
         race_style: Option<&str>,
-        weapon: Option<&str>,
         spawn_ticker: bool,
     ) -> JoinResult {
         let style = sanitize_style(race_style);
@@ -1828,7 +1546,6 @@ impl RoomHub {
                     hat_id,
                     necklace_id,
                     badge_id,
-                    Weapon::from_opt(weapon),
                     true,
                 );
                 let full = inner.racers.len() >= cap;
@@ -1880,7 +1597,6 @@ impl RoomHub {
                 hat_id,
                 necklace_id,
                 badge_id,
-                Weapon::from_opt(weapon),
                 true,
             );
             let msg = room_state_json(&inner, now);
@@ -1906,11 +1622,10 @@ impl RoomHub {
         name: &str,
         cat_id: &str,
         race_style: Option<&str>,
-        weapon: Option<&str>,
         spawn_ticker: bool,
     ) -> JoinResult {
         let resolved = self.resolve_human_cat(player_id.as_deref(), cat_id);
-        self.create_private_with_cat(duration_secs, player_id, name, resolved, race_style, weapon, spawn_ticker)
+        self.create_private_with_cat(duration_secs, player_id, name, resolved, race_style, spawn_ticker)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1921,7 +1636,6 @@ impl RoomHub {
         name: &str,
         (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
         race_style: Option<&str>,
-        weapon: Option<&str>,
         spawn_ticker: bool,
     ) -> JoinResult {
         let style = sanitize_style(race_style);
@@ -1949,83 +1663,10 @@ impl RoomHub {
                 hat_id,
                 necklace_id,
                 badge_id,
-                Weapon::from_opt(weapon),
                 true,
             );
             inner.host_id = Some(id.clone());
             let msg = room_state_json(&inner, now);
-            (id, msg)
-        };
-        if spawn_ticker {
-            self.spawn_ticker(code, Arc::clone(&room));
-        }
-        Ok((
-            room,
-            racer_id.clone(),
-            rx,
-            vec![to_json(&ServerMsg::Welcome { you_id: racer_id }), state_msg],
-        ))
-    }
-
-    #[cfg(test)]
-    pub fn start_practice(
-        self: &Arc<Self>,
-        player_id: Option<String>,
-        name: &str,
-        cat_id: &str,
-        weapon: Option<&str>,
-        dummy_wpm: u32,
-        spawn_ticker: bool,
-    ) -> JoinResult {
-        let resolved = self.resolve_human_cat(player_id.as_deref(), cat_id);
-        self.start_practice_with_cat(player_id, name, resolved, weapon, dummy_wpm, spawn_ticker)
-    }
-
-    fn start_practice_with_cat(
-        self: &Arc<Self>,
-        player_id: Option<String>,
-        name: &str,
-        (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
-        weapon: Option<&str>,
-        dummy_wpm: u32,
-        spawn_ticker: bool,
-    ) -> JoinResult {
-        let clamped_wpm = dummy_wpm.clamp(PRACTICE_MIN_WPM, PRACTICE_MAX_WPM);
-        let now = Instant::now();
-        let (code, room) = {
-            let mut hub = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            self.create_room_locked(&mut hub, false, DUEL_ROUND_SECS, "duel".to_string(), now)?
-        };
-        let rx = room.tx.subscribe();
-        let (racer_id, state_msg) = {
-            let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.practice_dummy_wpm = Some(clamped_wpm);
-            let id = add_human_locked(
-                &mut inner,
-                player_id,
-                name,
-                &safe_cat,
-                hat_id,
-                necklace_id,
-                badge_id,
-                Weapon::from_opt(weapon),
-                true,
-            );
-            inner.host_id = Some(id.clone());
-            spawn_bot_locked(&mut inner, false);
-            if let Some(dummy) = inner.racers.last_mut() {
-                dummy.name = "DummyBot".to_string();
-                dummy.weapon = Weapon::Sword;
-                let mut rng = rand::thread_rng();
-                dummy.bot = Some(bots::new_practice_bot_state(clamped_wpm, &mut rng));
-            }
-            let msg = start_countdown_locked(
-                &mut inner,
-                now,
-                &self.word_pool,
-                &self.quote_pool,
-                self.countdown_secs,
-            );
             (id, msg)
         };
         if spawn_ticker {
@@ -2046,10 +1687,9 @@ impl RoomHub {
         player_id: Option<String>,
         name: &str,
         cat_id: &str,
-        weapon: Option<&str>,
     ) -> JoinResult {
         let resolved = self.resolve_human_cat(player_id.as_deref(), cat_id);
-        self.join_private_with_cat(raw_code, player_id, name, resolved, weapon)
+        self.join_private_with_cat(raw_code, player_id, name, resolved)
     }
 
     fn join_private_with_cat(
@@ -2058,7 +1698,6 @@ impl RoomHub {
         player_id: Option<String>,
         name: &str,
         (safe_cat, hat_id, necklace_id, badge_id): ResolvedHumanCat,
-        weapon: Option<&str>,
     ) -> JoinResult {
         let code = raw_code.trim().to_ascii_uppercase();
         let room = {
@@ -2069,7 +1708,7 @@ impl RoomHub {
 
         let now = Instant::now();
         let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.is_public || inner.practice_dummy_wpm.is_some() {
+        if inner.is_public {
             return Err("room not found or expired");
         }
         match inner.phase {
@@ -2103,7 +1742,6 @@ impl RoomHub {
             hat_id,
             necklace_id,
             badge_id,
-            Weapon::from_opt(weapon),
             becomes_host,
         );
         if becomes_host {
@@ -2181,7 +1819,6 @@ impl RoomHub {
         let mut bcasts: Vec<String> = Vec::new();
 
         let is_public = inner.is_public;
-        let is_practice = inner.practice_dummy_wpm.is_some();
         let duration_secs = inner.duration_secs;
         let race_style = inner.race_style.clone();
         let mut pending_finalization: Option<PendingFinalization> = None;
@@ -2201,11 +1838,7 @@ impl RoomHub {
                 Phase::Finished {
                     ref mut empty_since,
                 } => {
-                    if is_practice {
-                        prune_now = true;
-                    } else {
-                        *empty_since = Some(now);
-                    }
+                    *empty_since = Some(now);
                 }
                 _ => {
                     prune_now = true;
@@ -2218,7 +1851,6 @@ impl RoomHub {
                 Phase::Countdown { .. }
                     | Phase::Racing { .. }
                     | Phase::Collecting { .. }
-                    | Phase::DuelParryQte { .. }
                     | Phase::DuelIntermission { .. }
             )
         {
@@ -2390,16 +2022,6 @@ impl RoomHub {
                     bcast = Some(room_state_json(&inner, now));
                 }
             }
-            ClientMsg::SetWeapon { weapon } => {
-                if !inner.is_duel() {
-                    direct_err = Some("weapons can only be chosen in 1v1 duel rooms".into());
-                } else if !matches!(inner.phase, Phase::Waiting { .. }) {
-                    direct_err = Some("can only change weapon while waiting".into());
-                } else if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
-                    r.weapon = Weapon::from_opt(Some(&weapon));
-                    bcast = Some(room_state_json(&inner, now));
-                }
-            }
             ClientMsg::SetReady { ready } => {
                 if inner.is_public {
                     direct_err = Some("public rooms auto-ready all players".into());
@@ -2536,10 +2158,6 @@ impl RoomHub {
                         r.wpm = 0;
                         r.submitted = None;
                         r.hp = DUEL_MAX_HP;
-                        r.iai_armed = false;
-                        r.parries_left = KATANA_MAX_PARRIES;
-                        r.hammer_streak = 0;
-                        r.marked = false;
                         r.spectating = false;
                         r.last_pinged_at = None;
                         r.ready = r.is_bot || host_id_snap.as_deref() == Some(r.id.as_str());
@@ -2554,21 +2172,11 @@ impl RoomHub {
                     inner.round = 0;
                     inner.quote_source = None;
                     inner.last_results = None;
-                    if inner.practice_dummy_wpm.is_some() {
-                        bcast = Some(start_countdown_locked(
-                            &mut inner,
-                            now,
-                            &self.word_pool,
-                            &self.quote_pool,
-                            self.countdown_secs,
-                        ));
-                    } else {
-                        inner.phase = Phase::Waiting {
-                            wait_deadline: None,
-                            empty_since: None,
-                        };
-                        bcast = Some(room_state_json(&inner, now));
-                    }
+                    inner.phase = Phase::Waiting {
+                        wait_deadline: None,
+                        empty_since: None,
+                    };
+                    bcast = Some(room_state_json(&inner, now));
                 }
             }
             ClientMsg::Progress { chars, wpm } => {
@@ -2640,7 +2248,6 @@ impl RoomHub {
                                 let clean_chars = res.chars.incorrect == 0
                                     && res.chars.extra == 0
                                     && res.chars.missed == 0;
-                                let finished_prompt = req.completed_words.len() == inner.words.len();
                                 let scored = SubmittedScore {
                                     net_wpm: res.net_wpm,
                                     raw_wpm: res.raw_wpm,
@@ -2648,7 +2255,6 @@ impl RoomHub {
                                     laps: res.laps,
                                     points_preview: res.points_preview,
                                     clean_chars,
-                                    finished_prompt,
                                 };
                                 if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
                                     r.submitted = Some(scored);
@@ -2689,39 +2295,6 @@ impl RoomHub {
                             if all_done {
                                 pending_finalization = Some(finalize_race_plan(&mut inner, now));
                             }
-                        }
-                    }
-                }
-            }
-            ClientMsg::ParryPress { round } => {
-                let qte_info = match inner.phase {
-                    Phase::DuelParryQte {
-                        started_at,
-                        delay_ms,
-                        window_ms,
-                        ref defender_id,
-                        ..
-                    } if inner.round == round && defender_id == racer_id => {
-                        Some((started_at, delay_ms, window_ms))
-                    }
-                    _ => None,
-                };
-                if let Some((started_at, delay_ms, window_ms)) = qte_info {
-                    let elapsed_ms = now.saturating_duration_since(started_at).as_millis() as u64;
-                    if elapsed_ms >= PARRY_QTE_STRAY_GRACE_MS {
-                        let parry_ok =
-                            elapsed_ms >= delay_ms && elapsed_ms <= delay_ms + window_ms + PARRY_QTE_TAIL_GRACE_MS;
-                        if let Phase::DuelParryQte { mut pending, .. } =
-                            std::mem::replace(&mut inner.phase, Phase::Finished { empty_since: None })
-                        {
-                            if pending.defender_slot == 0 {
-                                if let Some(ref mut f) = pending.f0 {
-                                    f.parry_success = parry_ok;
-                                }
-                            } else if let Some(ref mut f) = pending.f1 {
-                                f.parry_success = parry_ok;
-                            }
-                            bcast = Some(finish_duel_round_locked(&mut inner, now, pending, !parry_ok));
                         }
                     }
                 }
@@ -2774,7 +2347,6 @@ fn add_human_locked(
     hat_id: Option<String>,
     necklace_id: Option<String>,
     badge_id: Option<String>,
-    weapon: Weapon,
     ready: bool,
 ) -> String {
     inner.next_racer_num += 1;
@@ -2789,11 +2361,6 @@ fn add_human_locked(
         badge_id,
         is_bot: false,
         connected: true,
-        weapon,
-        iai_armed: false,
-        parries_left: KATANA_MAX_PARRIES,
-        hammer_streak: 0,
-        marked: false,
         ready,
         spectating: false,
         temp_bot: false,
@@ -2875,25 +2442,25 @@ async fn handle_text_msg(
             leave_if_active(hub, current).await;
             return true;
         }
-        ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style, weapon } => {
+        ClientMsg::JoinPublic { duration_secs, name, cat_id, race_style } => {
             if !hub.allow_join_public(ip, now) {
                 Err("too many public rooms joined — wait a moment")
             } else {
                 leave_if_active(hub, current).await;
                 let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                hub.join_public_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true)
+                hub.join_public_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), true)
             }
         }
-        ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style, weapon } => {
+        ClientMsg::CreatePrivate { duration_secs, name, cat_id, race_style } => {
             if !hub.allow_create_private(ip, now) {
                 Err("too many private rooms created — wait a minute")
             } else {
                 leave_if_active(hub, current).await;
                 let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                hub.create_private_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), weapon.as_deref(), true)
+                hub.create_private_with_cat(duration_secs, player_id.clone(), &name, resolved, race_style.as_deref(), true)
             }
         }
-        ClientMsg::JoinPrivate { code, name, cat_id, weapon } => {
+        ClientMsg::JoinPrivate { code, name, cat_id } => {
             let norm_code = code.trim().to_ascii_uppercase();
             if !hub.allow_join_private(ip, now) {
                 Err("too many room join attempts — wait a moment")
@@ -2902,16 +2469,7 @@ async fn handle_text_msg(
             } else {
                 leave_if_active(hub, current).await;
                 let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                hub.join_private_with_cat(&norm_code, player_id.clone(), &name, resolved, weapon.as_deref())
-            }
-        }
-        ClientMsg::StartPractice { name, cat_id, weapon, dummy_wpm } => {
-            if !hub.allow_start_practice(ip, now) {
-                Err("too many practice rooms created — wait a minute")
-            } else {
-                leave_if_active(hub, current).await;
-                let resolved = hub.resolve_human_cat_async(player_id.clone(), cat_id).await;
-                hub.start_practice_with_cat(player_id.clone(), &name, resolved, weapon.as_deref(), dummy_wpm, true)
+                hub.join_private_with_cat(&norm_code, player_id.clone(), &name, resolved)
             }
         }
         other => {
@@ -3042,10 +2600,10 @@ mod tests {
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
 
         // 4 players join -> starts countdown immediately on 4th
-        let (r1, _, _, _) = hub.join_public(30, None, "A", "mochi", Some("nyan"), None, false).unwrap();
-        let (r2, _, _, _) = hub.join_public(30, None, "B", "mochi", Some("nyan"), None, false).unwrap();
-        let (r3, _, _, _) = hub.join_public(30, None, "C", "mochi", Some("nyan"), None, false).unwrap();
-        let (r4, _, _, _) = hub.join_public(30, None, "D", "mochi", Some("nyan"), None, false).unwrap();
+        let (r1, _, _, _) = hub.join_public(30, None, "A", "mochi", Some("nyan"), false).unwrap();
+        let (r2, _, _, _) = hub.join_public(30, None, "B", "mochi", Some("nyan"), false).unwrap();
+        let (r3, _, _, _) = hub.join_public(30, None, "C", "mochi", Some("nyan"), false).unwrap();
+        let (r4, _, _, _) = hub.join_public(30, None, "D", "mochi", Some("nyan"), false).unwrap();
         assert!(Arc::ptr_eq(&r1, &r2) && Arc::ptr_eq(&r2, &r3) && Arc::ptr_eq(&r3, &r4));
         {
             let inner = r1.inner.lock().unwrap();
@@ -3055,10 +2613,10 @@ mod tests {
         }
 
         // Track, Beach, City styles match in their own public buckets separate from Space (nyan alias -> space)
-        let (rt, _, _, _) = hub.join_public(30, None, "TrackCat", "mochi", Some("track"), None, false).unwrap();
-        let (rb, _, _, _) = hub.join_public(30, None, "BeachCat", "mochi", Some("beach"), None, false).unwrap();
-        let (rc, _, _, _) = hub.join_public(30, None, "CityCat", "mochi", Some("city"), None, false).unwrap();
-        let (r5, _, _, _) = hub.join_public(30, None, "SoloWaiter", "mochi", Some("nyan"), None, false).unwrap();
+        let (rt, _, _, _) = hub.join_public(30, None, "TrackCat", "mochi", Some("track"), false).unwrap();
+        let (rb, _, _, _) = hub.join_public(30, None, "BeachCat", "mochi", Some("beach"), false).unwrap();
+        let (rc, _, _, _) = hub.join_public(30, None, "CityCat", "mochi", Some("city"), false).unwrap();
+        let (r5, _, _, _) = hub.join_public(30, None, "SoloWaiter", "mochi", Some("nyan"), false).unwrap();
         assert!(!Arc::ptr_eq(&rt, &r5) && !Arc::ptr_eq(&rb, &rc));
         assert_eq!(rt.inner.lock().unwrap().race_style, "track");
         assert_eq!(rb.inner.lock().unwrap().race_style, "beach");
@@ -3080,7 +2638,7 @@ mod tests {
         let (pid, _) = db.create_guest().unwrap();
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, host_id, _, _) = hub
-            .create_private(30, None, "HostCat", "mochi", Some("nyan"), None, false)
+            .create_private(30, None, "HostCat", "mochi", Some("nyan"), false)
             .unwrap();
         // Host can toggle battle style to track before start
         assert!(hub
@@ -3100,7 +2658,7 @@ mod tests {
         for i in 0..7 {
             let p = if i == 0 { Some(pid.clone()) } else { None };
             let (_, id, _, _) = hub
-                .join_private(&code, p, &format!("Friend{i}"), "mochi", None)
+                .join_private(&code, p, &format!("Friend{i}"), "mochi")
                 .unwrap();
             ids.push(id);
         }
@@ -3163,7 +2721,7 @@ mod tests {
     async fn qr_and_room_spa_routes_work() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
-        let (room, _, _, _) = hub.create_private(30, None, "Host", "mochi", None, None, false).unwrap();
+        let (room, _, _, _) = hub.create_private(30, None, "Host", "mochi", None, false).unwrap();
         let code = room.inner.lock().unwrap().code.clone();
 
         let app = crate::build_app(Arc::new(crate::runs::RunStore::new()), hub, db, "static");
@@ -3217,14 +2775,14 @@ mod tests {
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
 
         let (room, p1_id, mut rx, _) = hub
-            .create_private(30, Some(pid1.clone()), "FighterA", "mochi", Some("duel"), None, false)
+            .create_private(30, Some(pid1.clone()), "FighterA", "mochi", Some("duel"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
         assert_eq!(room.inner.lock().unwrap().duration_secs, DUEL_ROUND_SECS);
 
         // 2nd player joins cleanly, 3rd player is rejected (2/2 cap)
-        let (_, p2_id, _, _) = hub.join_private(&code, None, "FighterB", "mochi", None).unwrap();
-        assert!(hub.join_private(&code, None, "ThirdCat", "mochi", None).is_err());
+        let (_, p2_id, _, _) = hub.join_private(&code, None, "FighterB", "mochi").unwrap();
+        assert!(hub.join_private(&code, None, "ThirdCat", "mochi").is_err());
 
         // p2 readies up, then start duel -> round 1 countdown -> racing
         assert!(hub
@@ -3271,7 +2829,7 @@ mod tests {
         // Drain channel and verify duel_round_result crit=true, damage=2
         let mut saw_crit = false;
         while let Ok(msg) = rx.try_recv() {
-            if msg.contains("\"type\":\"duel_round_result\"") && msg.contains("\"crit\":true") && msg.contains("\"damage\":2") {
+            if msg.contains("\"type\":\"duel_round_result\"") && msg.contains("\"crit\":true") && msg.contains("\"damage\":2") && msg.contains("\"attack_kind\":\"slash\"") && !msg.contains("parried") && !msg.contains("attacker_weapon") {
                 saw_crit = true;
             }
         }
@@ -3310,6 +2868,35 @@ mod tests {
         );
         assert_eq!(room.inner.lock().unwrap().racers[1].hp, 2);
 
+        // Round 3: Exact tie -> Clash 0 dmg, HP unchanged
+        t += Duration::from_secs(3);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        t += Duration::from_secs(3);
+        room.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
+        let words_tie = room.inner.lock().unwrap().words.clone();
+        let chars_tie: u32 = words_tie.iter().map(|w| w.len() as u32).sum::<u32>() + (words_tie.len() as u32 - 1);
+        for pid_r in [&p1_id, &p2_id] {
+            hub.handle_room_action(
+                &room,
+                pid_r,
+                ClientMsg::Submit {
+                    completed_words: words_tie.clone(),
+                    current_word: String::new(),
+                    elapsed_ms: 6_000,
+                    keystrokes: Keystrokes { correct: chars_tie, incorrect: 1 },
+                },
+            );
+        }
+        assert_eq!(room.inner.lock().unwrap().racers[0].hp, DUEL_MAX_HP);
+        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 2);
+        let mut saw_clash = false;
+        while let Ok(msg) = rx.try_recv() {
+            if msg.contains("\"attack_kind\":\"clash\"") && msg.contains("\"damage\":0") {
+                saw_clash = true;
+            }
+        }
+        assert!(saw_clash, "expected clash result on tied round");
+
         // Fast-forward P2 to 1 HP and finish with KO -> match finishes & credits SQLite points!
         room.inner.lock().unwrap().racers[1].hp = 1;
         t += Duration::from_secs(3);
@@ -3346,142 +2933,6 @@ mod tests {
         assert!(prof.points > 150);
     }
 
-    #[test]
-    fn bow_mark_persists_one_round_crits_for_3_expires_on_clash_and_resets_on_rematch() {
-        let db = Arc::new(Db::open_in_memory().unwrap());
-        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
-        // Legacy "staff" alias and "book" alias both resolve to Weapon::Bow
-        let (room, p1, mut rx, _) = hub
-            .create_private(10, None, "Archer", "mochi", Some("duel"), Some("staff"), false)
-            .unwrap();
-        assert_eq!(room.inner.lock().unwrap().racers[0].weapon, Weapon::Bow);
-        assert!(hub.handle_room_action(&room, &p1, ClientMsg::SetWeapon { weapon: "book".into() }).is_none());
-        assert_eq!(room.inner.lock().unwrap().racers[0].weapon, Weapon::Bow);
-        let code = room.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code, None, "Blade", "mochi", Some("sword")).unwrap();
-        assert!(hub.handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true }).is_none());
-        while rx.try_recv().is_ok() {}
-        assert!(hub.handle_room_action(&room, &p1, ClientMsg::StartRace).is_none());
-
-        let state_msg = rx.try_recv().unwrap();
-        assert!(!state_msg.contains("\"spell_words\""));
-        assert!(!state_msg.contains("\"spell_elements\""));
-        assert!(state_msg.contains("\"marked\":false"));
-
-        let mut now = Instant::now() + Duration::from_secs(4);
-        room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        // SetWeapon rejected during Racing
-        assert!(hub.handle_room_action(&room, &p1, ClientMsg::SetWeapon { weapon: "sword".into() }).is_some());
-
-        // Round 1: Bow beats Sword unmarked @ 100% -> 1 dmg, NO crit, marks defender
-        let qw = room.inner.lock().unwrap().words.clone();
-        let qc: u32 = qw.iter().map(|w| w.len() as u32).sum::<u32>() + (qw.len() as u32 - 1);
-        while rx.try_recv().is_ok() {}
-        assert_eq!(hub.handle_room_action(&room, &p1, ClientMsg::Submit {
-            completed_words: qw.clone(), current_word: String::new(),
-            elapsed_ms: 4_000, keystrokes: Keystrokes { correct: qc, incorrect: 0 },
-        }), None);
-        assert_eq!(hub.handle_room_action(&room, &p2, ClientMsg::Submit {
-            completed_words: qw, current_word: String::new(),
-            elapsed_ms: 8_000, keystrokes: Keystrokes { correct: qc, incorrect: 0 },
-        }), None);
-        let r1: serde_json::Value = std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|m| serde_json::from_str(&m).ok())
-            .find(|v: &serde_json::Value| v["type"] == "duel_round_result")
-            .expect("round 1 result");
-        assert_eq!(r1["attack_kind"], "arrow");
-        assert_eq!(r1["damage"], 1);
-        assert_eq!(r1["crit"], false);
-        assert!(r1.get("marked_hit").is_none());
-        assert_eq!(r1["fighters"][1]["hp"], 4);
-        assert_eq!(r1["fighters"][1]["marked"], true);
-
-        // Advance intermission -> Round 2 countdown: RoomState preserves marked: true
-        now += Duration::from_secs(3);
-        let r2_tick = room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        let r2_state: serde_json::Value = r2_tick.broadcasts.iter()
-            .filter_map(|m| serde_json::from_str(m).ok())
-            .find(|v: &serde_json::Value| v["type"] == "room_state")
-            .expect("round 2 state");
-        assert_eq!(r2_state["racers"][1]["marked"], true);
-
-        // Round 2: Bow beats Marked Sword @ 100% -> 3 dmg crit, marked_hit: true, consumes Mark
-        now += Duration::from_secs(3);
-        room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        let qw2 = room.inner.lock().unwrap().words.clone();
-        let qc2: u32 = qw2.iter().map(|w| w.len() as u32).sum::<u32>() + (qw2.len() as u32 - 1);
-        while rx.try_recv().is_ok() {}
-        assert_eq!(hub.handle_room_action(&room, &p1, ClientMsg::Submit {
-            completed_words: qw2.clone(), current_word: String::new(),
-            elapsed_ms: 4_000, keystrokes: Keystrokes { correct: qc2, incorrect: 0 },
-        }), None);
-        assert_eq!(hub.handle_room_action(&room, &p2, ClientMsg::Submit {
-            completed_words: qw2, current_word: String::new(),
-            elapsed_ms: 8_000, keystrokes: Keystrokes { correct: qc2, incorrect: 0 },
-        }), None);
-        let r2: serde_json::Value = std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|m| serde_json::from_str(&m).ok())
-            .find(|v: &serde_json::Value| v["type"] == "duel_round_result")
-            .expect("round 2 result");
-        assert_eq!(r2["damage"], 3);
-        assert_eq!(r2["crit"], true);
-        assert_eq!(r2["marked_hit"], true);
-        assert_eq!(r2["fighters"][1]["hp"], 1);
-        assert_eq!(r2["fighters"][1]["marked"], false);
-
-        // Round 3: raise Sword HP to 4, Bow wins unmarked @ 90% -> 1 dmg, re-marks
-        now += Duration::from_secs(3);
-        room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        now += Duration::from_secs(3);
-        room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        let qw3 = {
-            let mut inner = room.inner.lock().unwrap();
-            inner.racers[1].hp = 4;
-            inner.words.clone()
-        };
-        let qc3: u32 = qw3.iter().map(|w| w.len() as u32).sum::<u32>() + (qw3.len() as u32 - 1);
-        while rx.try_recv().is_ok() {}
-        assert_eq!(hub.handle_room_action(&room, &p1, ClientMsg::Submit {
-            completed_words: qw3.clone(), current_word: String::new(),
-            elapsed_ms: 4_000, keystrokes: Keystrokes { correct: qc3, incorrect: qc3 / 9 + 1 },
-        }), None);
-        assert_eq!(hub.handle_room_action(&room, &p2, ClientMsg::Submit {
-            completed_words: qw3, current_word: String::new(),
-            elapsed_ms: 8_000, keystrokes: Keystrokes { correct: qc3, incorrect: 0 },
-        }), None);
-        assert!(room.inner.lock().unwrap().racers[1].marked);
-
-        // Round 4: exact Clash -> Mark expires on Racer
-        now += Duration::from_secs(3);
-        room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        now += Duration::from_secs(3);
-        room.tick(now, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        let qw4 = room.inner.lock().unwrap().words.clone();
-        let qc4: u32 = qw4.iter().map(|w| w.len() as u32).sum::<u32>() + (qw4.len() as u32 - 1);
-        while rx.try_recv().is_ok() {}
-        for pid in [&p1, &p2] {
-            assert_eq!(hub.handle_room_action(&room, pid, ClientMsg::Submit {
-                completed_words: qw4.clone(), current_word: String::new(),
-                elapsed_ms: 5_000, keystrokes: Keystrokes { correct: qc4, incorrect: 0 },
-            }), None);
-        }
-        let r4: serde_json::Value = std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|m| serde_json::from_str(&m).ok())
-            .find(|v: &serde_json::Value| v["type"] == "duel_round_result")
-            .expect("round 4 result");
-        assert_eq!(r4["attack_kind"], "clash");
-        assert_eq!(r4["fighters"][1]["marked"], false);
-        assert!(!room.inner.lock().unwrap().racers[1].marked);
-
-        // Rematch clears marked
-        {
-            let mut inner = room.inner.lock().unwrap();
-            inner.racers[1].marked = true;
-            inner.phase = Phase::Finished { empty_since: None };
-        }
-        assert!(hub.handle_room_action(&room, &p1, ClientMsg::Rematch).is_none());
-        assert!(!room.inner.lock().unwrap().racers[1].marked);
-    }
 
 
     #[test]
@@ -3489,11 +2940,11 @@ mod tests {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, p1, mut rx, _) = hub
-            .create_private(30, None, "Host", "mochi", Some("space"), None, false)
+            .create_private(30, None, "Host", "mochi", Some("space"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code, None, "Two", "mochi", None).unwrap();
-        let (_, p3, _, _) = hub.join_private(&code, None, "Three", "mochi", None).unwrap();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Two", "mochi").unwrap();
+        let (_, p3, _, _) = hub.join_private(&code, None, "Three", "mochi").unwrap();
         {
             let inner = room.inner.lock().unwrap();
             assert!(inner.racers[0].ready);
@@ -3538,11 +2989,11 @@ mod tests {
         let (pid3, _) = db.create_guest().unwrap();
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, p1, _, _) = hub
-            .create_private(30, None, "Host", "mochi", Some("space"), None, false)
+            .create_private(30, None, "Host", "mochi", Some("space"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code, None, "Two", "mochi", None).unwrap();
-        let (_, p3, _, _) = hub.join_private(&code, Some(pid3.clone()), "Spec", "mochi", None).unwrap();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Two", "mochi").unwrap();
+        let (_, p3, _, _) = hub.join_private(&code, Some(pid3.clone()), "Spec", "mochi").unwrap();
 
         // Only host ready -> error
         assert!(hub.handle_room_action(&room, &p1, ClientMsg::StartRace).is_some());
@@ -3599,10 +3050,10 @@ mod tests {
 
         // Room 1: spectator leaves mid-duel -> duel does NOT forfeit
         let (room1, p1, _, _) = hub
-            .create_private(10, None, "Host", "mochi", Some("duel"), None, false)
+            .create_private(10, None, "Host", "mochi", Some("duel"), false)
             .unwrap();
         let code1 = room1.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code1, None, "AFK", "mochi", None).unwrap();
+        let (_, p2, _, _) = hub.join_private(&code1, None, "AFK", "mochi").unwrap();
         assert!(hub.handle_room_action(&room1, &p1, ClientMsg::StartRace).is_none());
         {
             let inner = room1.inner.lock().unwrap();
@@ -3615,10 +3066,10 @@ mod tests {
 
         // Room 2: host wins vs temp_bot -> standings exclude spectator, rematch removes temp_bot
         let (room2, h1, _, _) = hub
-            .create_private(10, None, "Host2", "mochi", Some("duel"), None, false)
+            .create_private(10, None, "Host2", "mochi", Some("duel"), false)
             .unwrap();
         let code2 = room2.inner.lock().unwrap().code.clone();
-        let (_, s2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi", None).unwrap();
+        let (_, s2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi").unwrap();
         assert!(hub.handle_room_action(&room2, &h1, ClientMsg::StartRace).is_none());
         let t = Instant::now() + Duration::from_secs(4);
         room2.tick(t, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
@@ -3646,10 +3097,10 @@ mod tests {
 
         // Case A: all_submitted == true -> must enter duel_intermission, NOT finalize_race_locked
         let (room, h1, mut rx, _) = hub
-            .create_private(10, None, "Host", "mochi", Some("duel"), None, false)
+            .create_private(10, None, "Host", "mochi", Some("duel"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
-        let (_, spec, _, _) = hub.join_private(&code, None, "Spec", "mochi", None).unwrap();
+        let (_, spec, _, _) = hub.join_private(&code, None, "Spec", "mochi").unwrap();
         assert!(hub.handle_room_action(&room, &h1, ClientMsg::StartRace).is_none());
         let t_go = Instant::now() + Duration::from_secs(4);
         room.tick(t_go, &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
@@ -3681,10 +3132,10 @@ mod tests {
 
         // Case B: all_submitted == false in Collecting -> still broadcasts room_state on disconnect
         let (room2, h2, mut rx2, _) = hub
-            .create_private(10, None, "Host2", "mochi", Some("duel"), None, false)
+            .create_private(10, None, "Host2", "mochi", Some("duel"), false)
             .unwrap();
         let code2 = room2.inner.lock().unwrap().code.clone();
-        let (_, spec2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi", None).unwrap();
+        let (_, spec2, _, _) = hub.join_private(&code2, None, "Spec2", "mochi").unwrap();
         assert!(hub.handle_room_action(&room2, &h2, ClientMsg::StartRace).is_none());
         let now_collect = Instant::now();
         room2.inner.lock().unwrap().phase = Phase::Collecting {
@@ -3702,10 +3153,10 @@ mod tests {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, h1, mut rx, _) = hub
-            .create_private(10, None, "Host", "mochi", Some("duel"), None, false)
+            .create_private(10, None, "Host", "mochi", Some("duel"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
-        let (_, spec, _, _) = hub.join_private(&code, None, "Spec", "mochi", None).unwrap();
+        let (_, spec, _, _) = hub.join_private(&code, None, "Spec", "mochi").unwrap();
         assert!(hub.handle_room_action(&room, &h1, ClientMsg::StartRace).is_none());
         while rx.try_recv().is_ok() {}
         hub.leave_room(&room, &h1);
@@ -3725,10 +3176,10 @@ mod tests {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, p1, _, _) = hub
-            .create_private(10, None, "Mage", "mochi", Some("duel"), Some("staff"), false)
+            .create_private(10, None, "Mage", "mochi", Some("duel"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code, None, "Opp", "mochi", Some("sword")).unwrap();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Opp", "mochi").unwrap();
         hub.handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true });
         hub.handle_room_action(&room, &p1, ClientMsg::StartRace);
         room.tick(
@@ -3789,499 +3240,22 @@ mod tests {
         assert_eq!(after.net_wpm, first.net_wpm);
     }
 
-    #[test]
-    fn duel_parry_qte_timing_anti_mash_forfeit_and_no_double_count() {
-        let db = Arc::new(Db::open_in_memory().unwrap());
-        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
-        let (room, p1, mut rx, _) = hub
-            .create_private(10, None, "SwordCat", "mochi", Some("duel"), Some("sword"), false)
-            .unwrap();
-        let code = room.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code, None, "BladeCat", "mochi", Some("katana")).unwrap();
-        hub.handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true });
-        hub.handle_room_action(&room, &p1, ClientMsg::StartRace);
-        room.tick(
-            Instant::now() + Duration::from_secs(4),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        while rx.try_recv().is_ok() {}
 
-        // Early finish: p1 5s (fast), p2 9s (slower, 100% clean, finished_prompt=true) -> enters DuelParryQte
-        let qw = room.inner.lock().unwrap().words.clone();
-        let qchars: u32 = qw.iter().map(|w| w.len() as u32).sum::<u32>() + (qw.len() as u32 - 1);
-        hub.handle_room_action(
-            &room,
-            &p1,
-            ClientMsg::Submit {
-                completed_words: qw.clone(),
-                current_word: String::new(),
-                elapsed_ms: 5_000,
-                keystrokes: Keystrokes { correct: qchars, incorrect: 0 },
-            },
-        );
-        hub.handle_room_action(
-            &room,
-            &p2,
-            ClientMsg::Submit {
-                completed_words: qw.clone(),
-                current_word: String::new(),
-                elapsed_ms: 9_000,
-                keystrokes: Keystrokes { correct: qchars, incorrect: 0 },
-            },
-        );
-        let qte_msg = rx.try_recv().unwrap();
-        assert!(qte_msg.contains("\"type\":\"duel_parry_qte\""), "got: {qte_msg}");
-        let (delay_ms, window_ms) = {
-            let inner = room.inner.lock().unwrap();
-            assert_eq!(inner.phase.as_str(), "duel_intermission");
-            assert_eq!(inner.racers[0].rounds_scored, 0);
-            assert_eq!(inner.racers[1].rounds_scored, 0);
-            match inner.phase {
-                Phase::DuelParryQte { delay_ms, window_ms, ref defender_id, .. } => {
-                    assert!((600..=1_200).contains(&delay_ms));
-                    assert_eq!(window_ms, 300);
-                    assert_eq!(defender_id, &p2);
-                    (delay_ms, window_ms)
-                }
-                ref other => panic!("expected DuelParryQte, got {other:?}"),
-            }
-        };
-
-        // Wrong sender, wrong round, and stray press (<250ms) are ignored
-        hub.handle_room_action(&room, &p1, ClientMsg::ParryPress { round: 1 });
-        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 2 });
-        {
-            let mut inner = room.inner.lock().unwrap();
-            if let Phase::DuelParryQte { ref mut started_at, .. } = inner.phase {
-                *started_at = Instant::now() - Duration::from_millis(100);
-            }
-        }
-        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
-        assert!(matches!(room.inner.lock().unwrap().phase, Phase::DuelParryQte { .. }));
-        assert!(rx.try_recv().is_err());
-
-        // Follow-up press inside window succeeds with no double-counting
-        {
-            let mut inner = room.inner.lock().unwrap();
-            if let Phase::DuelParryQte { ref mut started_at, .. } = inner.phase {
-                *started_at = Instant::now() - Duration::from_millis(delay_ms + 100);
-            }
-        }
-        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
-        let res_msg = rx.try_recv().unwrap();
-        assert!(res_msg.contains("\"type\":\"duel_round_result\""), "got: {res_msg}");
-        assert!(res_msg.contains("\"parried\":true"));
-        assert!(!res_msg.contains("\"parry_missed\":true"));
-        assert!(res_msg.contains("\"damage\":0"));
-        assert!(res_msg.contains("\"parries_left\":1"));
-        {
-            let inner = room.inner.lock().unwrap();
-            assert!(inner.racers[1].iai_armed);
-            assert_eq!(inner.racers[1].parries_left, 1);
-            assert_eq!(inner.racers[0].rounds_scored, 1);
-            assert_eq!(inner.racers[1].rounds_scored, 1);
-        }
-        // Duplicate press ignored
-        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 1 });
-        assert!(rx.try_recv().is_err());
-
-        // Round 2: p2 is still armed from Round 1, so losing @ 100% skips QTE, deals damage, and clears Iai
-        room.tick(
-            Instant::now() + Duration::from_secs(3),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        room.tick(
-            Instant::now() + Duration::from_secs(7),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        while rx.try_recv().is_ok() {}
-        let qw2 = room.inner.lock().unwrap().words.clone();
-        let qchars2: u32 = qw2.iter().map(|w| w.len() as u32).sum::<u32>() + (qw2.len() as u32 - 1);
-        hub.handle_room_action(
-            &room,
-            &p1,
-            ClientMsg::Submit {
-                completed_words: qw2.clone(),
-                current_word: String::new(),
-                elapsed_ms: 5_000,
-                keystrokes: Keystrokes { correct: qchars2, incorrect: 0 },
-            },
-        );
-        hub.handle_room_action(
-            &room,
-            &p2,
-            ClientMsg::Submit {
-                completed_words: qw2,
-                current_word: String::new(),
-                elapsed_ms: 9_000,
-                keystrokes: Keystrokes { correct: qchars2, incorrect: 0 },
-            },
-        );
-        let armed_msg = rx.try_recv().unwrap();
-        assert!(armed_msg.contains("\"type\":\"duel_round_result\""), "got: {armed_msg}");
-        assert!(armed_msg.contains("\"parried\":false"));
-        assert!(!armed_msg.contains("\"parry_missed\":true"));
-        {
-            let mut inner = room.inner.lock().unwrap();
-            assert!(!matches!(inner.phase, Phase::DuelParryQte { .. }));
-            assert!(inner.racers[1].hp < DUEL_MAX_HP);
-            assert!(!inner.racers[1].iai_armed);
-            inner.racers[1].hp = DUEL_MAX_HP;
-        }
-
-        // Round 3: early press (350ms, between 250 and delay_ms) whiffs immediately once unarmed again
-        room.tick(
-            Instant::now() + Duration::from_secs(3),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        room.tick(
-            Instant::now() + Duration::from_secs(7),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        while rx.try_recv().is_ok() {}
-        let qw2b = room.inner.lock().unwrap().words.clone();
-        let qchars2b: u32 = qw2b.iter().map(|w| w.len() as u32).sum::<u32>() + (qw2b.len() as u32 - 1);
-        hub.handle_room_action(
-            &room,
-            &p1,
-            ClientMsg::Submit {
-                completed_words: qw2b.clone(),
-                current_word: String::new(),
-                elapsed_ms: 5_000,
-                keystrokes: Keystrokes { correct: qchars2b, incorrect: 0 },
-            },
-        );
-        hub.handle_room_action(
-            &room,
-            &p2,
-            ClientMsg::Submit {
-                completed_words: qw2b,
-                current_word: String::new(),
-                elapsed_ms: 9_000,
-                keystrokes: Keystrokes { correct: qchars2b, incorrect: 0 },
-            },
-        );
-        let _ = rx.try_recv().unwrap(); // duel_parry_qte
-        {
-            let mut inner = room.inner.lock().unwrap();
-            if let Phase::DuelParryQte { ref mut started_at, .. } = inner.phase {
-                *started_at = Instant::now() - Duration::from_millis(350);
-            }
-        }
-        hub.handle_room_action(&room, &p2, ClientMsg::ParryPress { round: 3 });
-        let whiff_msg = rx.try_recv().unwrap();
-        assert!(whiff_msg.contains("\"parried\":false"));
-        assert!(whiff_msg.contains("\"parry_missed\":true"));
-        assert!(room.inner.lock().unwrap().racers[1].hp < DUEL_MAX_HP);
-        assert!(!room.inner.lock().unwrap().racers[1].iai_armed);
-
-        // Round 4: timeout in Room::tick resolves with parry_missed = true
-        room.tick(
-            Instant::now() + Duration::from_secs(3),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        room.tick(
-            Instant::now() + Duration::from_secs(7),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        while rx.try_recv().is_ok() {}
-        let qw3 = room.inner.lock().unwrap().words.clone();
-        let qchars3: u32 = qw3.iter().map(|w| w.len() as u32).sum::<u32>() + (qw3.len() as u32 - 1);
-        hub.handle_room_action(
-            &room,
-            &p1,
-            ClientMsg::Submit {
-                completed_words: qw3.clone(),
-                current_word: String::new(),
-                elapsed_ms: 5_000,
-                keystrokes: Keystrokes { correct: qchars3, incorrect: 1 },
-            },
-        );
-        hub.handle_room_action(
-            &room,
-            &p2,
-            ClientMsg::Submit {
-                completed_words: qw3,
-                current_word: String::new(),
-                elapsed_ms: 9_000,
-                keystrokes: Keystrokes { correct: qchars3, incorrect: 0 },
-            },
-        );
-        let _ = rx.try_recv().unwrap();
-        let delay3 = match room.inner.lock().unwrap().phase {
-            Phase::DuelParryQte { delay_ms, .. } => delay_ms,
-            _ => panic!("expected DuelParryQte"),
-        };
-        let t_timeout = Instant::now() + Duration::from_millis(delay3 + window_ms + 200);
-        let act = room.tick(
-            t_timeout,
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        assert!(act.broadcasts[0].contains("\"parry_missed\":true"));
-        assert!(act.broadcasts[0].contains("\"parried\":false"));
-        assert_eq!(room.inner.lock().unwrap().racers[1].parries_left, 1);
-
-        // With 0 parries left (and unarmed), losing @ 100% skips DuelParryQte and takes damage
-        {
-            let mut inner = room.inner.lock().unwrap();
-            inner.racers[1].hp = 3;
-            inner.racers[1].iai_armed = false;
-            inner.racers[1].parries_left = 0;
-        }
-        room.tick(t_timeout + Duration::from_secs(3), &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        room.tick(t_timeout + Duration::from_secs(7), &hub.word_pool, &hub.quote_pool, 3, 2500, &db);
-        while rx.try_recv().is_ok() {}
-        let qw_spent = room.inner.lock().unwrap().words.clone();
-        let qc_spent: u32 = qw_spent.iter().map(|w| w.len() as u32).sum::<u32>() + (qw_spent.len() as u32 - 1);
-        hub.handle_room_action(&room, &p1, ClientMsg::Submit { completed_words: qw_spent.clone(), current_word: String::new(), elapsed_ms: 5_000, keystrokes: Keystrokes { correct: qc_spent, incorrect: 1 } });
-        hub.handle_room_action(&room, &p2, ClientMsg::Submit { completed_words: qw_spent, current_word: String::new(), elapsed_ms: 9_000, keystrokes: Keystrokes { correct: qc_spent, incorrect: 0 } });
-        let spent_msg = rx.try_recv().unwrap();
-        assert!(spent_msg.contains("\"type\":\"duel_round_result\""), "got: {spent_msg}");
-        assert!(spent_msg.contains("\"parried\":false"));
-        assert!(!spent_msg.contains("\"parry_missed\":true"));
-        assert!(spent_msg.contains("\"parries_left\":0"));
-        {
-            let mut inner = room.inner.lock().unwrap();
-            assert!(!matches!(inner.phase, Phase::DuelParryQte { .. }));
-            assert_eq!(inner.racers[1].hp, 2);
-            assert_eq!(inner.racers[1].parries_left, 0);
-            inner.racers[1].parries_left = KATANA_MAX_PARRIES;
-        }
-
-        // Disconnect forfeit during DuelParryQte
-        room.inner.lock().unwrap().racers[1].hp = 3;
-        room.tick(
-            t_timeout + Duration::from_secs(3),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        room.tick(
-            t_timeout + Duration::from_secs(7),
-            &hub.word_pool,
-            &hub.quote_pool,
-            3,
-            2500,
-            &db,
-        );
-        let qw4 = room.inner.lock().unwrap().words.clone();
-        let qchars4: u32 = qw4.iter().map(|w| w.len() as u32).sum::<u32>() + (qw4.len() as u32 - 1);
-        hub.handle_room_action(
-            &room,
-            &p1,
-            ClientMsg::Submit {
-                completed_words: qw4.clone(),
-                current_word: String::new(),
-                elapsed_ms: 5_000,
-                keystrokes: Keystrokes { correct: qchars4, incorrect: 0 },
-            },
-        );
-        hub.handle_room_action(
-            &room,
-            &p2,
-            ClientMsg::Submit {
-                completed_words: qw4,
-                current_word: String::new(),
-                elapsed_ms: 9_000,
-                keystrokes: Keystrokes { correct: qchars4, incorrect: 0 },
-            },
-        );
-        assert!(matches!(room.inner.lock().unwrap().phase, Phase::DuelParryQte { .. }));
-        while rx.try_recv().is_ok() {}
-        hub.leave_room(&room, &p2);
-        assert_eq!(room.inner.lock().unwrap().racers[1].hp, 0);
-        let mut saw_results = false;
-        while let Ok(m) = rx.try_recv() {
-            if m.contains("\"type\":\"race_results\"") {
-                saw_results = true;
-            }
-        }
-        assert!(saw_results);
-
-        // Bot Katana defender skips QTE, preserves base_wpm across round 2, and 0-human QTE prunes
-        let (rbot, pb, _, _) = hub
-            .create_private(10, None, "Hero", "mochi", Some("duel"), Some("sword"), false)
-            .unwrap();
-        hub.handle_room_action(&rbot, &pb, ClientMsg::AddBot);
-        hub.handle_room_action(&rbot, &pb, ClientMsg::StartRace);
-        let orig_bot_wpm = rbot.inner.lock().unwrap().racers[1].bot.as_ref().unwrap().base_wpm;
-        {
-            let mut inner = rbot.inner.lock().unwrap();
-            inner.racers[1].weapon = Weapon::Katana;
-            inner.racers[0].submitted = Some(SubmittedScore {
-                net_wpm: 80, raw_wpm: 80, accuracy: 95.0, laps: 0.0,
-                points_preview: 20, clean_chars: true, finished_prompt: false,
-            });
-            inner.racers[1].submitted = Some(SubmittedScore {
-                net_wpm: 50, raw_wpm: 50, accuracy: 100.0, laps: 0.0,
-                points_preview: 16, clean_chars: true, finished_prompt: false,
-            });
-            let out = resolve_duel_round_locked(&mut inner, Instant::now(), 10.0);
-            assert!(out.contains("\"type\":\"duel_round_result\""));
-            assert!(!out.contains("\"parry_missed\":true"));
-            inner.round += 1;
-            let _ = start_countdown_locked(
-                &mut inner, Instant::now(), &hub.word_pool, &hub.quote_pool, 3,
-            );
-            assert_eq!(inner.racers[1].bot.as_ref().unwrap().base_wpm, orig_bot_wpm);
-            // Force 0 connected humans inside DuelParryQte -> prune_room
-            inner.racers[0].connected = false;
-            inner.phase = Phase::DuelParryQte {
-                started_at: Instant::now(),
-                delay_ms: 800,
-                window_ms: 500,
-                defender_id: pb.clone(),
-                pending: PendingDuelExchange {
-                    active_indices: Vec::new(),
-                    scores: Vec::new(),
-                    f0: None,
-                    f1: None,
-                    defender_slot: 0,
-                },
-            };
-        }
-        let prune_act = rbot.tick(
-            Instant::now(), &hub.word_pool, &hub.quote_pool, 3, 2500, &db,
-        );
-        assert!(prune_act.prune_room);
-    }
-
-    #[test]
-    fn practice_room_clamps_wpm_blocks_join_awards_base_points_only_and_prunes() {
-        let db = Arc::new(Db::open_in_memory().unwrap());
-        let (pid, _) = db.create_guest().unwrap();
-        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
-
-        let (low_room, low_id, _, _) = hub
-            .start_practice(None, "Trainee", "mochi", Some("katana"), 5, false)
-            .unwrap();
-        let low_wpm = low_room.inner.lock().unwrap().racers[1].bot.as_ref().unwrap().base_wpm;
-        assert!((low_wpm - 20.0 / bots::BOT_HESITATION_FACTOR).abs() < 0.01);
-        hub.leave_room(&low_room, &low_id);
-
-        let (room, p1, mut rx, init) = hub
-            .start_practice(Some(pid.clone()), "Trainee", "mochi", Some("sword"), 999, false)
-            .unwrap();
-        assert!(init[1].contains("\"is_practice\":true"));
-        let code = {
-            let inner = room.inner.lock().unwrap();
-            assert_eq!(inner.phase.as_str(), "countdown");
-            assert_eq!(inner.racers[1].name, "DummyBot");
-            assert_eq!(inner.racers[1].weapon, Weapon::Sword);
-            let bw = inner.racers[1].bot.as_ref().unwrap().base_wpm;
-            assert!((bw - 160.0 / bots::BOT_HESITATION_FACTOR).abs() < 0.01);
-            inner.code.clone()
-        };
-        assert_eq!(
-            hub.join_private(&code, None, "Intruder", "mochi", None).err(),
-            Some("room not found or expired")
-        );
-
-        // Score 1 round, KO dummy (1 HP), verify round 2 dummy speed stays clamped at 160
-        let before_pts = db.get_profile(&pid, db::utc_days_now()).unwrap().points;
-        {
-            let mut inner = room.inner.lock().unwrap();
-            inner.round = 2;
-            let _ = start_countdown_locked(
-                &mut inner, Instant::now(), &hub.word_pool, &hub.quote_pool, 3,
-            );
-            let bw2 = inner.racers[1].bot.as_ref().unwrap().base_wpm;
-            assert!((bw2 - 160.0 / bots::BOT_HESITATION_FACTOR).abs() < 0.01);
-            inner.racers[0].total_points_sum = 100;
-            inner.racers[0].total_wpm_sum = 80;
-            inner.racers[0].total_acc_sum = 100.0;
-            inner.racers[0].rounds_scored = 1;
-            inner.racers[0].rounds_won = 1;
-            inner.racers[1].hp = 0;
-            let res_json = finalize_duel_match_locked(&mut inner, Instant::now(), &db);
-            assert!(res_json.contains("\"type\":\"race_results\""));
-        }
-        let after_prof = db.get_profile(&pid, db::utc_days_now()).unwrap();
-        let stats = db.get_stats(&pid, None, Some("solo")).unwrap();
-        assert_eq!(stats.runs.len(), 1);
-        assert_eq!(stats.runs[0].source, "solo");
-        assert_eq!(stats.runs[0].mode.as_deref(), Some("train"));
-        let practice_delta = after_prof.points - before_pts;
-
-        // Compare against identical regular 1v1 duel winner -> exactly +30 more than practice!
-        let (pid2, _) = db.create_guest().unwrap();
-        let before2 = db.get_profile(&pid2, db::utc_days_now()).unwrap().points;
-        let (reg, _, _, _) = hub
-            .create_private(10, Some(pid2.clone()), "Fighter", "mochi", Some("duel"), Some("sword"), false)
-            .unwrap();
-        hub.handle_room_action(&reg, "p1", ClientMsg::AddBot);
-        {
-            let mut inner = reg.inner.lock().unwrap();
-            inner.racers[0].total_points_sum = 100;
-            inner.racers[0].total_wpm_sum = 80;
-            inner.racers[0].total_acc_sum = 100.0;
-            inner.racers[0].rounds_scored = 1;
-            inner.racers[0].rounds_won = 1;
-            inner.racers[1].hp = 0;
-            let _ = finalize_duel_match_locked(&mut inner, Instant::now(), &db);
-        }
-        let after2 = db.get_profile(&pid2, db::utc_days_now()).unwrap().points;
-        assert_eq!((after2 - before2), practice_delta + 30);
-
-        // Rematch on practice room jumps straight to countdown (not waiting)
-        while rx.try_recv().is_ok() {}
-        assert!(hub.handle_room_action(&room, &p1, ClientMsg::Rematch).is_none());
-        assert_eq!(room.inner.lock().unwrap().phase.as_str(), "countdown");
-
-        // Leaving a finished practice room prunes immediately
-        room.inner.lock().unwrap().phase = Phase::Finished { empty_since: None };
-        hub.leave_room(&room, &p1);
-        assert!(!hub.inner.lock().unwrap().rooms.contains_key(&code));
-    }
 
     #[test]
     fn private_room_enforces_max_racers_cap() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::new(db));
         let (room, _, _, _) = hub
-            .create_private(30, None, "Host", "mochi", Some("nyan"), None, false)
+            .create_private(30, None, "Host", "mochi", Some("nyan"), false)
             .unwrap();
         let code = room.inner.lock().unwrap().code.clone();
         for i in 1..PRIVATE_MAX_RACERS {
-            hub.join_private(&code, None, &format!("P{i}"), "mochi", None)
+            hub.join_private(&code, None, &format!("P{i}"), "mochi")
                 .unwrap();
         }
         let err = hub
-            .join_private(&code, None, "Overflow", "mochi", None)
+            .join_private(&code, None, "Overflow", "mochi")
             .err()
             .unwrap();
         assert_eq!(err, "private room is full");
@@ -4320,10 +3294,6 @@ mod tests {
             assert!(hub.allow_create_private("198.51.100.7", now));
         }
         assert!(!hub.allow_create_private("198.51.100.7", now));
-        for _ in 0..START_PRACTICE_MAX_PER_MIN {
-            assert!(hub.allow_start_practice("198.51.100.8", now));
-        }
-        assert!(!hub.allow_start_practice("198.51.100.8", now));
         for _ in 0..JOIN_PUBLIC_MAX_PER_MIN {
             assert!(hub.allow_join_public("198.51.100.9", now));
         }
@@ -4348,7 +3318,7 @@ mod tests {
         let before = db.get_profile(&pid, db::utc_days_now()).unwrap().points;
         let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
         let (room, host, _, _) = hub
-            .create_private(30, Some(pid.clone()), "Host", "mochi", Some("nyan"), None, false)
+            .create_private(30, Some(pid.clone()), "Host", "mochi", Some("nyan"), false)
             .unwrap();
         hub.handle_room_action(&room, &host, ClientMsg::AddBot);
         hub.handle_room_action(&room, &host, ClientMsg::StartRace);
@@ -4386,9 +3356,9 @@ mod tests {
         let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
 
         // Jungle and Mountain match in distinct public queues and survive sanitize_multi_style
-        let (rj, _, _, _) = hub.join_public(30, None, "JungleCat", "mochi", Some("jungle"), None, false).unwrap();
-        let (rm, _, _, _) = hub.join_public(30, None, "PeakCat", "mochi", Some("mountain"), None, false).unwrap();
-        let (rs, _, _, _) = hub.join_public(30, None, "SpaceCat", "mochi", Some("space"), None, false).unwrap();
+        let (rj, _, _, _) = hub.join_public(30, None, "JungleCat", "mochi", Some("jungle"), false).unwrap();
+        let (rm, _, _, _) = hub.join_public(30, None, "PeakCat", "mochi", Some("mountain"), false).unwrap();
+        let (rs, _, _, _) = hub.join_public(30, None, "SpaceCat", "mochi", Some("space"), false).unwrap();
         assert!(!Arc::ptr_eq(&rj, &rm) && !Arc::ptr_eq(&rj, &rs) && !Arc::ptr_eq(&rm, &rs));
         assert_eq!(rj.inner.lock().unwrap().race_style, "jungle");
         assert_eq!(rm.inner.lock().unwrap().race_style, "mountain");
@@ -4409,12 +3379,12 @@ mod tests {
         db.update_profile_with_badge(&pid, None, None, Some(Some("big_spender"))).unwrap();
 
         let (room, host, _rx, init) = hub
-            .create_private(30, Some(pid.clone()), "RichCat", "mochi", Some("jungle"), None, false)
+            .create_private(30, Some(pid.clone()), "RichCat", "mochi", Some("jungle"), false)
             .unwrap();
         assert!(init.iter().any(|m| m.contains("\"badge_id\":\"big_spender\"")), "init={init:?}");
 
         let code = room.inner.lock().unwrap().code.clone();
-        let (_, guest_id, _, _) = hub.join_private(&code, None, "Guest", "mochi", None).unwrap();
+        let (_, guest_id, _, _) = hub.join_private(&code, None, "Guest", "mochi").unwrap();
         hub.handle_room_action(&room, &guest_id, ClientMsg::SetReady { ready: true });
         hub.handle_room_action(&room, &host, ClientMsg::AddBot);
         hub.handle_room_action(&room, &host, ClientMsg::StartRace);
@@ -4447,7 +3417,7 @@ mod tests {
     fn submit_rejects_elapsed_ms_ahead_of_server_clock() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
-        let (room, host, _, _) = hub.create_private(30, None, "FastCat", "mochi", None, None, false).unwrap();
+        let (room, host, _, _) = hub.create_private(30, None, "FastCat", "mochi", None, false).unwrap();
         hub.handle_room_action(&room, &host, ClientMsg::AddBot);
         hub.handle_room_action(&room, &host, ClientMsg::StartRace);
         let t_go = Instant::now() + Duration::from_secs(4);
@@ -4495,17 +3465,11 @@ mod tests {
     }
 
     #[test]
-    fn practice_room_is_not_active_private_and_rejoin_prevents_prune() {
+    fn private_room_rejoin_prevents_prune() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let hub = Arc::new(RoomHub::new(Arc::clone(&db)));
-        let (prac_room, _, _, _) = hub
-            .start_practice(None, "Solo", "mochi", None, 60, false)
-            .unwrap();
-        let prac_code = prac_room.inner.lock().unwrap().code.clone();
-        assert!(!hub.is_active_private_room(&prac_code));
-
         let (priv_room, _host, _, _) = hub
-            .create_private(30, None, "Host", "mochi", None, None, false)
+            .create_private(30, None, "Host", "mochi", None, false)
             .unwrap();
         let priv_code = priv_room.inner.lock().unwrap().code.clone();
         assert!(hub.is_active_private_room(&priv_code));
@@ -4517,7 +3481,7 @@ mod tests {
         assert!(RoomHub::room_has_no_connected_humans(&priv_room));
         // A human re-joining before prune cancels pruning under hub lock
         let _ = hub
-            .join_private(&priv_code, None, "Joiner", "mochi", None)
+            .join_private(&priv_code, None, "Joiner", "mochi")
             .unwrap();
         assert!(!RoomHub::room_has_no_connected_humans(&priv_room));
     }
@@ -4529,10 +3493,10 @@ mod tests {
 
         // 1) Race: forged Progress without Submit cannot take Rank #1 over honest submitter
         let (race, p1, _, _) = hub
-            .create_private(30, None, "Honest", "mochi", Some("space"), None, false)
+            .create_private(30, None, "Honest", "mochi", Some("space"), false)
             .unwrap();
         let code = race.inner.lock().unwrap().code.clone();
-        let (_, p2, _, _) = hub.join_private(&code, None, "Forger", "mochi", None).unwrap();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Forger", "mochi").unwrap();
         assert!(hub.handle_room_action(&race, &p2, ClientMsg::SetReady { ready: true }).is_none());
         assert!(hub.handle_room_action(&race, &p1, ClientMsg::StartRace).is_none());
         let t_go = Instant::now() + Duration::from_secs(4);
@@ -4564,10 +3528,10 @@ mod tests {
 
         // 2) Duel: early-finish Submit after 9s with forged elapsed_ms: 2000 is floored by server_ms
         let (duel, d1, _, _) = hub
-            .create_private(10, None, "Staller", "mochi", Some("duel"), Some("sword"), false)
+            .create_private(10, None, "Staller", "mochi", Some("duel"), false)
             .unwrap();
         let dcode = duel.inner.lock().unwrap().code.clone();
-        let (_, d2, _, _) = hub.join_private(&dcode, None, "Fair", "mochi", Some("sword")).unwrap();
+        let (_, d2, _, _) = hub.join_private(&dcode, None, "Fair", "mochi").unwrap();
         assert!(hub.handle_room_action(&duel, &d2, ClientMsg::SetReady { ready: true }).is_none());
         assert!(hub.handle_room_action(&duel, &d1, ClientMsg::StartRace).is_none());
         let real_start = Instant::now() - Duration::from_secs(9);
