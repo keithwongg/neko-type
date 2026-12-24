@@ -559,5 +559,75 @@ test('styles.css themes Driver.js popover and Profile tutorial panel using CSS v
     'neko-tour-popover must use --surface, --text, and --border variables for Light/Dark/CB theme parity',
   );
   assert.match(css, /\.neko-tour-popover[\s\S]*?var\(--accent\)/, 'neko-tour-popover buttons must use --accent');
+  // Important #2: Next/Done and Skip button selectors must outrank `.driver-popover-footer button` (0,3,1)
+  assert.ok(
+    css.includes('.driver-popover.neko-tour-popover .driver-popover-footer button.driver-popover-next-btn'),
+    'next/done button selector must outrank .driver-popover-footer button',
+  );
+  assert.ok(
+    css.includes('.driver-popover.neko-tour-popover .driver-popover-footer button.neko-tour-skip-btn'),
+    'skip button selector must outrank .driver-popover-footer button',
+  );
+});
+
+test('review fix #1 & #3: persistSeen dispatches synchronously, resetOnboarding guards mid-flight account switch, and app.js guards player_id/epoch and stats/solo auto-start', async () => {
+  // 1a) persistSeen must fire synchronously on destroy before a same-tick account switch
+  let persistStartedSynchronously = false;
+  let profile = { player_id: 'p1', is_synced: true, onboarding_seen: [] };
+  withFakeDoc({}, () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: () => {},
+      getProfile: () => profile,
+      getCurrentNav: () => 'house',
+      canAutoStart: () => true,
+      persistSeen: () => {
+        persistStartedSynchronously = true;
+        return Promise.resolve();
+      },
+      persistReset: async () => {},
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+    ctrl.maybeStartAutoTour();
+    instances[0].destroy();
+    assert.equal(persistStartedSynchronously, true, 'persistSeen must be invoked synchronously before microtask yield');
+  });
+
+  // 1b) Mid-flight account switch during resetOnboarding must not clear new account state
+  let resolveReset;
+  const resetDeferred = new Promise((res) => { resolveReset = res; });
+  let p2Profile = { player_id: 'p2', is_synced: true, onboarding_seen: ['play', 'house'] };
+  const localChanges = [];
+  const ctrl2 = createOnboardingController({
+    createDriver: makeMockDriverFactory().createDriver,
+    navigateTo: () => {},
+    getProfile: () => p2Profile,
+    getCurrentNav: () => 'stats',
+    canAutoStart: () => true,
+    persistSeen: async () => {},
+    persistReset: () => resetDeferred,
+    onLocalSeenChange: (seen) => {
+      localChanges.push(seen);
+      p2Profile = { ...p2Profile, onboarding_seen: seen };
+    },
+    scheduleFrame: (cb) => { cb(); return 1; },
+  });
+  const resetPromise = ctrl2.resetOnboarding();
+  ctrl2.handleAccountSwitch('p2');
+  resolveReset();
+  const res = await resetPromise;
+  assert.equal(res.ok, false, 'stale reset completing after account switch must not report success for new account');
+  assert.equal(localChanges.length, 0, 'stale reset must not clear new account local onboarding_seen');
+  assert.deepEqual(p2Profile.onboarding_seen, ['play', 'house']);
+
+  // 1c & 3) app.js guards expectedPlayerId + onboardingEpoch in persistSeen/persistReset and excludes stats/solo in canAutoStart
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes('onboardingPersistEpoch'), 'app.js must track onboardingPersistEpoch against stale persistSeen/persistReset');
+  assert.ok(appSrc.includes('expectedPlayerId'), 'app.js must guard persistSeen/persistReset by expectedPlayerId');
+  const canAutoMatch = appSrc.match(/canAutoStart:\s*\(\)\s*=>[\s\S]*?hasRevealedSyncCode\(\)/);
+  assert.ok(canAutoMatch, 'app.js must define canAutoStart');
+  assert.ok(canAutoMatch[0].includes("navMode !== 'stats'"), 'canAutoStart must exclude Profile (stats) so exitStealth/modal-close never fires tour over Profile');
+  assert.ok(canAutoMatch[0].includes("navMode !== 'solo'"), 'canAutoStart must exclude idle solo runs so exitStealth never clobbers a loaded run');
 });
 

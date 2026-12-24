@@ -189,6 +189,7 @@ export function createOnboardingController({
   let activeSession = null;
   let sessionSeq = 0;
   let stepSeq = 0;
+  let accountEpoch = 0;
   let trackedPlayerId = null;
   const sessionDismissedIds = new Set();
 
@@ -258,9 +259,9 @@ export function createOnboardingController({
         const prof = getProfile();
         const nextSeen = effectiveSeenIds(prof);
         if (onLocalSeenChange) onLocalSeenChange(nextSeen);
-        Promise.resolve()
-          .then(() => persistSeen(session.topicIds))
-          .catch(() => {});
+        try {
+          Promise.resolve(persistSeen(session.topicIds)).catch(() => {});
+        } catch { /* ignore sync persist errors */ }
       }
 
       if (session.restoreOnDestroy && session.returnNav && getCurrentNav() !== session.returnNav) {
@@ -396,8 +397,12 @@ export function createOnboardingController({
   }
 
   async function resetOnboarding() {
+    const startEpoch = accountEpoch;
     try {
       await persistReset();
+      if (accountEpoch !== startEpoch) {
+        return { ok: false, error: 'Account changed.' };
+      }
       sessionDismissedIds.clear();
       if (onLocalSeenChange) onLocalSeenChange([]);
       return { ok: true };
@@ -411,6 +416,7 @@ export function createOnboardingController({
   }
 
   function handleAccountSwitch(nextPlayerId = null) {
+    accountEpoch += 1;
     destroyActive({ persist: false, restoreNav: false });
     trackedPlayerId = nextPlayerId || null;
     sessionDismissedIds.clear();

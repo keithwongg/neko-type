@@ -6416,20 +6416,20 @@ html.dark-mode.cb-mode .mode-pill.active .nav-badge {
   outline-offset: 1px;
 }
 
-.driver-popover.neko-tour-popover .driver-popover-next-btn {
+.driver-popover.neko-tour-popover .driver-popover-footer button.driver-popover-next-btn {
   background: var(--accent);
   border-color: var(--border);
   color: var(--accent-ink);
 }
 
-.driver-popover.neko-tour-popover .driver-popover-next-btn:hover,
-.driver-popover.neko-tour-popover .driver-popover-next-btn:focus-visible {
+.driver-popover.neko-tour-popover .driver-popover-footer button.driver-popover-next-btn:hover,
+.driver-popover.neko-tour-popover .driver-popover-footer button.driver-popover-next-btn:focus-visible {
   background: var(--accent-hover);
   border-color: var(--border);
   color: var(--accent-ink);
 }
 
-.driver-popover.neko-tour-popover .neko-tour-skip-btn {
+.driver-popover.neko-tour-popover .driver-popover-footer button.neko-tour-skip-btn {
   background: transparent;
   border-color: transparent;
   color: var(--muted);
@@ -6438,8 +6438,8 @@ html.dark-mode.cb-mode .mode-pill.active .nav-badge {
   padding: 6px 7px;
 }
 
-.driver-popover.neko-tour-popover .neko-tour-skip-btn:hover,
-.driver-popover.neko-tour-popover .neko-tour-skip-btn:focus-visible {
+.driver-popover.neko-tour-popover .driver-popover-footer button.neko-tour-skip-btn:hover,
+.driver-popover.neko-tour-popover .driver-popover-footer button.neko-tour-skip-btn:focus-visible {
   background: var(--surface-2);
   border-color: var(--border-soft);
   color: var(--text);

@@ -312,6 +312,7 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
   }
   if (isAppOffline) setOffline(false);
   if (prev?.player_id && prev.player_id !== prof.player_id) {
+    onboardingPersistEpoch += 1;
     onboarding.handleAccountSwitch(prof.player_id);
   }
   if (accountChanged) specialEvents.resetForAccount();
@@ -1703,9 +1704,12 @@ const specialEvents = createSpecialEventsController({
     || Boolean(document.querySelector('dialog[open]')),
 });
 
+let onboardingPersistEpoch = 0;
+
 const stats = createStatsController({
   onProfileRefresh: (prof) => (prof?.player_id ? applyProfileEverywhere(prof) : refreshProfile()),
   onLogout() {
+    onboardingPersistEpoch += 1;
     onboarding.handleAccountSwitch(null);
     clearWelcomeSeen();
     lastAppNav = 'house';
@@ -1747,26 +1751,46 @@ const onboarding = createOnboardingController({
   canAutoStart: () => !stealth.isActive()
     && navMode !== 'guide'
     && navMode !== 'battle'
+    && navMode !== 'stats'
+    && navMode !== 'solo'
     && !finishing
     && engine?.getSnapshot(performance.now()).status !== 'running'
     && !document.querySelector('dialog[open]')
     && !stats.hasRevealedSyncCode(),
   async persistSeen(ids) {
+    const expectedPlayerId = profileData?.player_id || '';
+    if (!expectedPlayerId) return;
+    const myEpoch = onboardingPersistEpoch;
     const { res, data } = await fetchJson('/api/profile/update', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ onboarding_seen_add: ids }),
     });
-    if (res.ok && data?.player_id) applyProfileEverywhere(data);
+    if (
+      res.ok
+      && data?.player_id === expectedPlayerId
+      && profileData?.player_id === expectedPlayerId
+      && myEpoch === onboardingPersistEpoch
+    ) {
+      applyProfileEverywhere(data);
+    }
   },
   async persistReset() {
+    const expectedPlayerId = profileData?.player_id || '';
+    const myEpoch = ++onboardingPersistEpoch;
     const { res, data } = await fetchJson('/api/profile/update', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ onboarding_reset: true }),
     });
     if (!res.ok) throw new Error(data?.error || 'Could not reset onboarding.');
-    if (data?.player_id) applyProfileEverywhere(data);
+    if (
+      data?.player_id === expectedPlayerId
+      && profileData?.player_id === expectedPlayerId
+      && myEpoch === onboardingPersistEpoch
+    ) {
+      applyProfileEverywhere(data);
+    }
   },
   onLocalSeenChange(seen) {
     if (!profileData) return;
