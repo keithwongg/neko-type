@@ -343,6 +343,10 @@ pub struct UpdateProfileRequest {
     active_cat_id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     active_badge_id: Option<Option<String>>,
+    #[serde(default)]
+    onboarding_seen_add: Option<Vec<String>>,
+    #[serde(default)]
+    onboarding_reset: Option<bool>,
 }
 
 pub async fn post_profile_update(
@@ -358,8 +362,15 @@ pub async fn post_profile_update(
         .run(move |db| {
             let (pid, cookie) = ensure_player_limited(db, &headers, &guest_limiter, &ip)?;
             let badge_arg = req.active_badge_id.as_ref().map(|opt| opt.as_deref());
-            db.update_profile_with_badge(&pid, req.nickname.as_deref(), req.active_cat_id.as_deref(), badge_arg)
-                .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
+            db.update_profile_full(
+                &pid,
+                req.nickname.as_deref(),
+                req.active_cat_id.as_deref(),
+                badge_arg,
+                req.onboarding_seen_add.as_deref(),
+                req.onboarding_reset.unwrap_or(false),
+            )
+            .map_err(|msg| api_err(StatusCode::BAD_REQUEST, msg))?;
             let profile = db
                 .get_profile(&pid, db::utc_days_now())
                 .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
@@ -1567,5 +1578,89 @@ mod tests {
             .unwrap();
         assert_eq!(reset_res.status(), StatusCode::OK);
         assert_eq!(db.get_mastery(&pid).unwrap().tracked_pairs, 0);
+    }
+
+    #[tokio::test]
+    async fn api_profile_update_onboarding_seen_add_and_reset() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+        let (pid, tok) = db.create_guest().unwrap();
+        db.generate_sync_code(&pid, Some(&tok)).unwrap();
+        let cookie = format!("neko_session={tok}");
+
+        let p0_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/profile")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(p0_res.status(), StatusCode::OK);
+        let p0: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(p0_res.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(p0["onboarding_seen"], serde_json::json!([]));
+
+        let add1 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/update")
+                    .header("content-type", "application/json")
+                    .header(COOKIE, &cookie)
+                    .body(Body::from(r#"{"onboarding_seen_add":["play","profile","INVALID!"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(add1.status(), StatusCode::OK);
+        let p1: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(add1.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(p1["onboarding_seen"], serde_json::json!(["play", "profile"]));
+
+        let add2 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/update")
+                    .header("content-type", "application/json")
+                    .header(COOKIE, &cookie)
+                    .body(Body::from(r#"{"onboarding_seen_add":["house"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(add2.status(), StatusCode::OK);
+        let p2: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(add2.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(p2["onboarding_seen"], serde_json::json!(["play", "profile", "house"]));
+
+        let reset = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/profile/update")
+                    .header("content-type", "application/json")
+                    .header(COOKIE, &cookie)
+                    .body(Body::from(r#"{"onboarding_reset":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset.status(), StatusCode::OK);
+        let p3: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(reset.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(p3["onboarding_seen"], serde_json::json!([]));
     }
 }

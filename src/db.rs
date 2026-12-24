@@ -27,6 +27,34 @@ pub const PAIR_DECAY_THRESHOLD: u32 = 400;
 pub const PAIR_MIN_ATTEMPTS: u32 = 5;
 const MAX_PAIR_RUN_ATTEMPTS: u32 = 200;
 const MAX_PAIR_TRANSITION_MS: u32 = 2_000;
+pub const MAX_ONBOARDING_TOPICS: usize = 64;
+const MAX_ONBOARDING_TOPIC_LEN: usize = 32;
+
+pub fn is_valid_onboarding_topic(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= MAX_ONBOARDING_TOPIC_LEN
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+}
+
+pub fn sanitize_onboarding_seen(ids: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for id in ids {
+        if out.len() >= MAX_ONBOARDING_TOPICS {
+            break;
+        }
+        if is_valid_onboarding_topic(id) && seen.insert(id.as_str()) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+fn parse_onboarding_seen_json(raw: &str) -> Vec<String> {
+    let parsed: Vec<String> = serde_json::from_str(raw).unwrap_or_default();
+    sanitize_onboarding_seen(&parsed)
+}
 
 pub type PairStatsMap = HashMap<String, [u32; 3]>;
 
@@ -478,6 +506,7 @@ pub struct ProfilePayload {
     pub placements: Vec<Placement>,
     pub social_unread: u32,
     pub pending_special_events: Vec<&'static catalog::SpecialEventDef>,
+    pub onboarding_seen: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -701,6 +730,8 @@ pub struct PlayerBackupData {
     pub special_event_claims: Vec<String>,
     #[serde(default)]
     pub mastery_pairs: PairStatsMap,
+    #[serde(default)]
+    pub onboarding_seen: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -811,6 +842,7 @@ pub fn default_guest_profile() -> ProfilePayload {
             .into_iter()
             .filter(|e| !e.synced_only)
             .collect(),
+        onboarding_seen: Vec::new(),
     }
 }
 
@@ -847,7 +879,8 @@ CREATE TABLE IF NOT EXISTS players (
     total_runs      INTEGER NOT NULL DEFAULT 0,
     best_wpm        INTEGER NOT NULL DEFAULT 0,
     created_at      INTEGER NOT NULL,
-    auth_epoch      INTEGER NOT NULL DEFAULT 0
+    auth_epoch      INTEGER NOT NULL DEFAULT 0,
+    onboarding_seen TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -1214,6 +1247,14 @@ impl Db {
             )
             .map_err(|e| format!("sqlite player_mastery: {e}"))?;
             conn.pragma_update(None, "user_version", 7)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
+        if user_version < 8 {
+            let _ = conn.execute(
+                "ALTER TABLE players ADD COLUMN onboarding_seen TEXT NOT NULL DEFAULT '[]'",
+                [],
+            );
+            conn.pragma_update(None, "user_version", 8)
                 .map_err(|e| format!("sqlite user_version: {e}"))?;
         }
         Ok(())
@@ -1586,13 +1627,14 @@ impl Db {
             total_runs: u32,
             best_wpm: u32,
             has_sync: bool,
+            onboarding_seen_raw: String,
         }
 
         let row = conn
             .query_row(
                 "SELECT nickname, active_cat_id, active_badge_id, points, house_tier, wall_theme, floor_theme,
                         streak_days, best_streak, last_daily_date, total_runs, best_wpm,
-                        sync_hash IS NOT NULL
+                        sync_hash IS NOT NULL, onboarding_seen
                  FROM players WHERE id = ?1",
                 params![player_id],
                 |r| {
@@ -1610,6 +1652,7 @@ impl Db {
                         total_runs: r.get(10)?,
                         best_wpm: r.get(11)?,
                         has_sync: r.get::<_, i64>(12)? != 0,
+                        onboarding_seen_raw: r.get(13)?,
                     })
                 },
             )
@@ -1757,6 +1800,7 @@ impl Db {
             placements,
             social_unread,
             pending_special_events,
+            onboarding_seen: parse_onboarding_seen_json(&row.onboarding_seen_raw),
         })
     }
 
@@ -1840,12 +1884,25 @@ impl Db {
         self.update_profile_with_badge(player_id, nickname, active_cat_id, None)
     }
 
+    #[cfg(test)]
     pub fn update_profile_with_badge(
         &self,
         player_id: &str,
         nickname: Option<&str>,
         active_cat_id: Option<&str>,
         active_badge_id: Option<Option<&str>>,
+    ) -> Result<(), &'static str> {
+        self.update_profile_full(player_id, nickname, active_cat_id, active_badge_id, None, false)
+    }
+
+    pub fn update_profile_full(
+        &self,
+        player_id: &str,
+        nickname: Option<&str>,
+        active_cat_id: Option<&str>,
+        active_badge_id: Option<Option<&str>>,
+        onboarding_seen_add: Option<&[String]>,
+        onboarding_reset: bool,
     ) -> Result<(), &'static str> {
         let mut conn = self.lock_write();
         let tx = conn
@@ -1895,6 +1952,31 @@ impl Db {
             tx.execute(
                 "UPDATE players SET active_badge_id = ?1 WHERE id = ?2",
                 params![badge_opt, player_id],
+            )
+            .map_err(|_| "db update failed")?;
+        }
+
+        if onboarding_reset || onboarding_seen_add.is_some() {
+            let mut merged: Vec<String> = if onboarding_reset {
+                Vec::new()
+            } else {
+                let raw: String = tx
+                    .query_row(
+                        "SELECT onboarding_seen FROM players WHERE id = ?1",
+                        params![player_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| "player not found")?;
+                parse_onboarding_seen_json(&raw)
+            };
+            if let Some(add_ids) = onboarding_seen_add {
+                merged.extend(add_ids.iter().cloned());
+                merged = sanitize_onboarding_seen(&merged);
+            }
+            let encoded = serde_json::to_string(&merged).unwrap_or_else(|_| "[]".to_string());
+            tx.execute(
+                "UPDATE players SET onboarding_seen = ?1 WHERE id = ?2",
+                params![encoded, player_id],
             )
             .map_err(|_| "db update failed")?;
         }
@@ -3029,10 +3111,12 @@ impl Db {
         let mut data: PlayerBackupData = conn
             .query_row(
                 "SELECT nickname, active_cat_id, active_badge_id, points, house_tier, wall_theme, floor_theme,
-                        streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at, auth_epoch
+                        streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at, auth_epoch,
+                        onboarding_seen
                  FROM players WHERE id = ?1",
                 params![player_id],
                 |r| {
+                    let onboarding_raw: String = r.get(14)?;
                     Ok(PlayerBackupData {
                         player_id: player_id.to_string(),
                         exported_at: unix_secs_now(),
@@ -3058,6 +3142,7 @@ impl Db {
                         runs: Vec::new(),
                         special_event_claims: Vec::new(),
                         mastery_pairs: HashMap::new(),
+                        onboarding_seen: parse_onboarding_seen_json(&onboarding_raw),
                     })
                 },
             )
@@ -3253,11 +3338,14 @@ impl Db {
             RestoreMode::Relinked
         } else {
             let clean_nick = sanitize_nickname(&data.nickname);
+            let clean_onboarding = serde_json::to_string(&sanitize_onboarding_seen(&data.onboarding_seen))
+                .unwrap_or_else(|_| "[]".to_string());
             tx.execute(
                 "INSERT INTO players (
                     id, nickname, active_cat_id, points, house_tier, wall_theme, floor_theme,
-                    streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at, auth_epoch
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                    streak_days, best_streak, last_daily_date, total_runs, best_wpm, created_at, auth_epoch,
+                    onboarding_seen
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     data.player_id,
                     clean_nick,
@@ -3273,6 +3361,7 @@ impl Db {
                     data.best_wpm,
                     data.created_at,
                     data.auth_epoch,
+                    clean_onboarding,
                 ],
             )
             .map_err(|_| "failed to restore player")?;
@@ -5146,7 +5235,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "wal");
             assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
             assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
-            assert_eq!(ver, 7, "user_version should mark legacy migrations done");
+            assert_eq!(ver, 8, "user_version should mark legacy migrations done");
         }
 
         // Writer commit is immediately visible through read_conn
@@ -5340,7 +5429,7 @@ mod tests {
         .unwrap();
         Db::init_schema(&conn).unwrap();
         let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(ver, 7);
+        assert_eq!(ver, 8);
         let idxs: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
             .unwrap()
@@ -5366,6 +5455,7 @@ mod tests {
             .collect();
         assert!(cols.iter().any(|c| c == "active_badge_id"));
         assert!(cols.iter().any(|c| c == "auth_epoch"));
+        assert!(cols.iter().any(|c| c == "onboarding_seen"));
         let has_index = |name: &str| -> bool {
             conn.query_row(
                 "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
@@ -6158,5 +6248,127 @@ mod tests {
             "avg_ms must stay proportional across scaling, got {}",
             ec3.avg_ms
         );
+    }
+
+    #[test]
+    fn onboarding_seen_migration_merge_sanitization_cap_and_reset() {
+        // v7 DB with an existing synced player migrates to v8 with onboarding_seen == [] (no backfill)
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE players (
+                id TEXT PRIMARY KEY,
+                sync_hash TEXT UNIQUE,
+                sync_code TEXT,
+                nickname TEXT NOT NULL,
+                active_cat_id TEXT NOT NULL DEFAULT 'mochi',
+                active_badge_id TEXT,
+                points INTEGER NOT NULL DEFAULT 150,
+                house_tier INTEGER NOT NULL DEFAULT 0,
+                wall_theme TEXT NOT NULL DEFAULT 'cream',
+                floor_theme TEXT NOT NULL DEFAULT 'oak',
+                streak_days INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0,
+                last_daily_date TEXT,
+                total_runs INTEGER NOT NULL DEFAULT 0,
+                best_wpm INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                auth_epoch INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO players (id, sync_hash, nickname, created_at)
+            VALUES ('p-old', 'hash-old', 'OldSynced', 1700000000);
+            PRAGMA user_version = 7;",
+        )
+        .unwrap();
+        Db::init_schema(&conn).unwrap();
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(ver, 8);
+        let raw_seen: String = conn
+            .query_row("SELECT onboarding_seen FROM players WHERE id = 'p-old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(raw_seen, "[]", "existing synced users must start at [] on first deployment");
+
+        // Additive merge + sanitization + concurrent nickname update + 64-topic cap + reset
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+        let p0 = db.get_profile(&pid, 20_000).unwrap();
+        assert!(p0.onboarding_seen.is_empty());
+
+        let dirty = vec![
+            "play".to_string(),
+            "house".to_string(),
+            "play".to_string(),
+            "BAD!".to_string(),
+            "Upper".to_string(),
+            "a".repeat(33),
+            String::new(),
+        ];
+        db.update_profile_full(&pid, Some("MochiTour"), None, None, Some(&dirty), false)
+            .unwrap();
+        let p1 = db.get_profile(&pid, 20_000).unwrap();
+        assert_eq!(p1.nickname, "MochiTour");
+        assert_eq!(p1.onboarding_seen, vec!["play", "house"]);
+
+        // Second tab additive union preserves earlier entries
+        db.update_profile_full(&pid, None, None, None, Some(&["social".to_string(), "play".to_string()]), false)
+            .unwrap();
+        let p2 = db.get_profile(&pid, 20_000).unwrap();
+        assert_eq!(p2.onboarding_seen, vec!["play", "house", "social"]);
+
+        // Cap at MAX_ONBOARDING_TOPICS (64)
+        let many: Vec<String> = (0..80).map(|i| format!("topic_{i}")).collect();
+        db.update_profile_full(&pid, None, None, None, Some(&many), false).unwrap();
+        let p3 = db.get_profile(&pid, 20_000).unwrap();
+        assert_eq!(p3.onboarding_seen.len(), MAX_ONBOARDING_TOPICS);
+        assert_eq!(p3.onboarding_seen[0], "play");
+
+        // Reset clears back to []
+        db.update_profile_full(&pid, None, None, None, None, true).unwrap();
+        let p4 = db.get_profile(&pid, 20_000).unwrap();
+        assert!(p4.onboarding_seen.is_empty());
+    }
+
+    #[test]
+    fn signed_backup_round_trips_onboarding_seen_and_handles_legacy() {
+        let db1 = Db::open_in_memory().unwrap();
+        let (pid, _) = db1.create_guest().unwrap();
+        db1.update_profile_full(
+            &pid,
+            None,
+            None,
+            None,
+            Some(&["play".to_string(), "cats".to_string()]),
+            false,
+        )
+        .unwrap();
+        let secret = BackupSecret::from_bytes(b"onboarding-secret-0123456789abcd");
+        let (env, _) = db1.export_signed_backup(&pid, &secret).unwrap();
+
+        // Fresh restore preserves onboarding_seen
+        let db2 = Db::open_in_memory().unwrap();
+        let (restored, _, _) = db2.restore_signed_backup(&env, &secret, None).unwrap();
+        assert_eq!(
+            db2.get_profile(&restored, 20_000).unwrap().onboarding_seen,
+            vec!["play", "cats"]
+        );
+
+        // Relink onto live DB preserves live onboarding_seen
+        db1.update_profile_full(&pid, None, None, None, Some(&["gacha".to_string()]), false)
+            .unwrap();
+        let (relinked, _, mode) = db1.restore_signed_backup(&env, &secret, None).unwrap();
+        assert_eq!(mode, RestoreMode::Relinked);
+        assert_eq!(
+            db1.get_profile(&relinked, 20_000).unwrap().onboarding_seen,
+            vec!["play", "cats", "gacha"]
+        );
+
+        // Legacy pre-v8 backup omitting onboarding_seen restores cleanly to []
+        let mut v: serde_json::Value = serde_json::from_str(&env.payload).unwrap();
+        v.as_object_mut().unwrap().remove("onboarding_seen");
+        let legacy_payload = serde_json::to_string(&v).unwrap();
+        let legacy_sig = secret.sign_hex(legacy_payload.as_bytes());
+        let legacy_env = SignedBackupEnvelope { v: 1, payload: legacy_payload, sig: legacy_sig };
+        let db3 = Db::open_in_memory().unwrap();
+        let (restored3, _, _) = db3.restore_signed_backup(&legacy_env, &secret, None).unwrap();
+        assert!(db3.get_profile(&restored3, 20_000).unwrap().onboarding_seen.is_empty());
     }
 }
