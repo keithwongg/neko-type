@@ -5092,65 +5092,73 @@ button.train-pair-chip:hover {
   color: var(--subtle);
 }
 
-body.dark .train-pair-chip.is-weak,
-body.dark .train-key.is-weak,
-body.dark .train-legend-item.is-weak {
+html.dark-mode .train-pair-chip.is-weak,
+html.dark-mode .train-key.is-weak,
+html.dark-mode .train-legend-item.is-weak {
   background: #4b1d20;
   border-color: #e87a7a;
   color: #ffd7d7;
 }
 
-body.dark .train-pair-chip.is-watch,
-body.dark .train-key.is-watch,
-body.dark .train-legend-item.is-watch {
+html.dark-mode .train-pair-chip.is-watch,
+html.dark-mode .train-key.is-watch,
+html.dark-mode .train-legend-item.is-watch {
   background: #473615;
   border-color: #e6b84c;
   color: #ffefc2;
 }
 
-body.dark .train-pair-chip.is-strong,
-body.dark .train-key.is-strong,
-body.dark .train-legend-item.is-strong {
+html.dark-mode .train-pair-chip.is-strong,
+html.dark-mode .train-key.is-strong,
+html.dark-mode .train-legend-item.is-strong {
   background: #173d2b;
   border-color: #5cc48e;
   color: #d2f9e3;
 }
 
-body.cb .train-pair-chip.is-weak,
-body.cb .train-key.is-weak,
-body.cb .train-legend-item.is-weak {
+html.cb-mode .train-pair-chip.is-weak,
+html.cb-mode .train-key.is-weak,
+html.cb-mode .train-legend-item.is-weak {
   background: #fce0d4;
   border-color: #c44a14;
   color: #6e2304;
 }
 
-body.cb .train-pair-chip.is-watch,
-body.cb .train-key.is-watch,
-body.cb .train-legend-item.is-watch {
+html.cb-mode .train-pair-chip.is-watch,
+html.cb-mode .train-key.is-watch,
+html.cb-mode .train-legend-item.is-watch {
   background: #fdf1c8;
   border-color: #9e7300;
   color: #543b00;
 }
 
-body.cb .train-pair-chip.is-strong,
-body.cb .train-key.is-strong,
-body.cb .train-legend-item.is-strong {
+html.cb-mode .train-pair-chip.is-strong,
+html.cb-mode .train-key.is-strong,
+html.cb-mode .train-legend-item.is-strong {
   background: #d7ecfa;
   border-color: #1668a8;
   color: #0b3a63;
 }
 
-body.dark.cb .train-pair-chip.is-weak,
-body.dark.cb .train-key.is-weak,
-body.dark.cb .train-legend-item.is-weak {
+html.dark-mode.cb-mode .train-pair-chip.is-weak,
+html.dark-mode.cb-mode .train-key.is-weak,
+html.dark-mode.cb-mode .train-legend-item.is-weak {
   background: #4f2210;
   border-color: #f08354;
   color: #ffe0d1;
 }
 
-body.dark.cb .train-pair-chip.is-strong,
-body.dark.cb .train-key.is-strong,
-body.dark.cb .train-legend-item.is-strong {
+html.dark-mode.cb-mode .train-pair-chip.is-watch,
+html.dark-mode.cb-mode .train-key.is-watch,
+html.dark-mode.cb-mode .train-legend-item.is-watch {
+  background: #473610;
+  border-color: #f0c24b;
+  color: #fff0c2;
+}
+
+html.dark-mode.cb-mode .train-pair-chip.is-strong,
+html.dark-mode.cb-mode .train-key.is-strong,
+html.dark-mode.cb-mode .train-legend-item.is-strong {
   background: #12334f;
   border-color: #62b6f0;
   color: #d6effc;

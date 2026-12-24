@@ -104,6 +104,28 @@ export function createTrainController({ container, onStartDrill, fetchImpl = fet
   let starting = false;
   let resetting = false;
   let loadError = '';
+  let fetchSeq = 0;
+
+  const FOCUS_ATTRS = [
+    'data-train-action',
+    'data-train-key',
+    'data-train-weak-pair',
+    'data-train-tray-pair',
+    'data-train-mode',
+    'data-train-words',
+  ];
+
+  function captureFocusedSelector() {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!active || !container || !container.contains?.(active)) return null;
+    for (const attr of FOCUS_ATTRS) {
+      const val = active.getAttribute?.(attr);
+      if (val !== null && val !== undefined && val !== '') {
+        return `[${attr}="${val}"]`;
+      }
+    }
+    return null;
+  }
 
   function resetConfirmState() {
     if (!resetArmed) return;
@@ -127,11 +149,13 @@ export function createTrainController({ container, onStartDrill, fetchImpl = fet
   }
 
   async function fetchMastery() {
+    const seq = ++fetchSeq;
     loadError = '';
     try {
       const res = await fetchImpl('/api/train/mastery', { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`status ${res.status}`);
       const data = await res.json();
+      if (seq !== fetchSeq) return;
       mastery = {
         total_attempts: data?.total_attempts || 0,
         tracked_pairs: data?.tracked_pairs || 0,
@@ -140,6 +164,7 @@ export function createTrainController({ container, onStartDrill, fetchImpl = fet
         top_weak: Array.isArray(data?.top_weak) ? data.top_weak : [],
       };
     } catch {
+      if (seq !== fetchSeq) return;
       loadError = 'Could not load mastery stats — try again shortly.';
     }
     render();
@@ -172,6 +197,7 @@ export function createTrainController({ container, onStartDrill, fetchImpl = fet
     }
     resetArmed = false;
     resetting = true;
+    fetchSeq += 1;
     render();
     try {
       const res = await fetchImpl('/api/train/reset', {
@@ -182,18 +208,18 @@ export function createTrainController({ container, onStartDrill, fetchImpl = fet
       selectedPairs = [];
       mode = 'auto';
       activeKey = null;
+      resetting = false;
       await fetchMastery();
     } catch {
-      loadError = 'Could not reset mastery stats.';
-      render();
-    } finally {
       resetting = false;
+      loadError = 'Could not reset mastery stats.';
       render();
     }
   }
 
   function render() {
     if (!container) return;
+    const focusSel = captureFocusedSelector();
     container.replaceChildren();
 
     const isCalibration = mastery.tracked_pairs < 5;
@@ -451,6 +477,10 @@ export function createTrainController({ container, onStartDrill, fetchImpl = fet
 
     actions.append(startBtn, resetBtn);
     container.appendChild(actions);
+
+    if (focusSel) {
+      container.querySelector?.(focusSel)?.focus?.();
+    }
   }
 
   return {

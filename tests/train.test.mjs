@@ -41,11 +41,29 @@ function makeMockEl(id = '', tagName = 'DIV') {
       if (!listeners.has(ev)) listeners.set(ev, []);
       listeners.get(ev).push(fn);
     },
+    focused: false,
+    focus() {
+      this.focused = true;
+      if (globalThis.document) globalThis.document.activeElement = this;
+    },
+    contains(target) {
+      if (target === this) return true;
+      for (const c of this.children || []) {
+        if (c && typeof c === 'object' && c.contains?.(target)) return true;
+      }
+      return false;
+    },
     click() {
       if (this.disabled) return;
       for (const fn of listeners.get('click') || []) fn({ target: this, preventDefault() {}, stopPropagation() {} });
     },
-    replaceChildren(...xs) { this.children = []; this.append(...xs); },
+    replaceChildren(...xs) {
+      if (globalThis.document?.activeElement && this.contains(globalThis.document.activeElement)) {
+        globalThis.document.activeElement = null;
+      }
+      this.children = [];
+      this.append(...xs);
+    },
     append(...xs) {
       for (const x of xs) {
         if (x && typeof x === 'object') x.parentElement = this;
@@ -90,6 +108,7 @@ function makeMockEl(id = '', tagName = 'DIV') {
 function installDom() {
   const prevDoc = globalThis.document;
   globalThis.document = {
+    activeElement: null,
     createElement: (tag = 'div') => makeMockEl('', tag),
   };
   return () => { globalThis.document = prevDoc; };
@@ -265,4 +284,101 @@ test('index.html has Skill Mastery train banner, results pair container, and cle
     assert.ok(html.includes(`id="${id}"`), `missing #${id} in index.html`);
   }
   assert.equal(/Katana parry QTE|custom dummy|dummy dojo/i.test(html), false, 'stale dummy dojo copy remains');
+});
+
+test('styles.css uses html.dark-mode and html.cb-mode selectors for train mastery (not body.dark/body.cb)', () => {
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  assert.equal(/body\.dark[\s.]*\.train-|body\.cb[\s.]*\.train-/.test(css), false, 'must not use inactive body.dark/body.cb selectors for train mastery');
+  assert.ok(css.includes('html.dark-mode .train-key.is-weak'), 'missing html.dark-mode train mastery rules');
+  assert.ok(css.includes('html.cb-mode .train-key.is-weak'), 'missing html.cb-mode train mastery rules');
+  assert.ok(css.includes('html.dark-mode.cb-mode .train-key.is-watch'), 'missing html.dark-mode.cb-mode .is-watch rule');
+});
+
+test('createTrainController preserves keyboard focus across re-renders and ignores stale fetchMastery after reset', async () => {
+  const cleanup = installDom();
+  try {
+    const { createTrainController } = await import('../static/js/train.js');
+    const container = makeMockEl('solo-train-panel');
+
+    const stalePayload = {
+      total_attempts: 40,
+      tracked_pairs: 6,
+      median_ms: 170,
+      pairs: [
+        { pair: 'ec', hits: 16, misses: 4, accuracy: 80.0, avg_ms: 260, weakness: 0.81, band: 'weak' },
+      ],
+      top_weak: [
+        { pair: 'ec', hits: 16, misses: 4, accuracy: 80.0, avg_ms: 260, weakness: 0.81, band: 'weak' },
+      ],
+    };
+    const emptyPayload = { total_attempts: 0, tracked_pairs: 0, median_ms: 0, pairs: [], top_weak: [] };
+
+    let resolveSlowFirst;
+    let getCount = 0;
+    const fetchImpl = (url, opts = {}) => {
+      if (opts.method === 'POST' && url === '/api/train/reset') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+      }
+      getCount += 1;
+      if (getCount === 1) {
+        return new Promise((res) => { resolveSlowFirst = res; });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => emptyPayload });
+    };
+
+    const ctrl = createTrainController({ container, onStartDrill: async () => {}, fetchImpl });
+
+    // Start slow initial open(), then click reset twice while initial GET is still in flight
+    const openPromise = ctrl.open();
+    // Wait a tick for initial render? open() hasn't rendered yet; trigger a fresh render via reset after initial quick payload:
+    // Better: test focus preservation first on a rendered key & reset button!
+    resolveSlowFirst({ ok: true, status: 200, json: async () => stalePayload });
+    await openPromise;
+
+    // 1. Focus preservation on QWERTY key click and reset arming click
+    const keyR = container.querySelector('[data-train-key="r"]');
+    keyR.focus();
+    keyR.click();
+    assert.equal(globalThis.document.activeElement?.getAttribute?.('data-train-key'), 'r', 'QWERTY key must keep focus after re-render');
+
+    const resetBtn = container.querySelector('[data-train-action="reset"]');
+    resetBtn.focus();
+    resetBtn.click();
+    assert.equal(globalThis.document.activeElement?.getAttribute?.('data-train-action'), 'reset', 'reset button must keep focus when armed to confirm reset?');
+
+    // 2. Stale fetchMastery race: call 1 populates UI, call 2 is slow refresh(), then reset fires call 3 (empty), then slow call 2 resolves with stale data
+    let resolveSlowRefresh;
+    let calls2 = 0;
+    const container2 = makeMockEl('solo-train-panel-2');
+    const ctrl2 = createTrainController({
+      container: container2,
+      onStartDrill: async () => {},
+      fetchImpl: (url, opts = {}) => {
+        if (opts.method === 'POST' && url === '/api/train/reset') {
+          return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+        }
+        calls2 += 1;
+        if (calls2 === 1) return Promise.resolve({ ok: true, status: 200, json: async () => stalePayload });
+        if (calls2 === 2) return new Promise((res) => { resolveSlowRefresh = res; });
+        return Promise.resolve({ ok: true, status: 200, json: async () => emptyPayload });
+      },
+    });
+    await ctrl2.open();
+    const slowRefresh = ctrl2.refresh();
+    container2.querySelector('[data-train-action="reset"]').click();
+    container2.querySelector('[data-train-action="reset"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(container2.querySelectorAll('[data-train-weak-pair]').length, 0, 'reset should clear weak chips');
+
+    // Now the stale refresh resolves AFTER reset completed — must be ignored!
+    resolveSlowRefresh({ ok: true, status: 200, json: async () => stalePayload });
+    await slowRefresh;
+    assert.equal(
+      container2.querySelectorAll('[data-train-weak-pair]').length,
+      0,
+      'stale fetchMastery resolving after reset must not resurrect old weak pairs',
+    );
+  } finally {
+    cleanup();
+  }
 });

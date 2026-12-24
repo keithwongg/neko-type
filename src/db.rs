@@ -87,6 +87,36 @@ pub fn sanitize_pair_stats(raw: &PairStatsMap, max_per_pair: u32) -> PairStatsMa
     clean
 }
 
+fn decay_pair_entry(mut hits: u32, mut misses: u32, mut total_ms: u32) -> [u32; 3] {
+    while hits.saturating_add(misses) > PAIR_DECAY_THRESHOLD {
+        hits = ((u64::from(hits) * 3) / 4) as u32;
+        misses = ((u64::from(misses) * 3) / 4) as u32;
+        total_ms = ((u64::from(total_ms) * 3) / 4) as u32;
+    }
+    [hits, misses, total_ms]
+}
+
+fn sanitize_backup_pair_stats(raw: &PairStatsMap) -> PairStatsMap {
+    let mut clean = PairStatsMap::new();
+    for (k, &[raw_hits, raw_misses, raw_ms]) in raw {
+        if !crate::words::is_valid_pair(k) {
+            continue;
+        }
+        if raw_hits == 0 && raw_misses == 0 {
+            continue;
+        }
+        // Cap absurd raw counts safely before proportional decay so avg_ms ratio is preserved.
+        let capped_hits = raw_hits.min(100_000);
+        let capped_misses = raw_misses.min(100_000);
+        let capped_ms = raw_ms.min(capped_hits.saturating_mul(MAX_PAIR_TRANSITION_MS));
+        let [hits, misses, total_ms] = decay_pair_entry(capped_hits, capped_misses, capped_ms);
+        if hits > 0 || misses > 0 {
+            clean.insert(k.clone(), [hits, misses, total_ms]);
+        }
+    }
+    clean
+}
+
 fn prune_pair_map(map: &mut PairStatsMap) {
     if map.len() <= MAX_MASTERY_PAIRS {
         return;
@@ -1215,15 +1245,10 @@ impl Db {
 
         for (pair, [dh, dm, dms]) in clean {
             let entry = map.entry(pair).or_insert([0, 0, 0]);
-            let mut hits = entry[0].saturating_add(dh);
-            let mut misses = entry[1].saturating_add(dm);
-            let mut total_ms = entry[2].saturating_add(dms);
-            if hits.saturating_add(misses) > PAIR_DECAY_THRESHOLD {
-                hits = ((u64::from(hits) * 3) / 4) as u32;
-                misses = ((u64::from(misses) * 3) / 4) as u32;
-                total_ms = ((u64::from(total_ms) * 3) / 4) as u32;
-            }
-            *entry = [hits, misses, total_ms];
+            let hits = entry[0].saturating_add(dh);
+            let misses = entry[1].saturating_add(dm);
+            let total_ms = entry[2].saturating_add(dms);
+            *entry = decay_pair_entry(hits, misses, total_ms);
         }
         prune_pair_map(&mut map);
 
@@ -3167,7 +3192,7 @@ impl Db {
                 .map_err(|_| "db query failed")?;
             if let Some(json_str) = raw {
                 if let Ok(parsed) = serde_json::from_str::<PairStatsMap>(&json_str) {
-                    data.mastery_pairs = sanitize_pair_stats(&parsed, PAIR_DECAY_THRESHOLD);
+                    data.mastery_pairs = sanitize_backup_pair_stats(&parsed);
                 }
             }
         }
@@ -3407,7 +3432,7 @@ impl Db {
             }
 
             if !data.mastery_pairs.is_empty() {
-                let mut clean_mastery = sanitize_pair_stats(&data.mastery_pairs, PAIR_DECAY_THRESHOLD);
+                let mut clean_mastery = sanitize_backup_pair_stats(&data.mastery_pairs);
                 prune_pair_map(&mut clean_mastery);
                 if !clean_mastery.is_empty() {
                     let serialized = serde_json::to_string(&clean_mastery)
@@ -6079,5 +6104,59 @@ mod tests {
         let db3 = Db::open_in_memory().unwrap();
         let (restored3, _, _) = db3.restore_signed_backup(&legacy_env, &secret, None).unwrap();
         assert_eq!(db3.get_mastery(&restored3).unwrap().tracked_pairs, 0);
+    }
+
+    #[test]
+    fn mastery_decay_loops_to_cap_and_backup_preserves_ratio_without_truncating_misses() {
+        let db1 = Db::open_in_memory().unwrap();
+        let (pid, _) = db1.create_guest().unwrap();
+
+        // Push 'ec' up to 400 attempts ([380, 20, 76_000]), then add a full 200-attempt run ([150, 50, 30_000]) -> 600 total
+        let mut d1 = PairStatsMap::new();
+        d1.insert("ec".into(), [190, 10, 38_000]);
+        db1.merge_pair_stats(&pid, &d1).unwrap();
+        db1.merge_pair_stats(&pid, &d1).unwrap();
+        let mut d2 = PairStatsMap::new();
+        d2.insert("ec".into(), [150, 50, 30_000]);
+        db1.merge_pair_stats(&pid, &d2).unwrap();
+
+        let m1 = db1.get_mastery(&pid).unwrap();
+        let ec1 = m1.pairs.iter().find(|p| p.pair == "ec").unwrap();
+        assert!(
+            ec1.hits + ec1.misses <= PAIR_DECAY_THRESHOLD,
+            "stored attempts {} must not exceed PAIR_DECAY_THRESHOLD {}",
+            ec1.hits + ec1.misses,
+            PAIR_DECAY_THRESHOLD
+        );
+        assert!(ec1.misses >= 35, "misses should decay proportionally, got {}", ec1.misses);
+
+        // Backup export -> restore preserves exact hits, misses, avg_ms without truncating misses
+        let secret = BackupSecret::from_bytes(b"decay-secret-0123456789abcdef012345");
+        let (env, _) = db1.export_signed_backup(&pid, &secret).unwrap();
+        let db2 = Db::open_in_memory().unwrap();
+        let (restored, _, _) = db2.restore_signed_backup(&env, &secret, None).unwrap();
+        let m2 = db2.get_mastery(&restored).unwrap();
+        let ec2 = m2.pairs.iter().find(|p| p.pair == "ec").unwrap();
+        assert_eq!(ec2.hits, ec1.hits);
+        assert_eq!(ec2.misses, ec1.misses);
+        assert_eq!(ec2.avg_ms, ec1.avg_ms);
+
+        // Even an imported backup with >400 attempts (e.g. [397, 52, 79_400]) scales proportionally rather than wiping misses
+        let mut v: serde_json::Value = serde_json::from_str(&env.payload).unwrap();
+        v["mastery_pairs"] = serde_json::json!({ "ec": [397, 52, 79_400] });
+        let payload = serde_json::to_string(&v).unwrap();
+        let sig = secret.sign_hex(payload.as_bytes());
+        let env_over = SignedBackupEnvelope { v: 1, payload, sig };
+        let db3 = Db::open_in_memory().unwrap();
+        let (restored3, _, _) = db3.restore_signed_backup(&env_over, &secret, None).unwrap();
+        let m3 = db3.get_mastery(&restored3).unwrap();
+        let ec3 = m3.pairs.iter().find(|p| p.pair == "ec").unwrap();
+        assert!(ec3.hits + ec3.misses <= PAIR_DECAY_THRESHOLD);
+        assert!(ec3.misses >= 35, "backup restore must scale misses proportionally, not truncate to 3; got {}", ec3.misses);
+        assert!(
+            (199..=201).contains(&ec3.avg_ms),
+            "avg_ms must stay proportional across scaling, got {}",
+            ec3.avg_ms
+        );
     }
 }
