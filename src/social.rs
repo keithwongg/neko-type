@@ -944,12 +944,12 @@ impl Db {
             .collect();
         let unowned_walls = catalog::WALL_THEMES
             .iter()
-            .filter(|w| w.cost > 0 && !owned_decor_keys.contains(&format!("wall:{}", w.id)))
+            .filter(|w| w.cost > 0 && catalog::is_theme_available(w) && !owned_decor_keys.contains(&format!("wall:{}", w.id)))
             .map(|w| w.id)
             .collect();
         let unowned_floors = catalog::FLOOR_THEMES
             .iter()
-            .filter(|f| f.cost > 0 && !owned_decor_keys.contains(&format!("floor:{}", f.id)))
+            .filter(|f| f.cost > 0 && catalog::is_theme_available(f) && !owned_decor_keys.contains(&format!("floor:{}", f.id)))
             .map(|f| f.id)
             .collect();
         let unowned_accessories = catalog::ACCESSORIES
@@ -1058,11 +1058,17 @@ impl Db {
                             let t = catalog::find_wall_theme(id)
                                 .filter(|w| w.cost > 0)
                                 .ok_or((StatusCode::BAD_REQUEST, "unknown wall theme"))?;
+                            if !catalog::is_theme_available(t) {
+                                return Err((StatusCode::BAD_REQUEST, "event theme is no longer available"));
+                            }
                             (t.id, t.cost, format!("wall:{}", t.id))
                         } else {
                             let t = catalog::find_floor_theme(id)
                                 .filter(|f| f.cost > 0)
                                 .ok_or((StatusCode::BAD_REQUEST, "unknown floor theme"))?;
+                            if !catalog::is_theme_available(t) {
+                                return Err((StatusCode::BAD_REQUEST, "event theme is no longer available"));
+                            }
                             (t.id, t.cost, format!("floor:{}", t.id))
                         };
                         let owned: u32 = tx

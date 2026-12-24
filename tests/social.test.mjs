@@ -619,9 +619,10 @@ test('actFriend deduplicates double-click and remove confirm keeps keyboard focu
   }
 });
 
-test('drawThemePattern, createThemeSwatch, and createDecorPreview render all 10 walls and 10 floors cleanly', () => {
+test('drawThemePattern, createThemeSwatch, and createDecorPreview render all 12 walls and 12 floors cleanly', () => {
   const prevDoc = globalThis.document;
   let fillCount = 0;
+  let colors = new Set();
   globalThis.document = {
     createElement(tag) {
       const attrs = new Map();
@@ -633,25 +634,36 @@ test('drawThemePattern, createThemeSwatch, and createDecorPreview render all 10 
         setAttribute(k, v) { attrs.set(k, String(v)); },
         getAttribute(k) { return attrs.get(k) ?? ''; },
         getContext() {
-          return {
+          const ctx = {
             imageSmoothingEnabled: true,
             fillStyle: '',
             save() {},
             restore() {},
             translate() {},
-            fillRect() { fillCount += 1; },
+            fillRect() {
+              fillCount += 1;
+              if (ctx.fillStyle) colors.add(ctx.fillStyle);
+            },
           };
+          return ctx;
         },
       };
     },
   };
   try {
-    const walls = ['cream', 'matcha', 'brick', 'sakura', 'sky', 'lavender', 'bamboo', 'midnight', 'sunset', 'library'];
-    const floors = ['oak', 'pine', 'tatami', 'walnut', 'checkered', 'herringbone', 'terracotta', 'stone', 'plush', 'marble'];
+    const walls = [
+      'cream', 'matcha', 'brick', 'sakura', 'sky', 'lavender', 'bamboo', 'midnight', 'sunset', 'library',
+      'snowfall', 'gingerbread',
+    ];
+    const floors = [
+      'oak', 'pine', 'tatami', 'walnut', 'checkered', 'herringbone', 'terracotta', 'stone', 'plush', 'marble',
+      'snowdrift', 'peppermint',
+    ];
     for (const [kind, ids] of [['wall', walls], ['floor', floors]]) {
       for (const id of ids) {
         const theme = { id, primary: '#aaa', secondary: '#555' };
         fillCount = 0;
+        colors = new Set();
         const sw = createThemeSwatch(kind, theme, 'theme-swatch', 24, 18);
         assert.equal(sw.tagName, 'CANVAS');
         assert.equal(sw.width, 24);
@@ -660,8 +672,12 @@ test('drawThemePattern, createThemeSwatch, and createDecorPreview render all 10 
         assert.ok(fillCount > 1, `${kind}:${id} swatch must draw a pattern`);
 
         fillCount = 0;
+        colors = new Set();
         drawThemePattern(sw.getContext('2d'), kind, theme, 0, 0, 360, 78, 0.5);
         assert.ok(fillCount > 1, `${kind}:${id} room backdrop must draw a pattern`);
+        if (['snowfall', 'gingerbread', 'snowdrift', 'peppermint'].includes(id)) {
+          assert.ok(colors.size >= 3, `Christmas theme ${kind}:${id} must draw a rich multi-color pixel pattern, not fallback stripes`);
+        }
       }
     }
     const fallback = createThemeSwatch('wall', null);

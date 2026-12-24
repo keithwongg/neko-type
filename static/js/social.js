@@ -568,10 +568,12 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     }
     if (giftCat === 'walls') {
       const unownedSet = new Set(visitData.unowned_walls || []);
+      const activeEvs = new Set((catalog.events || []).filter((e) => e.active).map((e) => e.id));
       const unowned = [];
       const owned = [];
       for (const w of catalog.wall_themes || []) {
         if ((w.cost || 0) <= 0) continue;
+        if (w.event_id && !activeEvs.has(w.event_id) && !unownedSet.has(w.id)) continue;
         if (unownedSet.has(w.id)) {
           unowned.push({ kind: 'wall', id: w.id, name: w.name, cost: w.cost, sub: 'wallpaper', theme: w, owned: false, canSend: true });
         } else {
@@ -582,10 +584,12 @@ export function createSocialController({ onProfileRefresh, onUnreadChange, onOpe
     }
     if (giftCat === 'floors') {
       const unownedSet = new Set(visitData.unowned_floors || []);
+      const activeEvs = new Set((catalog.events || []).filter((e) => e.active).map((e) => e.id));
       const unowned = [];
       const owned = [];
       for (const f of catalog.floor_themes || []) {
         if ((f.cost || 0) <= 0) continue;
+        if (f.event_id && !activeEvs.has(f.event_id) && !unownedSet.has(f.id)) continue;
         if (unownedSet.has(f.id)) {
           unowned.push({ kind: 'floor', id: f.id, name: f.name, cost: f.cost, sub: 'flooring', theme: f, owned: false, canSend: true });
         } else {

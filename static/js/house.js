@@ -553,6 +553,95 @@ export function drawThemePattern(c, kind, theme, x, y, w, h, animTime = 0) {
           c.fillRect(px + pad, rail + pad, iw, botH);
         }
       }
+    } else if (t.id === 'snowfall') {
+      const bands = ['#162d4c', '#1e3a5f', '#2b527f', '#4474a5'];
+      for (let i = 0; i < bands.length; i++) {
+        const y0 = Math.floor((i * h) / bands.length);
+        const y1 = Math.floor(((i + 1) * h) / bands.length);
+        c.fillStyle = bands[i];
+        c.fillRect(0, y0, w, Math.max(1, y1 - y0));
+      }
+      // Twinkling winter stars near top
+      const starCount = small ? 3 : 12;
+      const starH = Math.max(2, Math.floor(h * 0.38));
+      for (let i = 0; i < starCount; i++) {
+        const sx = small ? (i * 8 + 3) % w : (i * 31 + 9) % w;
+        const sy = 1 + ((i * (small ? 3 : 7)) % starH);
+        if (small || Math.sin(animTime * 2.2 + i * 1.7) > -0.25) {
+          c.fillStyle = i % 3 === 0 ? '#fff5b8' : '#d9f0ff';
+          c.fillRect(sx, sy, 1, 1);
+        }
+      }
+      // Distant snowy pine ridge along the lower wall
+      const treeStep = small ? 9 : 22;
+      for (let tx = small ? 3 : 8, idx = 0; tx < w + treeStep; tx += treeStep, idx++) {
+        const th = small ? 5 + (idx % 2) * 2 : 14 + (idx % 3) * 5;
+        const tiers = small ? 2 : 3;
+        for (let k = 0; k < tiers; k++) {
+          const ty = h - Math.round((th * (tiers - k)) / tiers);
+          const tw = (small ? 2 : 4) + k * (small ? 2 : 4);
+          const bh = Math.max(2, Math.ceil(th / tiers));
+          c.fillStyle = '#16324a';
+          c.fillRect(tx - (tw >> 1), ty, tw, bh);
+          c.fillStyle = t.secondary;
+          c.fillRect(tx - (tw >> 1), ty, tw, 1);
+        }
+      }
+      // Gently falling animated pixel snowflakes
+      const flakeCount = small ? 7 : 34;
+      for (let i = 0; i < flakeCount; i++) {
+        const speed = 7 + (i % 4) * 3;
+        const sway = small ? 0 : Math.round(Math.sin(animTime * 1.4 + i) * 3);
+        const fx = (((i * (small ? 5 : 19) + 5 + sway) % w) + w) % w;
+        const baseY = (i * (small ? 4 : 13) + 2) % Math.max(1, h);
+        const fy = small ? baseY : Math.floor((baseY + animTime * speed) % Math.max(1, h));
+        c.fillStyle = i % 3 === 0 ? '#ffffff' : t.secondary;
+        c.fillRect(fx, fy, 1, 1);
+        if (!small && i % 5 === 0) {
+          c.fillRect(fx - 1, fy, 3, 1);
+          c.fillRect(fx, fy - 1, 1, 3);
+        }
+      }
+    } else if (t.id === 'gingerbread') {
+      // Warm spiced-biscuit brick seams
+      const rh = small ? 5 : 10;
+      const bw = small ? 9 : 18;
+      for (let py = 0, r = 0; py < h; py += rh, r++) {
+        const shift = r & 1 ? bw >> 1 : 0;
+        for (let px = -shift, col = 0; px < w; px += bw, col++) {
+          if ((r + col) % 3 === 0) {
+            c.fillStyle = '#c97f4a';
+            c.fillRect(px + 1, py + 1, bw - 2, rh - 2);
+          }
+          c.fillStyle = '#915023';
+          c.fillRect(px, py, 1, rh);
+        }
+        c.fillStyle = '#915023';
+        c.fillRect(0, py, w, 1);
+      }
+      // Scalloped royal-icing ceiling trim + colorful gumdrops
+      const sw = small ? 6 : 12;
+      const gumdrops = ['#d64545', '#2f855a', '#f6c945'];
+      c.fillStyle = t.secondary;
+      c.fillRect(0, 0, w, small ? 2 : 4);
+      for (let px = 0, i = 0; px < w; px += sw, i++) {
+        const mid = px + (sw >> 1);
+        c.fillStyle = '#e3d0ba';
+        c.fillRect(px + 1, small ? 2 : 5, sw - 2, small ? 2 : 3);
+        c.fillStyle = t.secondary;
+        c.fillRect(px + 1, small ? 1 : 4, sw - 2, small ? 2 : 3);
+        c.fillRect(mid - 1, small ? 3 : 6, 2, small ? 1 : 2);
+        c.fillStyle = gumdrops[i % gumdrops.length];
+        c.fillRect(mid - (small ? 0 : 1), small ? 1 : 2, small ? 1 : 2, small ? 1 : 2);
+      }
+      // Dark-cocoa biscuit baseboard with icing dots
+      const baseH = small ? 2 : 5;
+      c.fillStyle = '#7a411c';
+      c.fillRect(0, h - baseH, w, baseH);
+      c.fillStyle = t.secondary;
+      for (let px = small ? 2 : 6; px < w; px += small ? 5 : 14) {
+        c.fillRect(px, h - Math.max(1, baseH - 1), small ? 1 : 2, 1);
+      }
     } else {
       const step = small ? 10 : 60;
       const start = small ? 5 : 20;
@@ -646,6 +735,66 @@ export function drawThemePattern(c, kind, theme, x, y, w, h, animTime = 0) {
         }
       }
     }
+  } else if (t.id === 'snowdrift') {
+    // Soft undulating snowdrift ribbons + bright white crests
+    const band = small ? 5 : 13;
+    for (let py = band, r = 0; py < h; py += band, r++) {
+      c.fillStyle = r & 1 ? '#d7ebf8' : t.secondary;
+      c.fillRect(0, py, w, small ? 2 : 4);
+      c.fillStyle = '#ffffff';
+      for (let px = (r & 1 ? 4 : 0); px < w; px += small ? 8 : 26) {
+        c.fillRect(px, py - 1, small ? 4 : 14, 1);
+      }
+    }
+    // Shimmering snow sparkles
+    const glints = small ? 4 : 18;
+    for (let i = 0; i < glints; i++) {
+      const gx = (i * (small ? 6 : 23) + 4) % w;
+      const gy = (i * (small ? 5 : 17) + 3) % h;
+      if (small || Math.sin(animTime * 2.8 + i * 1.9) > 0.05) {
+        c.fillStyle = i % 2 === 0 ? '#ffffff' : '#9edbff';
+        c.fillRect(gx, gy, 1, 1);
+      }
+    }
+    // Tiny cute cat pawprints pressed into the snow
+    if (!small) {
+      c.fillStyle = '#a0c4de';
+      const paws = [[34, 14], [48, 22], [116, 42], [134, 48], [238, 18], [254, 28], [308, 46]];
+      for (const [px, py] of paws) {
+        if (px < w - 4 && py < h - 4) {
+          c.fillRect(px, py + 1, 2, 2);
+          c.fillRect(px - 1, py, 1, 1);
+          c.fillRect(px + 1, py - 1, 1, 1);
+          c.fillRect(px + 2, py, 1, 1);
+        }
+      }
+    }
+  } else if (t.id === 'peppermint') {
+    const sz = small ? 6 : 16;
+    for (let py = 0, r = 0; py < h; py += sz, r++) {
+      for (let px = 0, col = 0; px < w; px += sz, col++) {
+        const odd = ((r + col) & 1) === 1;
+        c.fillStyle = odd ? '#ebd3bc' : t.primary;
+        c.fillRect(px, py, sz, sz);
+        // Festive candy-cane red & evergreen-mint tile accents
+        const cx = px + (sz >> 1);
+        const cy = py + (sz >> 1);
+        if (odd) {
+          c.fillStyle = ((r + col) % 4 === 1) ? t.secondary : '#3b9467';
+          const d = small ? 1 : 3;
+          c.fillRect(cx - d, cy, d * 2 + 1, 1);
+          c.fillRect(cx, cy - d, 1, d * 2 + 1);
+          if (!small) {
+            c.fillRect(cx - 1, cy - 1, 3, 3);
+            c.fillStyle = '#ffffff';
+            c.fillRect(cx - 1, cy - 1, 1, 1);
+          }
+        }
+      }
+    }
+    c.fillStyle = '#c99c74';
+    for (let py = 0; py < h; py += sz) c.fillRect(0, py, w, 1);
+    for (let px = 0; px < w; px += sz) c.fillRect(px, 0, 1, h);
   } else {
     const step = small ? 5 : 12;
     const start = small ? 4 : 10;
@@ -1651,10 +1800,11 @@ export function createHouseController({ onProfileRefresh }) {
       el.replaceChildren();
       for (const th of list) {
         const isOwned = ownedArr.includes(th.id);
+        if (th.event_id && !isOwned && !activeEvents.has(th.event_id)) continue;
         const isAct = activeId === th.id;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `shop-card theme-chip${isAct ? ' selected' : ''}`;
+        btn.className = `shop-card theme-chip${th.event_id ? ' shop-card-event' : ''}${isAct ? ' selected' : ''}`;
         const sw = createThemeSwatch(kind, th, 'theme-swatch', 24, 18);
         const name = document.createElement('span');
         name.className = 'dex-name';
@@ -1730,6 +1880,33 @@ export function createHouseController({ onProfileRefresh }) {
     return card;
   }
 
+  function buildShopThemeCard(th, kind) {
+    const ownedArr = kind === 'wall' ? profile.owned_walls : profile.owned_floors;
+    const isOwned = ownedArr.includes(th.id);
+    const card = document.createElement('div');
+    card.className = 'shop-card shop-card-event';
+
+    const sw = createThemeSwatch(kind, th, 'shop-preview-canvas', 36, 26);
+
+    const name = document.createElement('span');
+    name.className = 'dex-name';
+    name.textContent = th.name;
+
+    const meta = document.createElement('span');
+    meta.className = 'dex-sub';
+    meta.textContent = `${kind === 'wall' ? 'wallpaper' : 'flooring'} · ${isOwned ? 'owned' : 'event'}`;
+
+    const buyBtn = document.createElement('button');
+    buyBtn.type = 'button';
+    buyBtn.className = isOwned ? 'btn-dex-equipped' : 'btn-dex-equip';
+    buyBtn.textContent = isOwned ? 'owned' : `buy · ${th.cost} pts`;
+    buyBtn.disabled = isOwned || profile.points < th.cost;
+    buyBtn.addEventListener('click', () => buyItem(kind, th.id));
+
+    card.append(sw, name, meta, buyBtn);
+    return card;
+  }
+
   function renderShopPanel() {
     shopGridEl.replaceChildren();
     eventShopGridEl?.replaceChildren();
@@ -1746,6 +1923,17 @@ export function createHouseController({ onProfileRefresh }) {
         eventShopGridEl.appendChild(buildShopCard(def, true));
       } else {
         shopGridEl.appendChild(buildShopCard(def, false));
+      }
+    }
+
+    for (const [kind, list] of [['wall', catalog.wall_themes || []], ['floor', catalog.floor_themes || []]]) {
+      for (const th of list) {
+        if (!th.event_id) continue;
+        const ev = activeEvents.get(th.event_id);
+        if (!ev || !eventShopGridEl) continue;
+        if (!eventLabel) eventLabel = ev.season_label || ev.title || '';
+        eventCount += 1;
+        eventShopGridEl.appendChild(buildShopThemeCard(th, kind));
       }
     }
 

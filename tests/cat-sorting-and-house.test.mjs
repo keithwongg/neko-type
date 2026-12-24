@@ -310,6 +310,16 @@ test('house decor panel renders furniture preview canvases and patterned canvas 
   const { createHouseController } = await import('../static/js/house.js');
   const catalog = {
     ...BASE_CATALOG,
+    wall_themes: [
+      { id: 'cream', name: 'Milk-Tea Plaster', cost: 0, primary: '#f6ebd8', secondary: '#ead9be' },
+      { id: 'snowfall', name: 'Snowfall Night', cost: 220, primary: '#1e3a5f', secondary: '#d9f0ff', event_id: 'xmas-2026' },
+      { id: 'gingerbread', name: 'Gingerbread Cabin', cost: 240, primary: '#b86f3c', secondary: '#fff6e8', event_id: 'xmas-2026' },
+    ],
+    floor_themes: [
+      { id: 'oak', name: 'Warm Oak', cost: 0, primary: '#d7a978', secondary: '#c69460' },
+      { id: 'snowdrift', name: 'Fresh Snow', cost: 220, primary: '#e8f4fc', secondary: '#c3dff2', event_id: 'xmas-2026' },
+      { id: 'peppermint', name: 'Candy Tile', cost: 240, primary: '#f7ebe0', secondary: '#d64545', event_id: 'xmas-2026' },
+    ],
     decor_items: [{ id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80 }],
     wall_themes: [...BASE_CATALOG.wall_themes, { id: 'brick', name: 'Warm Brick', cost: 150, primary: '#b86b52', secondary: '#d9c5b2' }],
     floor_themes: [...BASE_CATALOG.floor_themes, { id: 'marble', name: 'Cream Marble', cost: 280, primary: '#f2efe9', secondary: '#d4cfc5' }],
@@ -382,6 +392,16 @@ test('Christmas event decor renders in Event Decor sections, enforces 2-square r
     ...BASE_CATALOG,
     house_tiers: [{ tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 }],
     events: [{ id: 'xmas-2026', season_label: 'Christmas 2026', title: 'Christmas Event', active: true }],
+    wall_themes: [
+      { id: 'cream', name: 'Milk-Tea Plaster', cost: 0, primary: '#f6ebd8', secondary: '#ead9be' },
+      { id: 'snowfall', name: 'Snowfall Night', cost: 220, primary: '#1e3a5f', secondary: '#d9f0ff', event_id: 'xmas-2026' },
+      { id: 'gingerbread', name: 'Gingerbread Cabin', cost: 240, primary: '#b86f3c', secondary: '#fff6e8', event_id: 'xmas-2026' },
+    ],
+    floor_themes: [
+      { id: 'oak', name: 'Warm Oak', cost: 0, primary: '#d7a978', secondary: '#c69460' },
+      { id: 'snowdrift', name: 'Fresh Snow', cost: 220, primary: '#e8f4fc', secondary: '#c3dff2', event_id: 'xmas-2026' },
+      { id: 'peppermint', name: 'Candy Tile', cost: 240, primary: '#f7ebe0', secondary: '#d64545', event_id: 'xmas-2026' },
+    ],
     decor_items: [
       { id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80, span_x: 1 },
       { id: 'snowman', name: 'Snowman', zone: 'floor', cost: 150, span_x: 1, event_id: 'xmas-2026' },
@@ -403,6 +423,8 @@ test('Christmas event decor renders in Event Decor sections, enforces 2-square r
   const profile = makeProfile({
     house_tier: 0,
     points: 1000,
+    owned_walls: ['cream', 'snowfall'],
+    owned_floors: ['oak'],
     owned_decor: { plant: 1, snowman: 1, christmas_tree: 1, reindeer: 1 },
     placements: [{ item_id: 'snowman', zone: 'floor', gx: 2, gy: 1 }],
   });
@@ -410,12 +432,12 @@ test('Christmas event decor renders in Event Decor sections, enforces 2-square r
   house.setData(xmasCatalog, profile);
   house.show();
 
-  // Shop tab splits regular items vs Event Decor section
+  // Shop tab splits regular items vs Event Decor section (3 furniture + 2 walls + 2 floors = 7)
   await houseTabBtns[2].click();
   assert.equal(env.getEl('house-shop-grid').children.length, 1);
   assert.equal(env.getEl('house-event-shop-block').hidden, false);
   assert.equal(env.getEl('house-event-shop-badge').textContent, 'Christmas 2026');
-  assert.equal(env.getEl('house-event-shop-grid').children.length, 3);
+  assert.equal(env.getEl('house-event-shop-grid').children.length, 7);
 
   // Place Decor & Themes splits Owned Furniture vs Event Decor section
   await env.getEl('btn-house-edit').click();
@@ -457,10 +479,12 @@ test('Christmas event decor renders in Event Decor sections, enforces 2-square r
   assert.equal(savedLayouts.length, 2);
   assert.equal(savedLayouts[1].placements.some((p) => p.item_id === 'reindeer'), false);
 
-  // Inactive event hides Event Decor shop section while keeping owned Event Decor placeable
+  // Inactive event hides Event Decor shop section while keeping owned Event Decor & owned Event Themes usable
   const endedCatalog = { ...xmasCatalog, events: [{ id: 'xmas-2026', season_label: 'Christmas 2026', active: false }] };
   house.setData(endedCatalog, profile);
   assert.equal(env.getEl('house-event-decor-block').hidden, false, 'owned event decor stays placeable after event ends');
+  assert.equal(env.getEl('house-wall-themes').children.length, 2, 'only permanent + owned event walls shown when event ended');
+  assert.equal(env.getEl('house-floor-themes').children.length, 1, 'unowned event floors hidden when event ended');
   await houseTabBtns[2].click();
   assert.equal(env.getEl('house-event-shop-block').hidden, true, 'inactive event decor hidden from shop');
   house.hide();

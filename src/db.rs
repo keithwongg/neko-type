@@ -2659,10 +2659,16 @@ impl Db {
         let (db_key, cost, is_theme) = match kind {
             "wall" => {
                 let t = catalog::find_wall_theme(id).ok_or("unknown wall theme")?;
+                if !catalog::is_theme_available(t) {
+                    return Err("event theme is no longer available");
+                }
                 (format!("wall:{}", t.id), t.cost, true)
             }
             "floor" => {
                 let t = catalog::find_floor_theme(id).ok_or("unknown floor theme")?;
+                if !catalog::is_theme_available(t) {
+                    return Err("event theme is no longer available");
+                }
                 (format!("floor:{}", t.id), t.cost, true)
             }
             "item" => {
@@ -4342,11 +4348,13 @@ fn compute_badges<'a>(
         .count() as u64;
 
     let max_tier = catalog::HOUSE_TIERS.iter().map(|t| t.tier).max().unwrap_or(0);
+    let non_event_walls_total = catalog::WALL_THEMES.iter().filter(|w| w.event_id.is_none()).count();
+    let non_event_floors_total = catalog::FLOOR_THEMES.iter().filter(|f| f.event_id.is_none()).count();
     let non_event_decor_total = catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()).count();
-    let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + non_event_decor_total) as u64;
+    let house_total = 1 + (non_event_walls_total + non_event_floors_total + non_event_decor_total) as u64;
     let house_owned = u64::from(house_tier >= max_tier)
-        + catalog::WALL_THEMES.iter().filter(|w| walls.contains(w.id)).count() as u64
-        + catalog::FLOOR_THEMES.iter().filter(|f| floors.contains(f.id)).count() as u64
+        + catalog::WALL_THEMES.iter().filter(|w| w.event_id.is_none() && walls.contains(w.id)).count() as u64
+        + catalog::FLOOR_THEMES.iter().filter(|f| f.event_id.is_none() && floors.contains(f.id)).count() as u64
         + catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none() && decor.contains(d.id)).count() as u64;
 
     let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
@@ -5498,8 +5506,10 @@ mod tests {
 
         // Starter: 1 cat, 1 wall + 1 floor + 2 decor = 4 house parts, 0 shop accessories, 0 spent
         let non_event_total = catalog::CATS.iter().filter(|c| c.rarity != Rarity::Event).count() as u64;
+        let non_event_walls_total = catalog::WALL_THEMES.iter().filter(|w| w.event_id.is_none()).count();
+        let non_event_floors_total = catalog::FLOOR_THEMES.iter().filter(|f| f.event_id.is_none()).count();
         let non_event_decor_total = catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()).count();
-        let house_total = 1 + (catalog::WALL_THEMES.len() + catalog::FLOOR_THEMES.len() + non_event_decor_total) as u64;
+        let house_total = 1 + (non_event_walls_total + non_event_floors_total + non_event_decor_total) as u64;
         let shop_acc_total = catalog::ACCESSORIES.iter().filter(|a| !a.exclusive).count() as u64;
         assert_eq!(badge("cat_master"), BadgeProgress { id: "cat_master", unlocked: false, current: 1, target: non_event_total });
         assert_eq!(badge("architect"), BadgeProgress { id: "architect", unlocked: false, current: 4, target: house_total });
@@ -5534,10 +5544,10 @@ mod tests {
         // Architect: all walls/floors/decor at tier 2 -> still locked; bump to max tier 3 -> unlocks
         {
             let conn = db.conn.lock().unwrap();
-            for w in catalog::WALL_THEMES {
+            for w in catalog::WALL_THEMES.iter().filter(|w| w.event_id.is_none()) {
                 conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, format!("wall:{}", w.id)]).unwrap();
             }
-            for f in catalog::FLOOR_THEMES {
+            for f in catalog::FLOOR_THEMES.iter().filter(|f| f.event_id.is_none()) {
                 conn.execute("INSERT OR IGNORE INTO player_decor (player_id, item_id, owned_count) VALUES (?1, ?2, 1)", params![pid, format!("floor:{}", f.id)]).unwrap();
             }
             for d in catalog::DECOR_ITEMS.iter().filter(|d| d.event_id.is_none()) {
@@ -5842,15 +5852,19 @@ mod tests {
         let (pid, _) = db.create_guest().unwrap();
         {
             let conn = db.lock_write();
-            conn.execute("UPDATE players SET points = 2000 WHERE id = ?1", params![pid]).unwrap();
+            conn.execute("UPDATE players SET points = 3000 WHERE id = ?1", params![pid]).unwrap();
         }
-        // Buy snowman (150), christmas_tree (250), and reindeer (350)
+        // Buy snowman (150), christmas_tree (250), reindeer (350), and 4 Christmas event themes (220+240+220+240)
         db.buy_decor(&pid, "item", "snowman").unwrap();
         db.buy_decor(&pid, "item", "christmas_tree").unwrap();
-        let rem = db.buy_decor(&pid, "item", "reindeer").unwrap();
-        assert_eq!(rem, 2000 - 150 - 250 - 350);
+        db.buy_decor(&pid, "item", "reindeer").unwrap();
+        db.buy_decor(&pid, "wall", "snowfall").unwrap();
+        db.buy_decor(&pid, "wall", "gingerbread").unwrap();
+        db.buy_decor(&pid, "floor", "snowdrift").unwrap();
+        let rem = db.buy_decor(&pid, "floor", "peppermint").unwrap();
+        assert_eq!(rem, 3000 - 150 - 250 - 350 - 220 - 240 - 220 - 240);
 
-        // Event decor does not count toward Architect badge current/target
+        // Event decor & event themes do not count toward Architect badge current/target
         let arch = db
             .get_profile(&pid, today)
             .unwrap()
@@ -5858,7 +5872,9 @@ mod tests {
             .into_iter()
             .find(|b| b.id == "architect")
             .unwrap();
-        assert_eq!(arch.current, 4, "event decor must not inflate Architect progress");
+        assert_eq!(arch.current, 4, "event decor and themes must not inflate Architect progress");
+        db.save_house_layout(&pid, "snowfall", "snowdrift", &[]).unwrap();
+        db.save_house_layout(&pid, "gingerbread", "peppermint", &[]).unwrap();
 
         // Tier 0 has floor_cols = 6 (valid gx for span_x=2 is 0..=4)
         let mk = |id: &str, gx: u8, gy: u8| Placement {
