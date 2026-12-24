@@ -599,4 +599,11 @@ test('styles.css fixes dark-mode cat names, adds rarity/badge/map styles, and pa
   ]) {
     checkRuleContrast(sel);
   }
+
+  // Leaderboard rows optically mid-align cat sprite canvas (compensating top hat headroom) with row text
+  assert.match(
+    css,
+    /\.lb-who\s+\.standing-cat-canvas\s*\{[^}]*transform:\s*translateY\(-\d+px\)/,
+    'leaderboard cat canvas must compensate top sprite headroom so row elements mid-align cleanly',
+  );
 });
