@@ -1269,7 +1269,7 @@ async function finishSoloRun() {
     if (currentRun?.run_id !== runId) return;
     let shortNote = '';
     if (inTrain) {
-      shortNote = 'Train drill — base points only (excluded from leaderboards).';
+      shortNote = 'Train drill — points awarded (excluded from leaderboards).';
     } else if (inSouls) {
       const durText = formatTotalDuration(sub.elapsed_ms, true);
       const reason = failReason === 'idle' ? 'Ended by 5s idle stall' : 'Ended on first typo';
@@ -1601,7 +1601,7 @@ async function loadTrainDrill(cfg = lastTrainConfig) {
         trainDrillPairsEl.textContent = pairs.map((p) => p.toUpperCase()).join(' · ');
       }
     }
-    engine = createEngine(currentRun.words, 0, { infinite: false, streakBonus: false, soulsLike: false });
+    engine = createEngine(currentRun.words, 0, { infinite: false, streakBonus: true, soulsLike: false });
     view.renderWords(currentRun.words);
     const initSnap = engine.getSnapshot(performance.now());
     view.updateHud(initSnap);

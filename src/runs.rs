@@ -776,7 +776,7 @@ pub async fn finish_run(
         record.duration_secs,
         record.infinite,
         record.souls_like,
-        !is_train,
+        true,
         &req,
     )
     .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
@@ -2283,7 +2283,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn train_run_start_finish_awards_base_points_only_excludes_leaderboard_and_updates_mastery() {
+    async fn train_run_start_finish_awards_streak_bonus_excludes_leaderboard_and_updates_mastery() {
         let db = Arc::new(Db::open_in_memory().unwrap());
         let (pid, tok) = db.create_guest().unwrap();
         let cookie = format!("neko_session={tok}");
@@ -2346,8 +2346,9 @@ mod tests {
         assert_eq!(fin.status(), StatusCode::OK);
         let done: FinishRunResponse =
             serde_json::from_slice(&to_bytes(fin.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert_eq!(done.streak_bonus_points, 0, "train awards base points only");
-        assert!(done.points_awarded > 0);
+        assert!(done.streak_bonus_points > 0, "25 flawless train words should earn accuracy streak bonus");
+        assert_eq!(done.max_streak_words, 25);
+        assert!(done.points_awarded >= done.points_preview);
         assert!(!done.counted_for_leaderboard);
         assert!(done.pair_summary.iter().any(|p| p.pair == "th" && p.hits == 8 && p.misses == 1));
         assert_eq!(db.get_mastery(&pid).unwrap().tracked_pairs, 2);

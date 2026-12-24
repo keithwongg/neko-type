@@ -379,7 +379,7 @@ test('infinite mode never auto-finishes, appends streamed words, finishes on dem
   assert.ok(statsSrc.includes("r.mode === 'quote_infinite'"), 'stats.js must format quote_infinite runs');
 });
 
-test('accuracy streak multiplier banks per-word, resets on typo, caps at 2.0x, and stays disabled in training/battle', () => {
+test('accuracy streak multiplier banks per-word, resets on typo, caps at 2.0x, and stays disabled in battle', () => {
   assert.equal(STREAK_STEP_WORDS, 10);
   assert.equal(STREAK_MAX_TENTHS, 20);
   assert.equal(streakMultTenths(0), 10);
@@ -455,7 +455,7 @@ test('accuracy streak multiplier banks per-word, resets on typo, caps at 2.0x, a
   assert.equal(tampered.streak_bonus_points, 0);
   assert.equal(tampered.max_streak_words, 0);
 
-  // Training / Battle (default streakBonus: false): multiplier stays 1.0x and no streak bonus awarded
+  // Battle (default streakBonus: false): multiplier stays 1.0x and no streak bonus awarded
   const trainEng = createEngine(words, 60);
   for (let i = 0; i < 25; i++) {
     for (const ch of 'neko') trainEng.handleChar(ch, t += 40);
@@ -583,7 +583,7 @@ test('typing-view renders live accuracy color bands, multiplier pill, progressiv
     assert.equal(liveAccEl.textContent, '69.9%');
     assert.equal(liveAccEl.classList.contains('acc-low'), true);
 
-    // Training / Battle (streakBonusEnabled: false): still shows accuracy pill, suppresses multiplier & aura
+    // Battle (streakBonusEnabled: false): still shows accuracy pill, suppresses multiplier & aura
     view.updateHud({ ...baseSnap, liveAccuracy: 100, streakBonusEnabled: false, streakMultTenths: 15 });
     assert.equal(liveAccEl.textContent, '100%');
     assert.equal(liveAccEl.classList.contains('acc-perfect'), true);
@@ -616,7 +616,7 @@ test('typing-view renders live accuracy color bands, multiplier pill, progressiv
   const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
   assert.ok(appSrc.includes("liveAccEl: document.getElementById('live-acc')"));
   assert.ok(appSrc.includes("liveMultEl: document.getElementById('live-mult')"));
-  assert.equal((appSrc.match(/streakBonus:\s*true/g) || []).length, 4, 'Solo Speed, Chat, Journey, and Souls-like must enable streakBonus (excluding Train/Battle)');
+  assert.equal((appSrc.match(/streakBonus:\s*true/g) || []).length, 5, 'Solo Speed, Chat, Journey, Souls-like, and Train must enable streakBonus (excluding Battle)');
   const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
   for (const sel of [
     '.typing-card[data-streak-tier="1"]',
