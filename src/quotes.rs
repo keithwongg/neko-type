@@ -110,4 +110,25 @@ mod tests {
         }
         assert!(pick_quote(&quotes, "invalid", None, &mut rng).is_err());
     }
+
+    #[test]
+    fn quotes_pool_meets_expanded_tier_counts() {
+        let quotes = load_quotes();
+        assert!(quotes.len() >= 320, "expected >= 320 quotes, got {}", quotes.len());
+        let short: Vec<&QuoteDef> = quotes.iter().filter(|q| q.tier == "short").collect();
+        let medium: Vec<&QuoteDef> = quotes.iter().filter(|q| q.tier == "medium").collect();
+        let long: Vec<&QuoteDef> = quotes.iter().filter(|q| q.tier == "long").collect();
+        assert!(short.len() >= 170, "expected >= 170 short quotes, got {}", short.len());
+        assert!(medium.len() >= 85, "expected >= 85 medium quotes, got {}", medium.len());
+        assert!(long.len() >= 65, "expected >= 65 long quotes, got {}", long.len());
+        for q in &short {
+            assert!((60..=120).contains(&q.text.len()), "short quote {} len {}", q.id, q.text.len());
+        }
+        for q in &medium {
+            assert!(q.text.len() >= 121, "medium quote {} too short: {}", q.id, q.text.len());
+        }
+        for q in &long {
+            assert!(q.text.len() >= 241, "long quote {} too short: {}", q.id, q.text.len());
+        }
+    }
 }
