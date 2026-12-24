@@ -42,11 +42,6 @@ const soulsStageWrap = document.getElementById('souls-stage-wrap');
 const soloSubmodeBar = document.getElementById('solo-submode-bar');
 const soloSubmodeButtons = Array.from(document.querySelectorAll('[data-solo-submode]'));
 const soloTrainPanel = document.getElementById('solo-train-panel');
-const trainWeaponGridEl = document.getElementById('train-weapon-grid');
-const trainDummyWpmInput = document.getElementById('train-dummy-wpm');
-const trainDummyWpmVal = document.getElementById('train-dummy-wpm-val');
-const startPracticeBtn = document.getElementById('btn-start-practice');
-const STORAGE_TRAIN_DUMMY_WPM = 'neko_train_dummy_wpm';
 const journeyBackBtn = document.getElementById('btn-journey-back');
 const journeyMapPanel = document.getElementById('journey-map-panel');
 const journeyProgressBadge = document.getElementById('journey-progress-badge');
@@ -606,7 +601,7 @@ function endInfiniteRun() {
 }
 
 function isBattleTypingMode() {
-  return navMode === 'battle' || (navMode === 'solo' && soloSubMode === 'train');
+  return navMode === 'battle';
 }
 
 function updateQuoteLengthButtons() {
@@ -1504,41 +1499,7 @@ const battle = createBattleController({
   onBackToPlay() {
     switchNav('play');
   },
-  onExitPractice() {
-    if (navMode === 'solo' && soloSubMode === 'train') {
-      soloTrainPanel.hidden = false;
-    }
-  },
 });
-
-function loadTrainDummyWpm() {
-  try {
-    const raw = localStorage.getItem(STORAGE_TRAIN_DUMMY_WPM);
-    if (raw === null || raw === '') return 60;
-    const n = Number(raw);
-    if (Number.isFinite(n)) return Math.max(20, Math.min(160, Math.round(n / 5) * 5));
-  } catch { /* ignore */ }
-  return 60;
-}
-
-if (trainWeaponGridEl) battle.renderWeaponPicker(trainWeaponGridEl);
-if (trainDummyWpmInput && trainDummyWpmVal) {
-  const initWpm = loadTrainDummyWpm();
-  trainDummyWpmInput.value = String(initWpm);
-  trainDummyWpmVal.textContent = `${initWpm} WPM`;
-  trainDummyWpmInput.addEventListener('input', () => {
-    const v = Math.max(20, Math.min(160, Math.round(Number(trainDummyWpmInput.value) || 60)));
-    trainDummyWpmVal.textContent = `${v} WPM`;
-    try { localStorage.setItem(STORAGE_TRAIN_DUMMY_WPM, String(v)); } catch { /* ignore */ }
-  });
-}
-if (startPracticeBtn) {
-  startPracticeBtn.addEventListener('click', () => {
-    const dummyWpm = Math.max(20, Math.min(160, Math.round(Number(trainDummyWpmInput?.value) || 60)));
-    soloTrainPanel.hidden = true;
-    battle.enterPractice({ dummyWpm });
-  });
-}
 
 function openTrainPanel() {
   stopTickLoop();
@@ -1649,7 +1610,7 @@ function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {})
   view.showError('');
   retryBtn.hidden = true;
 
-  if (target !== 'battle' && !(target === 'solo' && soloSubMode === 'train')) battle.exit();
+  if (target !== 'battle') battle.exit();
   if (target !== 'leaderboard') leaderboard.hide();
   if (target !== 'gacha') gacha.hide();
   if (target !== 'cats') cats.hide();
@@ -2536,9 +2497,8 @@ function enterSoloSubmode(next, { force = false } = {}) {
     !force
     && next === soloSubMode
     && (next !== 'journey' || !journeyMapPanel.hidden)
-    && (next !== 'train' || !battle.isPracticeActive())
+    && (next !== 'train' || !soloTrainPanel.hidden)
   ) return;
-  if (soloSubMode === 'train') battle.exit();
   soloSubMode = next;
   if (soloModeHubEl) soloModeHubEl.hidden = true;
   soloSubmodeBar.hidden = false;

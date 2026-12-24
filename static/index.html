@@ -164,7 +164,7 @@
                 <button type="button" class="card-info-btn" aria-label="More about Train and Battle" aria-expanded="false" aria-controls="landing-tip-battle" aria-describedby="landing-tip-battle">
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="1.4" fill="currentColor"/><path d="M12 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
                 </button>
-                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Speed tests, cozy Chat quotes, 1v1 Train vs a dummy, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 5 HP 1v1 Cat Duels with 4 weapons.</p>
+                <p id="landing-tip-battle" class="landing-card-tip" role="tooltip">Practice Solo Speed tests, cozy Chat quotes, Weak-Pair Skill Mastery training, or the 8-chapter Journey with Bongo Cat. Then sprint across Space, Track, Beach &amp; City or clash in 5 HP 1v1 Sword Duels.</p>
               </div>
             </div>
             <canvas class="landing-card-canvas" data-card-art="battle" aria-hidden="true"></canvas>
@@ -284,12 +284,12 @@
         <button id="btn-play-solo" type="button" class="mode-hub-card">
           <canvas class="mode-hub-canvas" data-card-art="solo" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Solo</span>
-          <span class="mode-hub-sub">Speed (30s / 1m), Chat quotes, 1v1 Train &amp; 8-chapter Journey</span>
+          <span class="mode-hub-sub">Speed (30s / 1m / ∞), Chat quotes, Skill Mastery Train &amp; Journey</span>
         </button>
         <button id="btn-play-multi" type="button" class="mode-hub-card">
           <canvas class="mode-hub-canvas" data-card-art="multi" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Multiplayer</span>
-          <span class="mode-hub-sub">1v1 Cat Duels (5 HP · 4 weapons) or 6-map races with friends &amp; bots</span>
+          <span class="mode-hub-sub">1v1 Sword Duels (5 HP) or 6-map races with friends &amp; bots</span>
         </button>
       </div>
     </section>
@@ -299,7 +299,7 @@
       <div class="mode-hub-head">
         <div>
           <span class="room-badge">SOLO · CHOOSE MODE</span>
-          <p class="room-status">Pick a speed sprint, cozy coffee chat, 1v1 dummy dojo, the 8-chapter trail, or Souls-like 100% survival.</p>
+          <p class="room-status">Pick a speed sprint, cozy coffee chat, weak-pair mastery training, the 8-chapter trail, or Souls-like 100% survival.</p>
         </div>
         <button id="btn-solo-hub-back" type="button" class="btn-ghost">←&nbsp;back</button>
       </div>
@@ -317,7 +317,7 @@
         <button type="button" class="mode-hub-card" data-solo-pick="train">
           <canvas class="mode-hub-canvas" data-card-art="solo-train" aria-hidden="true"></canvas>
           <span class="mode-hub-title">Train</span>
-          <span class="mode-hub-sub">Practice all 4 weapons &amp; Katana parry QTE vs a custom dummy</span>
+          <span class="mode-hub-sub">Pinpoint weak letter pairs on a live mastery heatmap &amp; run focused 25/50-word drills</span>
         </button>
         <button type="button" class="mode-hub-card" data-solo-pick="journey">
           <canvas class="mode-hub-canvas" data-card-art="solo-journey" aria-hidden="true"></canvas>
@@ -381,27 +381,8 @@
       <div id="souls-badge" class="track-badge">MOCHI VS CINDER KNIGHT · PARRIES 0</div>
     </section>
 
-    <!-- Solo Train: 1v1 Practice Dojo -->
-    <section id="solo-train-panel" class="battle-panel train-panel" hidden>
-      <div class="waiting-header">
-        <div>
-          <span class="room-badge">TRAINING DOJO · 1V1 PRACTICE</span>
-          <p class="room-status">Practice all 4 weapons &amp; Katana parry QTE against a dummy. Earns base typing points (no win bonus).</p>
-        </div>
-      </div>
-      <div class="weapon-picker-section">
-        <span class="field-label">choose weapon</span>
-        <div id="train-weapon-grid" class="weapon-picker-grid" role="group" aria-label="Choose training weapon"></div>
-      </div>
-      <div class="train-wpm-row">
-        <label class="field-label" for="train-dummy-wpm">dummy speed</label>
-        <input id="train-dummy-wpm" class="train-wpm-slider" type="range" min="20" max="160" step="5" value="60" />
-        <output id="train-dummy-wpm-val" class="train-wpm-val" for="train-dummy-wpm">60 WPM</output>
-      </div>
-      <div class="train-actions">
-        <button id="btn-start-practice" type="button" class="btn-primary">start practice</button>
-      </div>
-    </section>
+    <!-- Solo Train: Weak-Pair Skill Mastery Dashboard -->
+    <section id="solo-train-panel" class="battle-panel train-panel" hidden></section>
 
     <!-- Solo Journey: Winding Serpentine Chapter Trail Map -->
     <section id="journey-map-panel" class="battle-panel journey-map-panel" hidden>
@@ -438,7 +419,7 @@
           <button id="btn-multi-1v1" type="button" class="mode-hub-card">
             <canvas class="mode-hub-canvas" data-card-art="1v1" aria-hidden="true"></canvas>
             <span class="mode-hub-title">1v1</span>
-            <span class="mode-hub-sub">Cat Duel · 5 HP · ~10s rounds · Sword, Bow, Katana &amp; Hammer</span>
+            <span class="mode-hub-sub">Cat Duel · 5 HP · faster WPM deals 1 dmg · 100% acc deals 2 dmg CRIT</span>
           </button>
           <button id="btn-multi-many" type="button" class="mode-hub-card">
             <canvas class="mode-hub-canvas" data-card-art="many" aria-hidden="true"></canvas>
@@ -517,13 +498,8 @@
           <canvas class="style-preview-canvas duel-preview-canvas" data-style-preview="duel" aria-hidden="true"></canvas>
           <div class="duel-mode-info">
             <span class="style-card-title">1v1 cat duel · 5 HP</span>
-            <p class="duel-mode-rules">Face off in ~10s rounds with <strong>4 weapons</strong>. First cat to 0 HP is KO'd.</p>
+            <p class="duel-mode-rules">Face off in ~10s Sword rounds. Faster WPM deals <strong>1 dmg</strong>; 100% accuracy deals <strong>2 dmg CRIT</strong>. First cat to 0 HP is KO'd.</p>
           </div>
-        </div>
-
-        <div id="entry-weapon-row" class="weapon-picker-section" hidden>
-          <span class="field-label">choose weapon (1v1 duel)</span>
-          <div id="entry-weapon-grid" class="weapon-picker-grid" role="group" aria-label="Choose 1v1 weapon"></div>
         </div>
 
         <div class="battle-actions-row">
@@ -565,11 +541,6 @@
         <div class="wait-cat-row">
           <span class="field-label">your cat</span>
           <div id="wait-cat-strip" class="wait-cat-strip"></div>
-        </div>
-
-        <div id="wait-weapon-row" class="weapon-picker-section" hidden>
-          <span class="field-label">your weapon</span>
-          <div id="wait-weapon-grid" class="weapon-picker-grid weapon-picker-grid-compact" role="group" aria-label="Choose 1v1 weapon"></div>
         </div>
 
         <div id="host-style-row" class="style-picker-section" hidden>

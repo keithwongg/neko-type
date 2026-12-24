@@ -837,45 +837,6 @@ body.is-typing .topbar {
   justify-content: flex-end;
 }
 
-.duel-weapon-tag {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  opacity: 0.9;
-}
-
-.duel-status-pill {
-  padding: 1px 5px;
-  border-radius: 999px;
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  border: 1px solid #1b1124;
-  color: #1b1124;
-}
-
-.duel-status-pill.is-parry {
-  background: #d8f8ff;
-}
-
-.duel-status-pill.is-parry.is-empty {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.25);
-  color: rgba(255, 248, 232, 0.68);
-}
-
-.duel-status-pill.is-iai {
-  background: #7cf7ff;
-}
-
-.duel-status-pill.is-hammer {
-  background: #ffbe3b;
-}
-
-.duel-status-pill.is-marked {
-  background: #ff6b7a;
-  color: #1b1124;
-}
-
 .duel-prog-fill {
   height: 100%;
   width: 0%;
@@ -928,14 +889,6 @@ body.is-typing .topbar {
 
 .duel-banner.is-ko {
   border-color: #ff6b7a;
-}
-
-.duel-banner.is-parry-qte {
-  color: #0f1a24;
-  background: #7cf7ff;
-  border-color: #ffffff;
-  box-shadow: 0 0 14px rgba(124, 247, 255, 0.75), 0 3px 0 rgba(0, 0, 0, 0.35);
-  transform: translateX(-50%) scale(1.06);
 }
 
 .track-laps-strip {
@@ -1995,12 +1948,6 @@ body.is-typing .controls-row:hover {
   color: var(--subtle);
 }
 
-.tag-weapon {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border-soft);
-}
-
 .tag-ready {
   background: var(--points-soft);
   color: var(--points);
@@ -2018,152 +1965,6 @@ body.is-typing .controls-row:hover {
   padding: 4px 9px;
   font-size: 0.72rem;
   flex-shrink: 0;
-}
-
-.weapon-picker-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.weapon-picker-grid {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.weapon-card-wrap {
-  display: grid;
-  grid-template: 1fr / 1fr;
-}
-
-.weapon-card {
-  grid-area: 1 / 1;
-  width: 100%;
-  height: 100%;
-  font: inherit;
-  background: var(--bg);
-  color: var(--text);
-  border: 2px solid var(--border-soft);
-  border-radius: 10px;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 4px;
-  cursor: pointer;
-}
-
-.weapon-card:hover {
-  border-color: var(--border);
-  background: var(--surface-2);
-}
-
-.weapon-card.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 2px 2px 0 var(--shadow);
-}
-
-.weapon-preview-canvas {
-  width: 32px;
-  height: 32px;
-  display: block;
-  image-rendering: pixelated;
-}
-
-.weapon-card-name {
-  font-size: 0.8rem;
-  font-weight: 800;
-}
-
-.weapon-card-sub {
-  font-size: 0.66rem;
-  line-height: 1.25;
-  color: var(--subtle);
-}
-
-.weapon-picker-grid-compact .weapon-card {
-  padding: 6px;
-}
-
-.weapon-picker-grid-compact .weapon-preview-canvas {
-  width: 26px;
-  height: 26px;
-}
-
-.weapon-card-info {
-  grid-area: 1 / 1;
-  align-self: start;
-  justify-self: end;
-  margin: 4px 4px 0 0;
-  position: static;
-}
-
-.weapon-info-btn {
-  z-index: 2;
-  width: 20px;
-  height: 20px;
-  box-shadow: 1.5px 1.5px 0 var(--shadow);
-}
-
-.weapon-info-btn .ui-icon {
-  width: 12px;
-  height: 12px;
-}
-
-.weapon-card-info.is-open .card-info-btn {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.weapon-card-tip {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  z-index: 25;
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 2px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 3px 3px 0 var(--shadow);
-  font-size: 0.78rem;
-  line-height: 1.48;
-  text-align: left;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
-}
-
-.weapon-card-info.is-open .weapon-card-tip,
-.weapon-info-btn:focus-visible + .weapon-card-tip {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-  transition: opacity 120ms ease, transform 120ms ease, visibility 0s;
-}
-
-.weapon-info-btn:focus-visible + .weapon-card-tip {
-  z-index: 26;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .weapon-card-info:hover .weapon-card-tip {
-    z-index: 26;
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-    transform: translateY(0);
-    transition: opacity 120ms ease, transform 120ms ease, visibility 0s;
-  }
 }
 
 .ping-banner {
@@ -2207,12 +2008,6 @@ body.is-typing .controls-row:hover {
   box-shadow: 3px 3px 0 var(--shadow);
   font-size: 0.84rem;
   font-weight: 700;
-}
-
-@media (max-width: 560px) {
-  .weapon-picker-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .host-controls,
@@ -5198,32 +4993,6 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.train-wpm-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.train-wpm-slider {
-  flex: 1 1 180px;
-  max-width: 320px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.train-wpm-val {
-  font-weight: 800;
-  font-size: 0.9rem;
-  min-width: 68px;
-  color: var(--accent);
-}
-
-.train-actions {
-  display: flex;
-  justify-content: flex-start;
 }
 
 /* Events: dismissible top & landing banners, leaderboard winner panel, race-loss modal */

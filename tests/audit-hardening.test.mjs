@@ -193,17 +193,6 @@ test('B3: styles.css and index.html fix contrast, focus ring, error-row, a11y, a
   assert.match(html, /id="hud-top-points"[^>]*>.*<\/svg>150<\/button>/);
 });
 
-test('B4: app.js loadTrainDummyWpm guards null/empty storage and defaults to 60', () => {
-  const src = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
-  const m = src.match(/function loadTrainDummyWpm\(\)\s*\{[\s\S]*?\n\}/);
-  assert.ok(m, 'loadTrainDummyWpm should exist');
-  const fn = new Function('STORAGE_TRAIN_DUMMY_WPM', 'localStorage', `${m[0]}; return loadTrainDummyWpm();`);
-  assert.equal(fn('k', { getItem: () => null }), 60);
-  assert.equal(fn('k', { getItem: () => '' }), 60);
-  assert.equal(fn('k', { getItem: () => '85' }), 85);
-  assert.equal(fn('k', { getItem: () => '10' }), 20);
-});
-
 test('B5: stats.js skips /api/stats on logout when onLogout runs and guards concurrent logout clicks', async () => {
   const env = installDomEnv();
   try {
