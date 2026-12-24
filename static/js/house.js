@@ -1367,6 +1367,8 @@ export function createHouseController({ onProfileRefresh }) {
   const wallThemeRowEl = document.getElementById('house-wall-themes');
   const floorThemeRowEl = document.getElementById('house-floor-themes');
   const shopGridEl = document.getElementById('house-shop-grid');
+  const shopWallsEl = document.getElementById('house-shop-walls');
+  const shopFloorsEl = document.getElementById('house-shop-floors');
   const eventShopBlockEl = document.getElementById('house-event-shop-block');
   const eventShopBadgeEl = document.getElementById('house-event-shop-badge');
   const eventShopGridEl = document.getElementById('house-event-shop-grid');
@@ -1795,12 +1797,11 @@ export function createHouseController({ onProfileRefresh }) {
       }
     }
 
-    // Wall & Floor themes (shop-card tiles matching Decor Shop)
+    // Owned Wall & Floor themes only (unowned themes are purchased in Decor Shop)
     const renderThemes = (el, list, ownedArr, activeId, kind) => {
       el.replaceChildren();
       for (const th of list) {
-        const isOwned = ownedArr.includes(th.id);
-        if (th.event_id && !isOwned && !activeEvents.has(th.event_id)) continue;
+        if (!ownedArr.includes(th.id)) continue;
         const isAct = activeId === th.id;
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1811,21 +1812,16 @@ export function createHouseController({ onProfileRefresh }) {
         name.textContent = th.name;
         const meta = document.createElement('span');
         meta.className = 'dex-sub';
-        meta.textContent = isOwned ? (isAct ? 'currently applied' : 'owned') : `${th.cost} pts`;
+        meta.textContent = isAct ? 'currently applied' : 'owned';
         const pill = document.createElement('span');
         pill.className = `house-decor-action ${isAct ? 'btn-dex-equipped' : 'btn-dex-equip'}`;
-        pill.textContent = isAct ? 'active' : (isOwned ? 'apply' : `buy · ${th.cost} pts`);
+        pill.textContent = isAct ? 'active' : 'apply';
         btn.append(sw, name, meta, pill);
-        btn.disabled = !isOwned && profile.points < th.cost;
         btn.addEventListener('click', async () => {
           showError('');
-          if (!isOwned) {
-            await buyItem(kind, th.id);
-          } else {
-            const wall = kind === 'wall' ? th.id : profile.wall_theme;
-            const floor = kind === 'floor' ? th.id : profile.floor_theme;
-            await saveLayout(wall, floor, profile.placements);
-          }
+          const wall = kind === 'wall' ? th.id : profile.wall_theme;
+          const floor = kind === 'floor' ? th.id : profile.floor_theme;
+          await saveLayout(wall, floor, profile.placements);
         });
         el.appendChild(btn);
       }
@@ -1880,11 +1876,11 @@ export function createHouseController({ onProfileRefresh }) {
     return card;
   }
 
-  function buildShopThemeCard(th, kind) {
+  function buildShopThemeCard(th, kind, isEvent = false) {
     const ownedArr = kind === 'wall' ? profile.owned_walls : profile.owned_floors;
     const isOwned = ownedArr.includes(th.id);
     const card = document.createElement('div');
-    card.className = 'shop-card shop-card-event';
+    card.className = isEvent ? 'shop-card shop-card-event' : 'shop-card';
 
     const sw = createThemeSwatch(kind, th, 'shop-preview-canvas', 36, 26);
 
@@ -1894,7 +1890,8 @@ export function createHouseController({ onProfileRefresh }) {
 
     const meta = document.createElement('span');
     meta.className = 'dex-sub';
-    meta.textContent = `${kind === 'wall' ? 'wallpaper' : 'flooring'} · ${isOwned ? 'owned' : 'event'}`;
+    const label = kind === 'wall' ? 'wallpaper' : 'flooring';
+    meta.textContent = isOwned ? `${label} · owned` : (isEvent ? `${label} · event` : label);
 
     const buyBtn = document.createElement('button');
     buyBtn.type = 'button';
@@ -1909,6 +1906,8 @@ export function createHouseController({ onProfileRefresh }) {
 
   function renderShopPanel() {
     shopGridEl.replaceChildren();
+    shopWallsEl?.replaceChildren();
+    shopFloorsEl?.replaceChildren();
     eventShopGridEl?.replaceChildren();
     const activeEvents = activeEventsMap();
     let eventLabel = '';
@@ -1926,14 +1925,20 @@ export function createHouseController({ onProfileRefresh }) {
       }
     }
 
-    for (const [kind, list] of [['wall', catalog.wall_themes || []], ['floor', catalog.floor_themes || []]]) {
+    for (const [kind, list, targetEl] of [
+      ['wall', catalog.wall_themes || [], shopWallsEl],
+      ['floor', catalog.floor_themes || [], shopFloorsEl],
+    ]) {
       for (const th of list) {
-        if (!th.event_id) continue;
-        const ev = activeEvents.get(th.event_id);
-        if (!ev || !eventShopGridEl) continue;
-        if (!eventLabel) eventLabel = ev.season_label || ev.title || '';
-        eventCount += 1;
-        eventShopGridEl.appendChild(buildShopThemeCard(th, kind));
+        if (th.event_id) {
+          const ev = activeEvents.get(th.event_id);
+          if (!ev || !eventShopGridEl) continue;
+          if (!eventLabel) eventLabel = ev.season_label || ev.title || '';
+          eventCount += 1;
+          eventShopGridEl.appendChild(buildShopThemeCard(th, kind, true));
+        } else if ((th.cost || 0) > 0 && targetEl) {
+          targetEl.appendChild(buildShopThemeCard(th, kind, false));
+        }
       }
     }
 

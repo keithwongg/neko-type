@@ -307,25 +307,26 @@ test('house-cats-grid uses cat-dex-grid and solo hub back button stays single-li
 
 test('house decor panel renders furniture preview canvases and patterned canvas theme swatches', async () => {
   const env = installMockEnv();
+  const houseTabBtns = ['cats', 'decor', 'shop'].map((tab) => {
+    const b = makeMockEl(`tab-d-${tab}`, 'BUTTON');
+    b.dataset.houseTab = tab;
+    return b;
+  });
+  const origQsa = globalThis.document.querySelectorAll;
+  globalThis.document.querySelectorAll = (sel) => (sel === '[data-house-tab]' ? houseTabBtns : origQsa(sel));
+
   const { createHouseController } = await import('../static/js/house.js');
   const catalog = {
     ...BASE_CATALOG,
-    wall_themes: [
-      { id: 'cream', name: 'Milk-Tea Plaster', cost: 0, primary: '#f6ebd8', secondary: '#ead9be' },
-      { id: 'snowfall', name: 'Snowfall Night', cost: 220, primary: '#1e3a5f', secondary: '#d9f0ff', event_id: 'xmas-2026' },
-      { id: 'gingerbread', name: 'Gingerbread Cabin', cost: 240, primary: '#b86f3c', secondary: '#fff6e8', event_id: 'xmas-2026' },
-    ],
-    floor_themes: [
-      { id: 'oak', name: 'Warm Oak', cost: 0, primary: '#d7a978', secondary: '#c69460' },
-      { id: 'snowdrift', name: 'Fresh Snow', cost: 220, primary: '#e8f4fc', secondary: '#c3dff2', event_id: 'xmas-2026' },
-      { id: 'peppermint', name: 'Candy Tile', cost: 240, primary: '#f7ebe0', secondary: '#d64545', event_id: 'xmas-2026' },
-    ],
     decor_items: [{ id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80 }],
     wall_themes: [...BASE_CATALOG.wall_themes, { id: 'brick', name: 'Warm Brick', cost: 150, primary: '#b86b52', secondary: '#d9c5b2' }],
     floor_themes: [...BASE_CATALOG.floor_themes, { id: 'marble', name: 'Cream Marble', cost: 280, primary: '#f2efe9', secondary: '#d4cfc5' }],
   };
   const profile = makeProfile({
+    points: 500,
     owned_decor: { plant: 2 },
+    owned_walls: ['cream'],
+    owned_floors: ['oak'],
     placements: [{ item_id: 'plant', zone: 'floor', gx: 0, gy: 0 }],
   });
   const house = createHouseController({ onProfileRefresh: async () => {} });
@@ -344,12 +345,20 @@ test('house decor panel renders furniture preview canvases and patterned canvas 
   assert.equal(nodes.find((n) => n.tagName === 'STRONG')?.textContent, 'Monstera Plant');
   assert.equal(nodes.find((n) => n.tagName === 'SMALL')?.textContent, 'floor · 1/2 free');
 
+  // Place Decor & Themes shows ONLY owned wallpapers and floors (unowned brick/marble stay in Decor Shop)
   for (const rowId of ['house-wall-themes', 'house-floor-themes']) {
     const row = env.getEl(rowId).children;
-    assert.equal(row.length, 2);
+    assert.equal(row.length, 1, `${rowId} must show only owned themes`);
     for (const btn of row) {
       assert.ok(walk(btn).some((n) => n.tagName === 'CANVAS' && n.classList.contains('theme-swatch')), `${rowId} chip must use canvas .theme-swatch`);
     }
+  }
+  // Decor Shop lists purchasable permanent wallpapers and floors
+  await houseTabBtns[2].click();
+  for (const shopRowId of ['house-shop-walls', 'house-shop-floors']) {
+    const row = env.getEl(shopRowId).children;
+    assert.equal(row.length, 1, `${shopRowId} must list purchasable permanent themes`);
+    assert.ok(walk(row[0]).some((n) => n.tagName === 'CANVAS' && n.classList.contains('shop-preview-canvas')), `${shopRowId} card must show canvas swatch`);
   }
   house.hide();
 });
@@ -357,10 +366,12 @@ test('house decor panel renders furniture preview canvases and patterned canvas 
 test('Christmas event decor renders in Event Decor sections, enforces 2-square reindeer placement, and lets cats climb and sit on reindeer', async () => {
   const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="house-event-decor-block"') && html.includes('id="house-event-decor-tray"'));
+  assert.ok(html.includes('id="house-shop-walls"') && html.includes('id="house-shop-floors"'));
   assert.ok(html.includes('id="house-event-shop-block"') && html.includes('id="house-event-shop-grid"'));
   assert.ok(html.indexOf('id="house-decor-tray"') < html.indexOf('id="house-event-decor-block"'));
   assert.ok(html.indexOf('id="house-event-decor-block"') < html.indexOf('id="house-wall-themes"'));
-  assert.ok(html.indexOf('id="house-shop-grid"') < html.indexOf('id="house-event-shop-block"'));
+  assert.ok(html.indexOf('id="house-shop-grid"') < html.indexOf('id="house-shop-walls"'));
+  assert.ok(html.indexOf('id="house-shop-floors"') < html.indexOf('id="house-event-shop-block"'));
 
   const env = installMockEnv();
   const houseTabBtns = ['cats', 'decor', 'shop'].map((tab) => {
@@ -439,11 +450,13 @@ test('Christmas event decor renders in Event Decor sections, enforces 2-square r
   assert.equal(env.getEl('house-event-shop-badge').textContent, 'Christmas 2026');
   assert.equal(env.getEl('house-event-shop-grid').children.length, 7);
 
-  // Place Decor & Themes splits Owned Furniture vs Event Decor section
+  // Place Decor & Themes splits Owned Furniture vs Event Decor section, and shows ONLY owned themes
   await env.getEl('btn-house-edit').click();
   assert.equal(env.getEl('house-decor-tray').children.length, 1);
   assert.equal(env.getEl('house-event-decor-block').hidden, false);
   assert.equal(env.getEl('house-event-decor-tray').children.length, 3);
+  assert.equal(env.getEl('house-wall-themes').children.length, 2, 'Place shows only owned walls (cream + snowfall), not unowned gingerbread');
+  assert.equal(env.getEl('house-floor-themes').children.length, 1, 'Place shows only owned floors (oak), not unowned snowdrift/peppermint');
   const reindeerChip = env.getEl('house-event-decor-tray').children.find((c) => c.dataset.decorId === 'reindeer');
   assert.ok(reindeerChip, 'reindeer chip must appear in Event Decor tray');
   assert.match(walk(reindeerChip).find((n) => n.tagName === 'SMALL')?.textContent || '', /2 sq/);
