@@ -160,11 +160,20 @@ function withFakeDoc(elementsBySelector, fn) {
     createElement: (tag) => makeFakeElement(tag),
     querySelector: (sel) => elementsBySelector[sel] || null,
   };
+  let result;
   try {
-    return fn();
-  } finally {
+    result = fn();
+  } catch (err) {
     globalThis.document = prevDoc;
+    throw err;
   }
+  if (result && typeof result.then === 'function') {
+    return result.finally(() => {
+      globalThis.document = prevDoc;
+    });
+  }
+  globalThis.document = prevDoc;
+  return result;
 }
 
 test('ONBOARDING_TOPICS defines all 8 required topics and 11 steps with titles, descriptions, and selectors', () => {
@@ -400,41 +409,77 @@ test('Next and Back navigate cross-screen before moving, cancel stale pending rA
   });
 });
 
-test('startTopic replays single topic without persisting and restores stats view on exit; startFullTour replays all 8 topics and restores stats', () => {
-  withFakeDoc({}, () => {
+test('startTopic and startFullTour skip redundant persist when already seen, persist unseen topics after reset, and restore stats view on exit', async () => {
+  await withFakeDoc({}, async () => {
     const { createDriver, instances } = makeMockDriverFactory();
     const navCalls = [];
     const persisted = [];
     let currentNav = 'stats';
+    let profile = { player_id: 'p1', is_synced: true, onboarding_seen: ONBOARDING_TOPICS.map((t) => t.id) };
     const ctrl = createOnboardingController({
       createDriver,
       navigateTo: (nav) => {
         currentNav = nav;
         navCalls.push(nav);
       },
-      getProfile: () => ({ player_id: 'p1', is_synced: true, onboarding_seen: ['play'] }),
+      getProfile: () => profile,
       getCurrentNav: () => currentNav,
       canAutoStart: () => true,
-      persistSeen: async (ids) => persisted.push(ids),
-      persistReset: async () => {},
+      persistSeen: async (ids) => {
+        persisted.push(ids);
+        profile = { ...profile, onboarding_seen: [...new Set([...profile.onboarding_seen, ...ids])] };
+      },
+      persistReset: async () => {
+        profile = { ...profile, onboarding_seen: [] };
+      },
+      onLocalSeenChange: (seen) => {
+        profile = { ...profile, onboarding_seen: seen };
+      },
       scheduleFrame: (cb) => { cb(); return 1; },
     });
 
+    // Replaying an already-seen topic does NOT send a redundant persistSeen call
     assert.equal(ctrl.startTopic('house', { returnNav: 'stats' }), true);
     assert.equal(instances[0].config.steps.length, 1);
     assert.equal(instances[0].config.showProgress, false, '1-step replay hides progress text');
     assert.equal(navCalls.at(-1), 'house');
     instances[0].triggerNext(); // Done on last step
     assert.equal(instances[0].destroyed, true);
-    assert.equal(persisted.length, 0, 'manual topic replay must not mutate seen state');
+    assert.equal(persisted.length, 0, 'replaying an already-seen topic should not re-persist');
     assert.equal(navCalls.at(-1), 'stats', 'returns to Profile after manual replay');
 
+    // Replaying full tour when all 8 already seen does NOT re-persist
     assert.equal(ctrl.startFullTour({ returnNav: 'stats' }), true);
     assert.equal(instances[1].config.steps.length, 11);
     assert.equal(instances[1].config.showProgress, true);
     instances[1].destroy();
-    assert.equal(persisted.length, 0, 'manual full replay must not mutate seen state');
+    assert.equal(persisted.length, 0, 'replaying already-seen full tour should not re-persist');
     assert.equal(navCalls.at(-1), 'stats');
+
+    // Reset onboarding -> Replay single unseen topic -> marks only that topic seen
+    const reset1 = await ctrl.resetOnboarding();
+    assert.equal(reset1.ok, true);
+    assert.deepEqual(profile.onboarding_seen, []);
+    assert.equal(ctrl.startTopic('house', { returnNav: 'stats' }), true);
+    instances[2].triggerNext();
+    assert.deepEqual(persisted, [['house']]);
+    assert.deepEqual(profile.onboarding_seen, ['house']);
+
+    // Reset onboarding -> Replay full tour -> step through & click Skip -> persists all 8 and prevents auto-restart
+    const reset2 = await ctrl.resetOnboarding();
+    assert.equal(reset2.ok, true);
+    assert.deepEqual(profile.onboarding_seen, []);
+    assert.equal(ctrl.startFullTour({ returnNav: 'stats' }), true);
+    instances[3].triggerNext(); // step 1
+    instances[3].triggerNext(); // step 2
+    const skipBtn = instances[3].lastPopover.footer.querySelector('.neko-tour-skip-btn');
+    assert.ok(skipBtn);
+    skipBtn.click();
+    assert.equal(persisted.length, 2, 'skipping replayed full tour after reset must persist unseen topics');
+    assert.deepEqual(persisted[1], ONBOARDING_TOPICS.map((t) => t.id));
+    assert.equal(profile.onboarding_seen.length, 8);
+    currentNav = 'house';
+    assert.equal(ctrl.maybeStartAutoTour(), false, 'must NOT restart from step 1 when clicking other tabs after reset->replay->skip');
   });
 });
 

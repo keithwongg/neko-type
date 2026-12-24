@@ -240,7 +240,7 @@ export function createOnboardingController({
       topicIds,
       returnNav,
       driver: null,
-      persistOnDestroy: mode === 'auto',
+      persistOnDestroy: true,
       restoreOnDestroy: true,
       finalized: false,
     };
@@ -255,13 +255,19 @@ export function createOnboardingController({
       stepSeq += 1;
 
       if (session.persistOnDestroy && session.topicIds.length > 0) {
-        for (const id of session.topicIds) sessionDismissedIds.add(id);
         const prof = getProfile();
-        const nextSeen = effectiveSeenIds(prof);
-        if (onLocalSeenChange) onLocalSeenChange(nextSeen);
-        try {
-          Promise.resolve(persistSeen(session.topicIds)).catch(() => {});
-        } catch { /* ignore sync persist errors */ }
+        if (prof?.is_synced) {
+          const existing = new Set(effectiveSeenIds(prof));
+          const newlySeen = session.topicIds.filter((id) => !existing.has(id));
+          if (newlySeen.length > 0) {
+            for (const id of newlySeen) sessionDismissedIds.add(id);
+            const nextSeen = effectiveSeenIds(prof);
+            if (onLocalSeenChange) onLocalSeenChange(nextSeen);
+            try {
+              Promise.resolve(persistSeen(newlySeen)).catch(() => {});
+            } catch { /* ignore sync persist errors */ }
+          }
+        }
       }
 
       if (session.restoreOnDestroy && session.returnNav && getCurrentNav() !== session.returnNav) {

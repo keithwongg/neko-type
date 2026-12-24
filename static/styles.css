@@ -3245,6 +3245,7 @@ body.is-typing .controls-row:hover {
 }
 
 .landing-root {
+  --landing-nav-h: 62px;
   width: 100%;
   gap: 0;
 }
@@ -3252,9 +3253,9 @@ body.is-typing .controls-row:hover {
 .landing-hero-stage {
   position: relative;
   width: 100%;
-  height: 100svh;
-  min-height: 540px;
-  max-height: 980px;
+  height: calc(100svh - var(--landing-nav-h));
+  min-height: 480px;
+  max-height: 920px;
   overflow: hidden;
   border-bottom: 3px solid var(--border);
   background: #fce7cf;
@@ -3271,10 +3272,9 @@ body.is-typing .controls-row:hover {
 }
 
 .landing-topbar {
-  position: fixed;
+  position: sticky;
   top: 0;
-  left: 0;
-  right: 0;
+  width: 100%;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -4854,6 +4854,9 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   .mode-hub-card-wide .mode-hub-canvas {
     width: 100%;
   }
+  .landing-root {
+    --landing-nav-h: 58px;
+  }
   .landing-topbar {
     padding: 10px 14px;
   }
@@ -4901,6 +4904,9 @@ html.cb-mode .duel-hp-bar-right .duel-hp-pip.filled {
   }
   .brand-name {
     font-size: 1.05rem;
+  }
+  .landing-root {
+    --landing-nav-h: 48px;
   }
   .landing-topbar {
     padding: 8px 12px;

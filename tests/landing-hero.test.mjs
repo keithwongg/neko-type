@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 function setupMockDom(reducedMotion = false) {
   const rafQueue = new Map();
@@ -208,4 +209,17 @@ test('brand logos standardize on =^._.^= and favicon.svg is symmetrical Mochi fr
       assert.equal(grid[y][x], grid[y][17 - x], `asymmetry at row ${y}, col ${x}`);
     }
   }
+});
+
+test('landing topbar sits above landing-hero-stage (sticky) and hero stage fits remaining viewport without overlap', () => {
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+
+  const topbarPos = html.indexOf('<header class="landing-topbar">');
+  const stagePos = html.indexOf('<div class="landing-hero-stage">');
+  assert.ok(topbarPos > 0 && stagePos > 0, 'landing-topbar and landing-hero-stage must exist');
+  assert.ok(topbarPos < stagePos, 'landing-topbar must sit above landing-hero-stage so it never overlaps the background canvas');
+
+  assert.match(css, /\.landing-topbar\s*\{[^}]*position:\s*sticky/, 'landing-topbar must use position: sticky');
+  assert.match(css, /\.landing-hero-stage\s*\{[^}]*height:\s*calc\(100svh\s*-\s*var\(--landing-nav-h\)/, 'landing-hero-stage must subtract --landing-nav-h from 100svh');
 });
