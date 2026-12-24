@@ -842,3 +842,94 @@ test('visit gift panel segregates not-yet owned (top) and owned (bottom) and let
     h.cleanup();
   }
 });
+
+test('visit gift panel segregates event accessories and decor into their own event section and hides retired events', async () => {
+  const h = createSocialHarness();
+  try {
+    const baseCatalog = {
+      events: [{ id: 'xmas-2026', active: true, season_label: 'Christmas 2026' }],
+      house_tiers: [{ tier: 0, name: 'Cozy Studio', capacity: 4, floor_cols: 6, floor_rows: 3, wall_slots: 4, cost: 0 }],
+      wall_themes: [{ id: 'cream', name: 'Cream', cost: 0, primary: '#fff', secondary: '#eee' }],
+      floor_themes: [{ id: 'oak', name: 'Oak', cost: 0, primary: '#d7a', secondary: '#c69' }],
+      decor_items: [
+        { id: 'plant', name: 'Monstera Plant', zone: 'floor', cost: 80 },
+        { id: 'reindeer', name: 'Reindeer', zone: 'floor', cost: 350, span_x: 2, event_id: 'xmas-2026' },
+      ],
+      accessories: [
+        { id: 'beanie', name: 'Cozy Beanie', slot: 'hat', cost: 80, exclusive: false },
+        { id: 'beret', name: 'Cafe Beret', slot: 'hat', cost: 100, exclusive: false },
+        { id: 'santa_hat', name: 'Santa Hat', slot: 'hat', cost: 180, exclusive: false, event_id: 'xmas-2026' },
+        { id: 'santa_beard', name: 'Santa Beard', slot: 'necklace', cost: 150, exclusive: false, event_id: 'xmas-2026' },
+      ],
+    };
+    const sentPayloads = [];
+    h.setFetch((url, opts) => {
+      if (url === '/api/social/overview') return Promise.resolve(jsonResp(200, { friends: [sampleVisit().friend], incoming: [], outgoing: [], unread_mail: 0, social_unread: 0 }));
+      if (url.startsWith('/api/social/players')) return Promise.resolve(jsonResp(200, { players: [] }));
+      if (url === '/api/social/visit/ffff9999') {
+        return Promise.resolve(jsonResp(200, sampleVisit({
+          unowned_decor: ['plant', 'reindeer'],
+          owned_decor: {},
+          unowned_accessories: ['beanie', 'santa_hat'],
+        })));
+      }
+      if (url === '/api/social/visit/ffff9999/send' && opts?.method === 'POST') {
+        sentPayloads.push(JSON.parse(opts.body));
+        return Promise.resolve(jsonResp(200, { mail_id: 10, sender_points: 320, points_gifted_today: 0, points_remaining_today: 675, expires_at: 999 }));
+      }
+      return Promise.resolve(jsonResp(200, {}));
+    });
+
+    h.ctrl.setData(baseCatalog, h.profileB);
+    h.ctrl.show();
+    await flush();
+    h.findButtons(h.byId.get('social-friends-list'), (b) => b.textContent === 'visit')[0].click();
+    await flush();
+
+    // Decor tab: plant in not-yet owned, reindeer separated into event decor section
+    const grid = h.byId.get('visit-gift-grid');
+    let heads = grid.children.filter((el) => el.classList.contains('visit-gift-section-head'));
+    assert.equal(heads.length, 2);
+    assert.match(h.allText(heads[0]), /not-yet owned \(1\)/i);
+    assert.match(h.allText(heads[1]), /event decor \(1\)/i);
+    assert.ok(h.allText(heads[1]).includes('Christmas 2026'));
+
+    // Accessories tab: beanie in not-yet owned, beret in owned, santa_hat (giftable) + santa_beard (owned) in event accessories
+    h.giftTabBtns.find((b) => b.dataset.giftCat === 'accessories').click();
+    heads = grid.children.filter((el) => el.classList.contains('visit-gift-section-head'));
+    assert.equal(heads.length, 3);
+    assert.match(h.allText(heads[0]), /not-yet owned \(1\)/i);
+    assert.match(h.allText(heads[1]), /owned \(1\)/i);
+    assert.match(h.allText(heads[2]), /event accessories \(2\)/i);
+    assert.ok(h.allText(heads[2]).includes('Christmas 2026'));
+
+    const accBtns = h.findButtons(grid, () => true);
+    assert.deepEqual(accBtns.map((b) => b.dataset.giftKey), [
+      'accessory:beanie',
+      'accessory:beret',
+      'accessory:santa_hat',
+      'accessory:santa_beard',
+    ]);
+    assert.equal(accBtns[2].classList.contains('shop-card-event'), true);
+    assert.equal(accBtns[2].disabled, false);
+    assert.equal(accBtns[3].classList.contains('shop-card-event'), true);
+    assert.equal(accBtns[3].disabled, true);
+
+    // Selecting and sending Santa Hat works cleanly
+    accBtns[2].click();
+    h.byId.get('btn-visit-gift-send').click();
+    await flush();
+    await flush();
+    assert.deepEqual(sentPayloads[0], { gift_kind: 'accessory', gift_id: 'santa_hat' });
+
+    // Inactive event hides the entire event section and its items
+    h.ctrl.setData({ ...baseCatalog, events: [{ id: 'xmas-2026', active: false, season_label: 'Christmas 2026' }] }, h.profileB);
+    heads = grid.children.filter((el) => el.classList.contains('visit-gift-section-head'));
+    assert.equal(heads.length, 2);
+    assert.ok(!heads.some((el) => /event/i.test(h.allText(el))));
+    const retiredKeys = h.findButtons(grid, () => true).map((b) => b.dataset.giftKey);
+    assert.deepEqual(retiredKeys, ['accessory:beanie', 'accessory:beret']);
+  } finally {
+    h.cleanup();
+  }
+});
