@@ -874,48 +874,412 @@ export function renderLegacyMochiPreview(canvas) {
 }
 
 // =========================================================================
-// 6. 38x24 STYLE-CONSISTENT BONGO KEYBOARD CAT
-//    Uses exact approved EARS / HEADS / BLUSH / EYES / WHISKERS + wardrobe!
+// 6. 38x24 PROCEDURAL PIXEL BONGO KEYBOARD CAT
+//    Classic chunky squishy cat dome, 1:4 slanted desk, mechanical keyboard,
+//    pink toe-bean paws & takeaway coffee cup using the active cat's palette.
 // =========================================================================
 const BONGO_W = 38;
 const BONGO_H = 24;
 
-const BONGO_SHOULDERS = [
-  [11, 16, 'oooffffooo'],
-  [12, 15, 'offffbbbfff'],
-  [13, 14, 'offfffbbbffffo'],
-  [14, 14, 'offfffbbbffffo'],
-  [15, 14, 'offfffbbbffffo'],
-  [16, 14, 'offfffbbbffffo'],
+const STAMP_PAW_UP_CLEAN = [
+  '.oooo.',
+  'obbbbo',
+  'oebebo',
+  'obeebo',
+  'obbbbo',
+  '.oooo.',
 ];
 
-const BONGO_PAW_UP = [
-  [0, 0, '.oooo.'],
-  [1, 0, 'obbbbo'],
-  [2, 0, 'oebebo'],
-  [3, 0, 'obeebo'],
-  [4, 0, '.oooo.'],
+const STAMP_PAW_DOWN_L = [
+  '..oooo',
+  '.offffo',
+  'offfffo',
+  'offfffo',
+  '.ooooo.',
 ];
 
-const BONGO_PAW_DOWN = [
-  [0, 0, '.oooo.'],
-  [1, 0, 'offffo'],
-  [2, 0, 'obbbbo'],
-  [3, 0, '.oooo.'],
+const STAMP_PAW_DOWN_R = [
+  'oooo..',
+  'offffo.',
+  'offfffo',
+  'offfffo',
+  '.ooooo.',
 ];
 
-const BONGO_CUP = [
-  [12, 30, '.ooooo.'],
-  [13, 30, 'owwwwwo'],
-  [14, 30, 'ooooooo'],
-  [15, 30, '.odddo.'],
-  [16, 30, '.owwwo.'],
-  [17, 30, '.odddo.'],
-  [18, 30, '..ooo..'],
+const STAMP_CUP = [
+  '.ooooo.',
+  'ogggggo',
+  'ooooooo',
+  '.odddo.',
+  '.ogggo.',
+  '.ogggo.',
+  '.odddo.',
+  '..ooo..',
 ];
 
-function bongoDeskY(x) {
-  return 11 + Math.floor(x / 4);
+function deskY(x) {
+  return 10 + Math.floor(x / 4);
+}
+
+function paintStamp(ctx, stamp, ox, oy, pal) {
+  for (let y = 0; y < stamp.length; y++) {
+    const row = stamp[y];
+    for (let x = 0; x < row.length; x++) {
+      const c = pal[row[x]];
+      if (c) {
+        ctx.fillStyle = c;
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+    }
+  }
+}
+
+function drawBongoKeyboard(ctx, pal) {
+  const startX = 3;
+  const startY = 11;
+  const len = 24;
+  const depth = 7;
+
+  for (let u = 0; u < len; u++) {
+    const slopeY = Math.floor(u / 4);
+    for (let v = 0; v < depth; v++) {
+      const skewX = v >= 3 ? -1 : 0;
+      const px = startX + u + skewX;
+      const py = startY + slopeY + v;
+      let color;
+      if (v === 0 || v === depth - 1 || u === 0 || u === len - 1) {
+        color = pal.o;
+      } else if (v === depth - 2) {
+        color = pal.g;
+      } else if (v === 3) {
+        color = pal.kgrid;
+      } else if (v === 4 && u >= 7 && u <= 16) {
+        color = pal.d;
+      } else if (u % 4 === 0) {
+        color = pal.kgrid;
+      } else {
+        color = pal.d;
+      }
+      ctx.fillStyle = color;
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+}
+
+function drawBongoAccessory(ctx, acc) {
+  if (!acc) return;
+  switch (acc) {
+    case 'leaf':
+      ctx.fillStyle = '#3b8c47';
+      ctx.fillRect(20, 2, 3, 2);
+      ctx.fillStyle = '#7bd36c';
+      ctx.fillRect(21, 1, 3, 2);
+      break;
+    case 'ribbon':
+      ctx.fillStyle = '#e04f7b';
+      ctx.fillRect(22, 3, 4, 2);
+      ctx.fillStyle = '#ff8fab';
+      ctx.fillRect(23, 3, 2, 1);
+      break;
+    case 'glasses':
+      ctx.fillStyle = '#2b1e16';
+      ctx.fillRect(11, 8, 4, 2);
+      ctx.fillRect(15, 9, 5, 1);
+      ctx.fillRect(20, 10, 4, 2);
+      ctx.fillStyle = '#bde0fe';
+      ctx.fillRect(12, 8, 2, 1);
+      ctx.fillRect(21, 10, 2, 1);
+      break;
+    case 'star':
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(21, 5, 3, 1);
+      ctx.fillRect(22, 4, 1, 3);
+      break;
+    case 'wizard':
+      ctx.fillStyle = '#482878';
+      ctx.fillRect(17, 2, 7, 2);
+      ctx.fillRect(19, 0, 4, 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(20, 2, 2, 1);
+      break;
+    case 'visor':
+      ctx.fillStyle = '#ff2e93';
+      ctx.fillRect(11, 8, 13, 2);
+      ctx.fillStyle = '#80ffdb';
+      ctx.fillRect(13, 8, 9, 1);
+      break;
+    case 'crown':
+      ctx.fillStyle = '#ffd700';
+      ctx.fillRect(19, 1, 6, 3);
+      ctx.fillRect(19, 0, 1, 1);
+      ctx.fillRect(21, 0, 2, 1);
+      ctx.fillRect(24, 0, 1, 1);
+      ctx.fillStyle = '#ff4b5c';
+      ctx.fillRect(21, 2, 2, 1);
+      break;
+    case 'halo':
+      ctx.fillStyle = '#ffe97d';
+      ctx.fillRect(18, 0, 7, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(19, 0, 5, 1);
+      break;
+    case 'scarf':
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(11, 11, 13, 1);
+      break;
+    case 'bell':
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(17, 12, 2, 2);
+      break;
+    case 'antenna':
+      ctx.fillStyle = '#33210b';
+      ctx.fillRect(19, 1, 1, 3);
+      ctx.fillRect(23, 1, 1, 3);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(18, 0, 2, 2);
+      ctx.fillRect(23, 0, 2, 2);
+      break;
+    case 'bow':
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(21, 3, 5, 2);
+      ctx.fillStyle = '#ffccd5';
+      ctx.fillRect(23, 3, 1, 2);
+      break;
+    case 'petal':
+      ctx.fillStyle = '#ff8fab';
+      ctx.fillRect(21, 2, 3, 3);
+      ctx.fillStyle = '#fff3b0';
+      ctx.fillRect(22, 3, 1, 1);
+      break;
+    case 'straw':
+      ctx.fillStyle = '#291b12';
+      ctx.fillRect(21, 0, 2, 4);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(22, 0, 2, 1);
+      break;
+    case 'mask':
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(19, 2, 5, 3);
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(19, 2, 1, 2);
+      ctx.fillRect(23, 2, 1, 2);
+      break;
+    case 'headband':
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(13, 5, 13, 2);
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(18, 5, 3, 2);
+      break;
+    case 'sparkle':
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(25, 1, 1, 3);
+      ctx.fillRect(24, 2, 3, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(25, 2, 1, 1);
+      break;
+    case 'flame':
+      ctx.fillStyle = '#ff6d00';
+      ctx.fillRect(19, 1, 5, 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(21, 0, 2, 2);
+      break;
+    case 'prism':
+      ctx.fillStyle = '#4cc9f0';
+      ctx.fillRect(19, 1, 2, 1);
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(23, 1, 2, 1);
+      ctx.fillStyle = '#ffe156';
+      ctx.fillRect(21, 0, 2, 1);
+      ctx.fillStyle = '#b565f7';
+      ctx.fillRect(21, 2, 2, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(21, 1, 2, 1);
+      break;
+    case 'santa_hat':
+      ctx.fillStyle = '#d93848';
+      ctx.fillRect(18, 1, 7, 2);
+      ctx.fillRect(17, 0, 5, 1);
+      ctx.fillStyle = '#b02432';
+      ctx.fillRect(16, 1, 2, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(17, 3, 8, 1);
+      ctx.fillRect(15, 1, 2, 2);
+      break;
+  }
+}
+
+function drawBongoHat(ctx, hatId) {
+  if (!hatId) return;
+  switch (hatId) {
+    case 'beanie':
+      ctx.fillStyle = '#d95d39';
+      ctx.fillRect(17, 1, 8, 3);
+      ctx.fillRect(19, 0, 4, 1);
+      ctx.fillStyle = '#fff5e4';
+      ctx.fillRect(17, 3, 8, 1);
+      ctx.fillRect(20, 0, 2, 1);
+      break;
+    case 'beret':
+      ctx.fillStyle = '#7c2d48';
+      ctx.fillRect(16, 1, 10, 3);
+      ctx.fillRect(19, 0, 4, 1);
+      ctx.fillStyle = '#3b1522';
+      ctx.fillRect(20, 0, 2, 1);
+      break;
+    case 'straw_hat':
+      ctx.fillStyle = '#f2c94c';
+      ctx.fillRect(15, 3, 12, 2);
+      ctx.fillRect(18, 0, 6, 3);
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(18, 2, 6, 1);
+      break;
+    case 'party_hat':
+      ctx.fillStyle = '#5b9bd5';
+      ctx.fillRect(18, 2, 6, 2);
+      ctx.fillRect(19, 1, 4, 1);
+      ctx.fillRect(20, 0, 2, 1);
+      ctx.fillStyle = '#ff6b9d';
+      ctx.fillRect(18, 3, 6, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(20, 0, 2, 1);
+      break;
+    case 'top_hat':
+      ctx.fillStyle = '#242730';
+      ctx.fillRect(16, 3, 10, 1);
+      ctx.fillRect(18, 0, 6, 3);
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(18, 2, 6, 1);
+      break;
+    case 'witch_hat':
+      ctx.fillStyle = '#5b2c87';
+      ctx.fillRect(15, 3, 12, 1);
+      ctx.fillRect(18, 1, 6, 2);
+      ctx.fillRect(20, 0, 3, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(20, 2, 2, 1);
+      break;
+    case 'chef_hat':
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(17, 0, 8, 3);
+      ctx.fillRect(18, 3, 6, 1);
+      ctx.fillStyle = '#d9cfc1';
+      ctx.fillRect(18, 3, 6, 1);
+      break;
+    case 'royal_crown':
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(18, 1, 7, 3);
+      ctx.fillRect(18, 0, 1, 1);
+      ctx.fillRect(21, 0, 1, 1);
+      ctx.fillRect(24, 0, 1, 1);
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(21, 2, 1, 1);
+      break;
+    case 'traveler_cap':
+      ctx.fillStyle = '#5c724a';
+      ctx.fillRect(16, 1, 10, 3);
+      ctx.fillRect(18, 0, 6, 1);
+      ctx.fillStyle = '#3d4d31';
+      ctx.fillRect(24, 3, 4, 1);
+      ctx.fillStyle = '#f5b82e';
+      ctx.fillRect(18, 2, 6, 1);
+      ctx.fillStyle = '#bde0fe';
+      ctx.fillRect(19, 2, 1, 1);
+      ctx.fillRect(22, 2, 1, 1);
+      break;
+  }
+}
+
+function drawBongoNecklace(ctx, necklaceId) {
+  if (!necklaceId) return;
+  switch (necklaceId) {
+    case 'red_collar':
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(12, 12, 10, 1);
+      break;
+    case 'bell_collar':
+      ctx.fillStyle = '#d94854';
+      ctx.fillRect(12, 12, 10, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(16, 13, 2, 2);
+      break;
+    case 'bowtie':
+      ctx.fillStyle = '#e0483e';
+      ctx.fillRect(14, 12, 6, 2);
+      ctx.fillStyle = '#ff8fab';
+      ctx.fillRect(16, 12, 2, 2);
+      break;
+    case 'scarf_neck':
+      ctx.fillStyle = '#d97736';
+      ctx.fillRect(11, 12, 12, 2);
+      ctx.fillStyle = '#fff5e4';
+      ctx.fillRect(14, 12, 2, 2);
+      ctx.fillRect(19, 12, 2, 2);
+      break;
+    case 'pearl_necklace':
+      ctx.fillStyle = '#ffffff';
+      for (let x = 12; x <= 21; x += 2) ctx.fillRect(x, 12 + (x === 16 || x === 18 ? 1 : 0), 1, 1);
+      break;
+    case 'star_pendant':
+      ctx.fillStyle = '#483d8b';
+      ctx.fillRect(12, 12, 10, 1);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(16, 13, 3, 1);
+      ctx.fillRect(17, 12, 1, 3);
+      break;
+  }
+}
+
+function drawBongoDome(ctx, pal, acc, outfit) {
+  const domeRows = [
+    [1,  '.............oo..........'],
+    [2,  '............offo.........'],
+    [3,  '..........oofssfoo.......'],
+    [4,  '........ooffsfffffoo..oo.'],
+    [5,  '.......offffffffffffooffo'],
+    [6,  '......offfffffffffffffffo'],
+    [7,  '.....offffffffffffffffffo'],
+    [8,  '....offfffffffffffffffffo'],
+    [9,  '...offffffffffffffffffffo'],
+    [10, '...offffffffffffffffffffo'],
+    [11, '..offfffffffffffffffffffo'],
+    [12, '..offfffffffffffffffffffo'],
+    [13, '..offfffffffffffffffffffo'],
+    [14, '..offfffffffffffffffffffo'],
+    [15, '..offfffffffffffffffffffo'],
+    [16, '..offfffffffffffffffffffo'],
+  ];
+
+  for (const [y, row] of domeRows) {
+    for (let i = 0; i < row.length; i++) {
+      const ch = row[i];
+      if (ch === '.') continue;
+      const x = 4 + i;
+      if (y > deskY(x)) continue;
+      const color = pal[ch];
+      if (color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  ctx.fillStyle = pal.k;
+  ctx.fillRect(12, 8, 2, 2);
+  ctx.fillRect(15, 9, 1, 1);
+  ctx.fillRect(16, 10, 1, 1);
+  ctx.fillRect(17, 9, 1, 1);
+  ctx.fillRect(18, 10, 1, 1);
+  ctx.fillRect(19, 9, 1, 1);
+  ctx.fillRect(21, 10, 2, 2);
+
+  if (outfit?.hat_id) {
+    drawBongoHat(ctx, outfit.hat_id);
+  } else {
+    drawBongoAccessory(ctx, acc);
+  }
+  if (outfit?.necklace_id) {
+    drawBongoNecklace(ctx, outfit.necklace_id);
+  }
 }
 
 function getBongoSprite(frameName, cat) {
@@ -928,76 +1292,41 @@ function getBongoSprite(frameName, cat) {
   off.width = BONGO_W;
   off.height = BONGO_H;
   const octx = off.getContext('2d');
-  const visual = resolveCatVisual(cat);
-  const pal = visual.pal;
-  const clipBelowDesk = (px, py) => py > bongoDeskY(px);
+  const pal = {
+    d: '#ffffff',
+    g: '#b4becc',
+    kgrid: '#cfd7e3',
+    p: '#f0943b',
+    ...cat.palette,
+  };
 
-  // 1. Compact shoulders tucked behind the slanted desk line
-  paintLayer(octx, BONGO_SHOULDERS, pal, 0, 1, BONGO_W, BONGO_H, clipBelowDesk);
+  drawBongoDome(octx, pal, cat.accessory, outfit);
 
-  // 2. Exact approved chibi cat head at hx=10, hy=0 (zero clipping even on Astral halo / wizard hat)
-  const hx = 10;
-  const hy = 0;
-  paintLayer(octx, EARS[visual.ears] || EARS.classic, pal, hx, hy, BONGO_W, BONGO_H);
-  paintLayer(octx, HEADS[visual.head] || HEADS.classic, pal, hx, hy, BONGO_W, BONGO_H);
-  paintLayer(octx, BLUSH[visual.blush] || BLUSH.none, pal, hx, hy, BONGO_W, BONGO_H);
-  paintLayer(octx, EYES[visual.eyes] || EYES.dark, pal, hx, hy, BONGO_W, BONGO_H);
-  paintLayer(octx, WHISKERS, pal, hx, hy, BONGO_W, BONGO_H);
-
-  // 3. Native or equipped hat & necklace
-  const nativeDef = visual.acc ? NATIVE_ACC[visual.acc] : null;
-  if (outfit.hat_id && WEARABLE_HATS[outfit.hat_id]) {
-    paintLayer(octx, WEARABLE_HATS[outfit.hat_id].rows, WEARABLE_HATS[outfit.hat_id].pal, hx, hy, BONGO_W, BONGO_H);
-  } else if (nativeDef && nativeDef.slot === 'head') {
-    paintLayer(octx, nativeDef.rows, pal, hx, hy, BONGO_W, BONGO_H);
-  }
-  if (outfit.necklace_id && WEARABLE_NECKS[outfit.necklace_id]) {
-    paintLayer(octx, WEARABLE_NECKS[outfit.necklace_id].rows, WEARABLE_NECKS[outfit.necklace_id].pal, hx, hy + 1, BONGO_W, BONGO_H, clipBelowDesk);
-  } else if (nativeDef && nativeDef.slot === 'neck') {
-    paintLayer(octx, nativeDef.rows, pal, hx, hy + 1, BONGO_W, BONGO_H, clipBelowDesk);
-  }
-
-  // 4. Crisp 1:4 slanted desk top line (transparent background below for themes & aura)
   octx.fillStyle = pal.o;
   for (let x = 2; x < 34; x++) {
-    octx.fillRect(x, bongoDeskY(x), 1, 1);
+    octx.fillRect(x, deskY(x), 1, 1);
   }
 
-  // 5. Parallel slanted mechanical keyboard
-  for (let u = 0; u < 23; u++) {
-    const sy = 12 + Math.floor(u / 4);
-    for (let v = 0; v < 6; v++) {
-      const px = 3 + u - (v >= 3 ? 1 : 0);
-      const py = sy + v;
-      if (px < 0 || px >= BONGO_W || py < 0 || py >= BONGO_H) continue;
-      octx.fillStyle = (v === 0 || v === 5 || u === 0 || u === 22) ? pal.o
-        : v === 4 ? '#cdbeaa'
-        : (v === 3 || u % 4 === 0) ? '#c3b29e'
-        : '#fffaf2';
-      octx.fillRect(px, py, 1, 1);
-    }
-  }
+  drawBongoKeyboard(octx, pal);
 
-  // 6. Takeaway coffee cup on far right
-  paintLayer(octx, BONGO_CUP, { o: pal.o, w: '#fffaf2', d: '#c99c6b' }, 0, 0, BONGO_W, BONGO_H);
-
-  // 7. Chibi paws tapping / resting with pink toe beans
   if (frameName === 'left') {
-    paintLayer(octx, BONGO_PAW_DOWN, pal, 9, 13, BONGO_W, BONGO_H);
-    paintLayer(octx, BONGO_PAW_UP, pal, 25, 11, BONGO_W, BONGO_H);
-    octx.fillStyle = '#f0943b';
-    octx.fillRect(6, 12, 1, 1);
-    octx.fillRect(5, 14, 1, 1);
+    paintStamp(octx, STAMP_PAW_DOWN_L, 5, 10, pal);
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 24, 10, pal);
+    octx.fillStyle = pal.p;
+    octx.fillRect(3, 9, 1, 1);
+    octx.fillRect(2, 11, 1, 1);
   } else if (frameName === 'right') {
-    paintLayer(octx, BONGO_PAW_UP, pal, 8, 9, BONGO_W, BONGO_H);
-    paintLayer(octx, BONGO_PAW_DOWN, pal, 22, 16, BONGO_W, BONGO_H);
-    octx.fillStyle = '#f0943b';
-    octx.fillRect(28, 16, 1, 1);
-    octx.fillRect(29, 18, 1, 1);
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 5, 6, pal);
+    paintStamp(octx, STAMP_PAW_DOWN_R, 19, 13, pal);
+    octx.fillStyle = pal.p;
+    octx.fillRect(27, 13, 1, 1);
+    octx.fillRect(28, 15, 1, 1);
   } else {
-    paintLayer(octx, BONGO_PAW_UP, pal, 8, 9, BONGO_W, BONGO_H);
-    paintLayer(octx, BONGO_PAW_UP, pal, 25, 11, BONGO_W, BONGO_H);
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 5, 6, pal);
+    paintStamp(octx, STAMP_PAW_UP_CLEAN, 24, 10, pal);
   }
+
+  paintStamp(octx, STAMP_CUP, 31, 14, pal);
 
   bongoCache.set(key, off);
   return off;
