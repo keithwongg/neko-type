@@ -1,0 +1,505 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  ONBOARDING_TOPICS,
+  getUnseenTopics,
+  createOnboardingController,
+} from '../static/js/onboarding.js';
+
+function makeFakeElement(tag = 'div', props = {}) {
+  const listeners = new Map();
+  const children = [];
+  const el = {
+    tagName: tag.toUpperCase(),
+    className: props.className || '',
+    type: props.type || '',
+    textContent: props.textContent || '',
+    hidden: Boolean(props.hidden),
+    offsetParent: props.hidden ? null : {},
+    parentNode: null,
+    children,
+    setAttribute(k, v) { this[k] = String(v); },
+    appendChild(child) {
+      child.parentNode = el;
+      children.push(child);
+      return child;
+    },
+    insertBefore(child, ref) {
+      child.parentNode = el;
+      const idx = ref ? children.indexOf(ref) : -1;
+      if (idx >= 0) children.splice(idx, 0, child);
+      else children.push(child);
+      return child;
+    },
+    querySelector(sel) {
+      if (sel.startsWith('.')) {
+        const cls = sel.slice(1);
+        for (const c of children) {
+          if (c.className.split(/\s+/).includes(cls)) return c;
+          const nested = c.querySelector?.(sel);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    click() {
+      for (const fn of listeners.get('click') || []) {
+        fn({ preventDefault() {}, stopPropagation() {}, target: el });
+      }
+    },
+  };
+  return el;
+}
+
+function makeMockDriverFactory() {
+  const instances = [];
+  const createDriver = (config) => {
+    let activeIndex = -1;
+    let destroyed = false;
+    let active = false;
+    let lastPopover = null;
+
+    function renderPopover(idx) {
+      const footer = makeFakeElement('div', { className: 'driver-popover-footer' });
+      const progress = makeFakeElement('span', { className: 'driver-popover-progress-text' });
+      const footerButtons = makeFakeElement('span', { className: 'driver-popover-navigation-btns' });
+      const prevBtn = makeFakeElement('button', { className: 'driver-popover-prev-btn' });
+      const nextBtn = makeFakeElement('button', { className: 'driver-popover-next-btn' });
+      const closeBtn = makeFakeElement('button', { className: 'driver-popover-close-btn' });
+      footerButtons.appendChild(prevBtn);
+      footerButtons.appendChild(nextBtn);
+      footer.appendChild(progress);
+      footer.appendChild(footerButtons);
+      const wrapper = makeFakeElement('div', { className: 'driver-popover' });
+      wrapper.appendChild(footer);
+      lastPopover = {
+        wrapper,
+        footer,
+        progress,
+        footerButtons,
+        previousButton: prevBtn,
+        nextButton: nextBtn,
+        closeButton: closeBtn,
+      };
+      const step = config.steps[idx];
+      const resolvedEl = typeof step.element === 'function' ? step.element() : step.element;
+      inst.renderedSteps.push({ idx, resolvedEl, popover: lastPopover, step });
+      config.onPopoverRender?.(lastPopover, { config, state: { activeIndex: idx }, driver: inst });
+    }
+
+    const inst = {
+      config,
+      renderedSteps: [],
+      get lastPopover() { return lastPopover; },
+      get destroyed() { return destroyed; },
+      isActive: () => active,
+      getActiveIndex: () => (active ? activeIndex : undefined),
+      drive(startIndex = 0) {
+        if (!config.steps.length) return;
+        active = true;
+        destroyed = false;
+        activeIndex = startIndex;
+        renderPopover(activeIndex);
+      },
+      moveNext() {
+        if (!active || destroyed) return;
+        if (activeIndex + 1 < config.steps.length) {
+          activeIndex += 1;
+          renderPopover(activeIndex);
+        } else {
+          inst.destroy();
+        }
+      },
+      movePrevious() {
+        if (!active || destroyed) return;
+        if (activeIndex - 1 >= 0) {
+          activeIndex -= 1;
+          renderPopover(activeIndex);
+        }
+      },
+      triggerNext() {
+        if (!active || destroyed) return;
+        const step = config.steps[activeIndex];
+        if (config.onNextClick) {
+          config.onNextClick(null, step, { config, state: { activeIndex }, driver: inst });
+        } else {
+          inst.moveNext();
+        }
+      },
+      triggerPrev() {
+        if (!active || destroyed) return;
+        const step = config.steps[activeIndex];
+        if (config.onPrevClick) {
+          config.onPrevClick(null, step, { config, state: { activeIndex }, driver: inst });
+        } else {
+          inst.movePrevious();
+        }
+      },
+      destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        active = false;
+        config.onDestroyed?.(null, config.steps[activeIndex], { config, state: { activeIndex }, driver: inst });
+      },
+    };
+    instances.push(inst);
+    return inst;
+  };
+  return { createDriver, instances };
+}
+
+function withFakeDoc(elementsBySelector, fn) {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => makeFakeElement(tag),
+    querySelector: (sel) => elementsBySelector[sel] || null,
+  };
+  try {
+    return fn();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+}
+
+test('ONBOARDING_TOPICS defines all 8 required topics and 11 steps with titles, descriptions, and selectors', () => {
+  assert.deepEqual(
+    ONBOARDING_TOPICS.map((t) => t.id),
+    ['play', 'profile', 'house', 'cats', 'social', 'gacha', 'cb', 'stealth'],
+  );
+  const totalSteps = ONBOARDING_TOPICS.reduce((sum, t) => sum + t.steps.length, 0);
+  assert.equal(totalSteps, 11);
+  for (const topic of ONBOARDING_TOPICS) {
+    assert.ok(topic.label && topic.label.length > 0);
+    assert.ok(topic.steps.length >= 1);
+    for (const step of topic.steps) {
+      assert.ok(step.element && step.element.length > 0);
+      assert.ok(step.title && step.title.length > 0);
+      assert.ok(step.description && step.description.length > 0);
+    }
+  }
+  assert.equal(ONBOARDING_TOPICS[0].steps.length, 3, 'play topic covers Play button, Solo/Multiplayer, and Train');
+  assert.equal(ONBOARDING_TOPICS[1].steps.length, 2, 'profile topic covers Display Name and Sync/Backup');
+});
+
+test('getUnseenTopics filters out seen IDs and surfaces newly added future topics only', () => {
+  assert.equal(getUnseenTopics([]).length, 8);
+  const all8 = ONBOARDING_TOPICS.map((t) => t.id);
+  assert.equal(getUnseenTopics(all8).length, 0);
+
+  const extended = [
+    ...ONBOARDING_TOPICS,
+    { id: 'guilds', label: 'Guilds', steps: [{ element: '#guilds', title: 'Guilds', description: 'Team up!' }] },
+  ];
+  const unseen = getUnseenTopics(all8, extended);
+  assert.deepEqual(unseen.map((t) => t.id), ['guilds']);
+});
+
+test('maybeStartAutoTour runs all 8 topics for synced user with empty onboarding_seen, only new topic for existing user with 8 seen, and stays idle for guests or blocked states', () => {
+  withFakeDoc({}, () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    let profile = { player_id: 'p1', is_synced: false, onboarding_seen: [] };
+    let allowed = true;
+    const navCalls = [];
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: (nav) => navCalls.push(nav),
+      getProfile: () => profile,
+      getCurrentNav: () => 'play',
+      canAutoStart: () => allowed,
+      persistSeen: async () => {},
+      persistReset: async () => {},
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+
+    // Unsynced guest -> never auto-starts
+    assert.equal(ctrl.maybeStartAutoTour(), false);
+    assert.equal(instances.length, 0);
+
+    // Synced but blocked (landing/stealth/typing/battle/dialog/revealed sync code) -> never auto-starts
+    profile = { player_id: 'p1', is_synced: true, onboarding_seen: [] };
+    allowed = false;
+    assert.equal(ctrl.maybeStartAutoTour(), false);
+    assert.equal(instances.length, 0);
+
+    // Synced & allowed with empty seen -> starts full 11-step auto tour
+    allowed = true;
+    assert.equal(ctrl.maybeStartAutoTour(), true);
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].config.steps.length, 11);
+    assert.equal(ctrl.isActive(), true);
+    assert.equal(navCalls[0], 'play');
+
+    // Already active -> does not double-start
+    assert.equal(ctrl.maybeStartAutoTour(), false);
+    assert.equal(instances.length, 1);
+    instances[0].destroy();
+
+    // All 8 seen -> stays idle
+    profile = { player_id: 'p2', is_synced: true, onboarding_seen: ONBOARDING_TOPICS.map((t) => t.id) };
+    ctrl.handleAccountSwitch('p2');
+    assert.equal(ctrl.maybeStartAutoTour(), false);
+    assert.equal(instances.length, 1);
+
+    // Future 9th topic added -> existing user with 8 seen gets ONLY the 9th topic
+    const extendedTopics = [
+      ...ONBOARDING_TOPICS,
+      { id: 'future_feature', label: 'Future', steps: [{ nav: 'house', element: '#future', title: 'New!', description: 'Fresh feature.' }] },
+    ];
+    const { createDriver: cd2, instances: inst2 } = makeMockDriverFactory();
+    const ctrl2 = createOnboardingController({
+      topics: extendedTopics,
+      createDriver: cd2,
+      navigateTo: () => {},
+      getProfile: () => profile,
+      getCurrentNav: () => 'house',
+      canAutoStart: () => true,
+      persistSeen: async () => {},
+      persistReset: async () => {},
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+    assert.equal(ctrl2.maybeStartAutoTour(), true);
+    assert.equal(inst2.length, 1);
+    assert.equal(inst2[0].config.steps.length, 1);
+    assert.equal(inst2[0].config.steps[0].popover.title, 'New!');
+  });
+});
+
+test('Skip button is injected into every step popover and exits tour while persisting only active auto-tour topic IDs', async () => {
+  const persisted = [];
+  const localUpdates = [];
+  let failPersist = false;
+  let profile = { player_id: 'p1', is_synced: true, onboarding_seen: ['play', 'profile', 'house', 'cats', 'social', 'gacha'] };
+
+  await withFakeDoc({}, async () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: () => {},
+      getProfile: () => profile,
+      getCurrentNav: () => 'house',
+      canAutoStart: () => true,
+      persistSeen: async (ids) => {
+        persisted.push(ids);
+        if (failPersist) throw new Error('offline');
+      },
+      persistReset: async () => {},
+      onLocalSeenChange: (seen) => {
+        localUpdates.push(seen);
+        profile = { ...profile, onboarding_seen: seen };
+      },
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+
+    assert.equal(ctrl.maybeStartAutoTour(), true);
+    const inst = instances[0];
+    assert.equal(inst.config.steps.length, 2, 'only cb and stealth unseen');
+
+    // Step 0 has Skip button without "driver-popover" in className (so Driver.js v1 does not swallow clicks)
+    const skipBtn0 = inst.lastPopover.footer.querySelector('.neko-tour-skip-btn');
+    assert.ok(skipBtn0, 'step 0 must have Skip button');
+    assert.ok(!skipBtn0.className.includes('driver-popover'), 'skip button class must not include driver-popover');
+
+    // Advance to final step -> Skip button still present on last step
+    inst.triggerNext();
+    const skipBtn1 = inst.lastPopover.footer.querySelector('.neko-tour-skip-btn');
+    assert.ok(skipBtn1, 'final step must also have Skip button');
+
+    // Simulate offline failure on Skip -> closes cleanly without unhandled rejection and stays suppressed in session
+    failPersist = true;
+    skipBtn1.click();
+    await Promise.resolve();
+    assert.equal(inst.destroyed, true);
+    assert.equal(ctrl.isActive(), false);
+    assert.deepEqual(persisted, [['cb', 'stealth']]);
+    assert.ok(localUpdates.at(-1).includes('cb') && localUpdates.at(-1).includes('stealth'));
+    assert.equal(ctrl.maybeStartAutoTour(), false, 'must not re-trigger in-session after offline skip');
+  });
+});
+
+test('Next and Back navigate cross-screen before moving, cancel stale pending rAF on rapid clicks, and resolve fallbackElement when primary target is hidden', () => {
+  const hiddenHub = makeFakeElement('div', { hidden: true });
+  const visibleSocialRoot = makeFakeElement('section', { hidden: false });
+  const visiblePlayBtn = makeFakeElement('button', { hidden: false });
+  const visibleGrid = makeFakeElement('div', { hidden: false });
+  const visibleTrain = makeFakeElement('button', { hidden: false });
+  const visibleName = makeFakeElement('div', { hidden: false });
+
+  withFakeDoc({
+    '#btn-nav-play': visiblePlayBtn,
+    '#play-hub .mode-hub-grid': visibleGrid,
+    '#solo-mode-hub [data-solo-pick="train"]': visibleTrain,
+    '#stats-root .profile-name-form': visibleName,
+    '#social-hub-view': hiddenHub,
+    '#social-root': visibleSocialRoot,
+  }, () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    const navCalls = [];
+    const pendingFrames = [];
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: (nav) => navCalls.push(nav),
+      getProfile: () => ({ player_id: 'p1', is_synced: false, onboarding_seen: [] }),
+      getCurrentNav: () => 'stats',
+      canAutoStart: () => true,
+      persistSeen: async () => {},
+      persistReset: async () => {},
+      scheduleFrame: (cb) => {
+        pendingFrames.push(cb);
+        return pendingFrames.length;
+      },
+    });
+
+    // Launch full tour from Profile
+    ctrl.startFullTour({ returnNav: 'stats' });
+    assert.equal(navCalls.at(-1), 'play');
+    // Flush initial step frame
+    pendingFrames.shift()();
+    const inst = instances[0];
+    assert.equal(inst.getActiveIndex(), 0);
+
+    // Rapid Next click twice before rAF flushes: stale frame must be ignored and only one moveNext happens cleanly
+    inst.triggerNext();
+    inst.triggerNext();
+    assert.equal(pendingFrames.length, 2);
+    pendingFrames.shift()(); // stale frame -> ignored
+    assert.equal(inst.getActiveIndex(), 0);
+    pendingFrames.shift()(); // latest frame -> advances to step 1
+    assert.equal(inst.getActiveIndex(), 1);
+
+    // Step 2 switches to solo-hub for Train card
+    inst.triggerNext();
+    assert.equal(navCalls.at(-1), 'solo-hub');
+    pendingFrames.shift()();
+    assert.equal(inst.getActiveIndex(), 2);
+
+    // Step 3 switches to stats for Profile
+    inst.triggerNext();
+    assert.equal(navCalls.at(-1), 'stats');
+    pendingFrames.shift()();
+    assert.equal(inst.getActiveIndex(), 3);
+
+    // Back from step 3 returns to solo-hub before moving previous
+    inst.triggerPrev();
+    assert.equal(navCalls.at(-1), 'solo-hub');
+    pendingFrames.shift()();
+    assert.equal(inst.getActiveIndex(), 2);
+
+    inst.destroy();
+
+    // Guest replaying social topic: #social-hub-view is hidden -> falls back to #social-root
+    ctrl.startTopic('social', { returnNav: 'stats' });
+    pendingFrames.shift()();
+    const socialInst = instances[1];
+    assert.equal(socialInst.renderedSteps[0].resolvedEl, visibleSocialRoot);
+  });
+});
+
+test('startTopic replays single topic without persisting and restores stats view on exit; startFullTour replays all 8 topics and restores stats', () => {
+  withFakeDoc({}, () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    const navCalls = [];
+    const persisted = [];
+    let currentNav = 'stats';
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: (nav) => {
+        currentNav = nav;
+        navCalls.push(nav);
+      },
+      getProfile: () => ({ player_id: 'p1', is_synced: true, onboarding_seen: ['play'] }),
+      getCurrentNav: () => currentNav,
+      canAutoStart: () => true,
+      persistSeen: async (ids) => persisted.push(ids),
+      persistReset: async () => {},
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+
+    assert.equal(ctrl.startTopic('house', { returnNav: 'stats' }), true);
+    assert.equal(instances[0].config.steps.length, 1);
+    assert.equal(instances[0].config.showProgress, false, '1-step replay hides progress text');
+    assert.equal(navCalls.at(-1), 'house');
+    instances[0].triggerNext(); // Done on last step
+    assert.equal(instances[0].destroyed, true);
+    assert.equal(persisted.length, 0, 'manual topic replay must not mutate seen state');
+    assert.equal(navCalls.at(-1), 'stats', 'returns to Profile after manual replay');
+
+    assert.equal(ctrl.startFullTour({ returnNav: 'stats' }), true);
+    assert.equal(instances[1].config.steps.length, 11);
+    assert.equal(instances[1].config.showProgress, true);
+    instances[1].destroy();
+    assert.equal(persisted.length, 0, 'manual full replay must not mutate seen state');
+    assert.equal(navCalls.at(-1), 'stats');
+  });
+});
+
+test('abortForStealth destroys active tour without persisting seen IDs; handleAccountSwitch destroys active tour and clears session suppression for new player', () => {
+  withFakeDoc({}, () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    const persisted = [];
+    const navCalls = [];
+    let profile = { player_id: 'p1', is_synced: true, onboarding_seen: [] };
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: (nav) => navCalls.push(nav),
+      getProfile: () => profile,
+      getCurrentNav: () => 'house',
+      canAutoStart: () => true,
+      persistSeen: async (ids) => persisted.push(ids),
+      persistReset: async () => {},
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+
+    assert.equal(ctrl.maybeStartAutoTour(), true);
+    const navCountBeforeAbort = navCalls.length;
+    ctrl.abortForStealth();
+    assert.equal(instances[0].destroyed, true);
+    assert.equal(ctrl.isActive(), false);
+    assert.equal(persisted.length, 0, 'panic-stealth abort must not persist seen IDs');
+    assert.equal(navCalls.length, navCountBeforeAbort, 'stealth abort must not navigate away from stealth');
+
+    // Re-start for p1, then switch to p2 -> destroys p1 tour without persisting and lets p2 auto-start cleanly
+    assert.equal(ctrl.maybeStartAutoTour(), true);
+    profile = { player_id: 'p2', is_synced: true, onboarding_seen: [] };
+    ctrl.handleAccountSwitch('p2');
+    assert.equal(instances[1].destroyed, true);
+    assert.equal(persisted.length, 0, 'account switch must not persist p1 tour onto p2');
+    assert.equal(ctrl.maybeStartAutoTour(), true, 'new player p2 can auto-start cleanly');
+  });
+});
+
+test('resetOnboarding clears local seen state on success and preserves state with error return on failure', async () => {
+  let shouldFail = false;
+  let profile = { player_id: 'p1', is_synced: true, onboarding_seen: ['play', 'house'] };
+  const ctrl = createOnboardingController({
+    createDriver: makeMockDriverFactory().createDriver,
+    navigateTo: () => {},
+    getProfile: () => profile,
+    getCurrentNav: () => 'stats',
+    canAutoStart: () => true,
+    persistSeen: async () => {},
+    persistReset: async () => {
+      if (shouldFail) throw new Error('network down');
+      profile = { ...profile, onboarding_seen: [] };
+    },
+    onLocalSeenChange: (seen) => { profile = { ...profile, onboarding_seen: seen }; },
+    scheduleFrame: (cb) => { cb(); return 1; },
+  });
+
+  // Failure path: returns ok=false with error message and leaves profile.onboarding_seen intact
+  shouldFail = true;
+  const failRes = await ctrl.resetOnboarding();
+  assert.equal(failRes.ok, false);
+  assert.match(failRes.error, /network down/);
+  assert.deepEqual(profile.onboarding_seen, ['play', 'house']);
+
+  // Success path: clears onboarding_seen and allows auto-tour again
+  shouldFail = false;
+  const okRes = await ctrl.resetOnboarding();
+  assert.equal(okRes.ok, true);
+  assert.deepEqual(profile.onboarding_seen, []);
+});
