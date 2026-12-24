@@ -54,6 +54,7 @@
       }
     } catch {}
   </script>
+  <link rel="stylesheet" href="/vendor/driver.css" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/stealth.css" />
 </head>
@@ -1101,6 +1102,19 @@
         </div>
       </div>
 
+      <div id="onboarding-panel" class="battle-panel onboarding-panel">
+        <div class="waiting-header">
+          <span class="room-badge">TUTORIAL &amp; ONBOARDING</span>
+        </div>
+        <p class="room-status">Replay the full walkthrough, reset onboarding for all sections, or jump straight into a specific feature tour.</p>
+        <div class="onboarding-actions">
+          <button id="btn-onboarding-replay-all" type="button" class="btn-secondary">replay full tour</button>
+          <button id="btn-onboarding-reset" type="button" class="btn-secondary" hidden>reset onboarding</button>
+        </div>
+        <div id="onboarding-topic-pills" class="onboarding-topic-pills" role="group" aria-label="Replay onboarding by section"></div>
+        <p id="onboarding-msg" class="room-status" aria-live="polite" hidden></p>
+      </div>
+
       <div class="battle-panel">
         <div class="waiting-header">
           <span class="room-badge">APP ICON &amp; INSTALL</span>
@@ -1430,6 +1444,7 @@
     </div>
   </dialog>
 
+  <script defer src="/vendor/driver.js.iife.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

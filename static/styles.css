@@ -6280,3 +6280,192 @@ html.dark-mode.cb-mode .mode-pill.active .nav-badge {
     width: 100%;
   }
 }
+
+/* ============================================================
+   Driver.js Onboarding Popover & Profile Tutorial Panel
+   ============================================================ */
+
+.onboarding-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.onboarding-topic-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.onboarding-topic-pill {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.onboarding-topic-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.onboarding-topic-pill.is-seen {
+  border-color: var(--points);
+  background: var(--points-soft);
+  color: var(--points);
+}
+
+.driver-popover.neko-tour-popover {
+  background-color: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 6px 0 var(--shadow), 0 12px 28px rgba(0, 0, 0, 0.28);
+  padding: 16px 18px 14px;
+  min-width: 260px;
+  max-width: min(350px, calc(100vw - 24px));
+  font-family: inherit;
+}
+
+.driver-popover.neko-tour-popover * {
+  font-family: inherit;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-title {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.3;
+  padding-right: 26px;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-description {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--subtle);
+}
+
+.driver-popover.neko-tour-popover .driver-popover-close-btn {
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 26px;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-close-btn:hover,
+.driver-popover.neko-tour-popover .driver-popover-close-btn:focus-visible {
+  color: var(--text);
+  background: var(--surface-2);
+  outline: 2px solid var(--focus-ring);
+}
+
+.driver-popover.neko-tour-popover .driver-popover-footer {
+  margin-top: 14px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-progress-text {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.driver-popover.neko-tour-popover .driver-popover-navigation-btns {
+  gap: 6px;
+  align-items: center;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-navigation-btns button + button {
+  margin-left: 0;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-footer button {
+  text-shadow: none;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--text);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-footer button:hover,
+.driver-popover.neko-tour-popover .driver-popover-footer button:focus-visible {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.driver-popover.neko-tour-popover .driver-popover-next-btn {
+  background: var(--accent);
+  border-color: var(--border);
+  color: var(--accent-ink);
+}
+
+.driver-popover.neko-tour-popover .driver-popover-next-btn:hover,
+.driver-popover.neko-tour-popover .driver-popover-next-btn:focus-visible {
+  background: var(--accent-hover);
+  border-color: var(--border);
+  color: var(--accent-ink);
+}
+
+.driver-popover.neko-tour-popover .neko-tour-skip-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 6px 7px;
+}
+
+.driver-popover.neko-tour-popover .neko-tour-skip-btn:hover,
+.driver-popover.neko-tour-popover .neko-tour-skip-btn:focus-visible {
+  background: var(--surface-2);
+  border-color: var(--border-soft);
+  color: var(--text);
+}
+
+.driver-popover.neko-tour-popover .driver-popover-arrow-side-left {
+  border-left-color: var(--surface);
+}
+.driver-popover.neko-tour-popover .driver-popover-arrow-side-right {
+  border-right-color: var(--surface);
+}
+.driver-popover.neko-tour-popover .driver-popover-arrow-side-top {
+  border-top-color: var(--surface);
+}
+.driver-popover.neko-tour-popover .driver-popover-arrow-side-bottom {
+  border-bottom-color: var(--surface);
+}
+
+@media (max-width: 600px) {
+  .driver-popover.neko-tour-popover {
+    min-width: 240px;
+    max-width: calc(100vw - 20px);
+    padding: 14px;
+  }
+  .driver-popover.neko-tour-popover .driver-popover-footer button {
+    padding: 7px 11px;
+    font-size: 0.8rem;
+  }
+}

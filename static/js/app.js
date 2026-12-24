@@ -16,6 +16,7 @@ import { fetchJson } from './http.js';
 import { createHouseController } from './house.js';
 import { createSpecialEventsController } from './special-events.js';
 import { createStatsController } from './stats.js';
+import { createOnboardingController } from './onboarding.js';
 import { createTrainController, renderDrillResults } from './train.js';
 import { wireSyncControls } from './sync-ui.js';
 import { createStealthController, isStealthBlockedState, sanitizeStealthSkin, shouldShowStealthHint } from './stealth.js';
@@ -310,6 +311,9 @@ function applyProfileEverywhere(prof, badgeEpoch = null) {
     renderJourneyMap();
   }
   if (isAppOffline) setOffline(false);
+  if (prev?.player_id && prev.player_id !== prof.player_id) {
+    onboarding.handleAccountSwitch(prof.player_id);
+  }
   if (accountChanged) specialEvents.resetForAccount();
   specialEvents.setCatalog(catalogData);
   specialEvents.syncPending(prof.pending_special_events || []);
@@ -1694,6 +1698,7 @@ const house = createHouseController({
 const specialEvents = createSpecialEventsController({
   onClaimed: (prof) => applyProfileEverywhere(prof),
   isBlocked: () => stealth.isActive()
+    || onboarding.isActive()
     || (engine?.getSnapshot(performance.now()).status === 'running')
     || Boolean(document.querySelector('dialog[open]')),
 });
@@ -1701,10 +1706,77 @@ const specialEvents = createSpecialEventsController({
 const stats = createStatsController({
   onProfileRefresh: (prof) => (prof?.player_id ? applyProfileEverywhere(prof) : refreshProfile()),
   onLogout() {
+    onboarding.handleAccountSwitch(null);
     clearWelcomeSeen();
     lastAppNav = 'house';
     switchNav('guide');
   },
+  onboarding: {
+    getTopics: () => onboarding.getTopics(),
+    onReplayAll: () => onboarding.startFullTour({ returnNav: 'stats' }),
+    onReplayTopic: (id) => onboarding.startTopic(id, { returnNav: 'stats' }),
+    onResetOnboarding: () => onboarding.resetOnboarding(),
+  },
+});
+
+const onboarding = createOnboardingController({
+  navigateTo(nav) {
+    if (nav === 'solo-hub') {
+      soloSubMode = 'hub';
+      switchNav('solo', null, { skipProfileRefresh: true });
+    } else {
+      switchNav(nav, null, { skipProfileRefresh: true });
+    }
+  },
+  prepareStepView(step) {
+    if (step.nav === 'cats') {
+      const grid = document.getElementById('cats-grid-view');
+      if (grid?.hidden) document.getElementById('btn-cats-back')?.click();
+    } else if (step.nav === 'house') {
+      const catsTab = document.querySelector('[data-house-tab="cats"]');
+      if (catsTab && !catsTab.classList.contains('active')) catsTab.click();
+    } else if (step.nav === 'social') {
+      const visitView = document.getElementById('social-visit-view');
+      if (visitView && !visitView.hidden) document.getElementById('btn-visit-back')?.click();
+      const friendsTab = document.querySelector('[data-social-tab="friends"]');
+      if (friendsTab && !friendsTab.classList.contains('active')) friendsTab.click();
+    }
+  },
+  getProfile: () => profileData,
+  getCurrentNav: () => navMode,
+  canAutoStart: () => !stealth.isActive()
+    && navMode !== 'guide'
+    && navMode !== 'battle'
+    && !finishing
+    && engine?.getSnapshot(performance.now()).status !== 'running'
+    && !document.querySelector('dialog[open]')
+    && !stats.hasRevealedSyncCode(),
+  async persistSeen(ids) {
+    const { res, data } = await fetchJson('/api/profile/update', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ onboarding_seen_add: ids }),
+    });
+    if (res.ok && data?.player_id) applyProfileEverywhere(data);
+  },
+  async persistReset() {
+    const { res, data } = await fetchJson('/api/profile/update', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ onboarding_reset: true }),
+    });
+    if (!res.ok) throw new Error(data?.error || 'Could not reset onboarding.');
+    if (data?.player_id) applyProfileEverywhere(data);
+  },
+  onLocalSeenChange(seen) {
+    if (!profileData) return;
+    profileData = { ...profileData, onboarding_seen: seen };
+    stats.setProfile(profileData);
+  },
+});
+
+document.getElementById('special-event-modal')?.addEventListener('close', () => {
+  setTimeout(() => onboarding.maybeStartAutoTour(), 0);
 });
 
 function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {}) {
@@ -1820,9 +1892,13 @@ function switchNav(target, roomCode = null, { skipProfileRefresh = false } = {})
     if (!skipProfileRefresh) refreshProfile();
   }
   syncStealthLock();
+  if (target !== 'guide' && target !== 'battle' && target !== 'stats' && !onboarding.isActive()) {
+    onboarding.maybeStartAutoTour();
+  }
 }
 
 function isInputAllowed() {
+  if (onboarding.isActive()) return false;
   if (navMode !== 'solo' && navMode !== 'battle') return false;
   if (!engine || finishing) return false;
   if (isBattleTypingMode() && battleTypingLocked) return false;
@@ -2030,7 +2106,7 @@ stageEl.addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl) return;
-  if (stealthHintModal?.open || specialEvents.isOpen()) return;
+  if (stealthHintModal?.open || specialEvents.isOpen() || onboarding.isActive()) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && isInfiniteRun() && !isSoulsLikeRun() && isInputAllowed()) {
     if (engine?.getSnapshot(performance.now()).status === 'running') {
@@ -2317,6 +2393,7 @@ function syncStealthLock(snap = null) {
 
 function enterStealth(rawSkin, { fromReload = false, roomCode = null } = {}) {
   if (!fromReload && isStealthBlocked()) return;
+  onboarding.abortForStealth();
   const skin = sanitizeStealthSkin(rawSkin);
   closeStealthMenu();
   stealthPrevView = fromReload
@@ -2385,6 +2462,7 @@ function exitStealth() {
   syncThemeColor();
   syncAppIcon();
   specialEvents.maybeOpenNext();
+  onboarding.maybeStartAutoTour();
 }
 
 const APP_ICON_IDS = ['paw', 'paw-dark', 'code', 'sheet', 'chat', 'spark', 'note'];

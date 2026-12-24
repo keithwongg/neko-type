@@ -38,7 +38,7 @@ function heatmapLevel(count) {
   return 4;
 }
 
-export function createStatsController({ onProfileRefresh, onLogout }) {
+export function createStatsController({ onProfileRefresh, onLogout, onboarding = null }) {
   const rootEl = document.getElementById('stats-root');
   const errorEl = document.getElementById('stats-error');
 
@@ -69,6 +69,12 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
   const restoreBackupBtn = document.getElementById('stats-restore-backup-btn');
   const restoreBackupInput = document.getElementById('stats-restore-backup-input');
   const syncMsgEl = document.getElementById('stats-sync-msg');
+
+  // Tutorial & Onboarding panel inside Profile
+  const onboardingReplayAllBtn = document.getElementById('btn-onboarding-replay-all');
+  const onboardingResetBtn = document.getElementById('btn-onboarding-reset');
+  const onboardingTopicPillsEl = document.getElementById('onboarding-topic-pills');
+  const onboardingMsgEl = document.getElementById('onboarding-msg');
 
   // Filters, KPIs, Chart & Log
   const durButtons = Array.from(document.querySelectorAll('[data-stats-dur]'));
@@ -230,6 +236,33 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
         syncMsgEl.textContent = 'Account synced. Save your sync code when generated, or generate a new code to rotate it.';
       }
     }
+    renderOnboardingPanel();
+  }
+
+  function setOnboardingMsg(msg) {
+    if (!onboardingMsgEl) return;
+    onboardingMsgEl.textContent = msg;
+    onboardingMsgEl.hidden = !msg;
+  }
+
+  function renderOnboardingPanel() {
+    if (!onboardingTopicPillsEl) return;
+    const topics = onboarding?.getTopics?.() || [];
+    const synced = Boolean(profile?.is_synced);
+    const seen = new Set(Array.isArray(profile?.onboarding_seen) ? profile.onboarding_seen : []);
+    if (onboardingResetBtn) onboardingResetBtn.hidden = !synced;
+    const btns = [];
+    for (const topic of topics) {
+      const isSeen = synced && seen.has(topic.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mode-pill onboarding-topic-pill${isSeen ? ' is-seen' : ''}`;
+      btn.dataset.onboardingTopic = topic.id;
+      btn.textContent = isSeen ? `✓ ${topic.label}` : topic.label;
+      btn.setAttribute('aria-label', `Replay ${topic.label} onboarding`);
+      btns.push(btn);
+    }
+    onboardingTopicPillsEl.replaceChildren(...btns);
   }
 
   function renderHeatmap(dailyActivity, todayUtc) {
@@ -597,9 +630,45 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     if (!rootEl.hidden) renderProfileHeader();
   }
 
+  if (onboardingReplayAllBtn) {
+    onboardingReplayAllBtn.addEventListener('click', () => {
+      setOnboardingMsg('');
+      onboarding?.onReplayAll?.();
+    });
+  }
+
+  if (onboardingResetBtn) {
+    onboardingResetBtn.addEventListener('click', async () => {
+      if (!onboarding?.onResetOnboarding) return;
+      onboardingResetBtn.disabled = true;
+      setOnboardingMsg('');
+      try {
+        const res = await onboarding.onResetOnboarding();
+        if (res?.ok) {
+          setOnboardingMsg('Onboarding reset — the tour will show again when you leave Profile, or click Replay full tour now.');
+          renderOnboardingPanel();
+        } else {
+          setOnboardingMsg(res?.error || 'Could not reset onboarding.');
+        }
+      } finally {
+        onboardingResetBtn.disabled = false;
+      }
+    });
+  }
+
+  if (onboardingTopicPillsEl) {
+    onboardingTopicPillsEl.addEventListener('click', (e) => {
+      const btn = e.target?.closest?.('[data-onboarding-topic]');
+      if (!btn) return;
+      setOnboardingMsg('');
+      onboarding?.onReplayTopic?.(btn.dataset.onboardingTopic);
+    });
+  }
+
   function show() {
     rootEl.hidden = false;
     setNameMsg('');
+    setOnboardingMsg('');
     syncMsgEl.textContent = '';
     renderProfileHeader();
     fetchStats();
@@ -610,5 +679,10 @@ export function createStatsController({ onProfileRefresh, onLogout }) {
     rootEl.hidden = true;
   }
 
-  return { setProfile, show, hide };
+  return {
+    setProfile,
+    show,
+    hide,
+    hasRevealedSyncCode: () => Boolean(revealedSyncCode),
+  };
 }

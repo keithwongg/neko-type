@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   ONBOARDING_TOPICS,
@@ -503,3 +504,60 @@ test('resetOnboarding clears local seen state on success and preserves state wit
   assert.equal(okRes.ok, true);
   assert.deepEqual(profile.onboarding_seen, []);
 });
+
+test('index.html loads vendored Driver.js assets and exposes Profile Tutorial & Onboarding panel', () => {
+  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  const driverCssPos = html.indexOf('/vendor/driver.css');
+  const stylesCssPos = html.indexOf('/styles.css');
+  assert.ok(driverCssPos > 0, 'index.html must load /vendor/driver.css');
+  assert.ok(driverCssPos < stylesCssPos, '/vendor/driver.css must load before /styles.css');
+  const driverJsPos = html.indexOf('/vendor/driver.js.iife.js');
+  const appJsPos = html.indexOf('/js/app.js');
+  assert.ok(driverJsPos > 0 && driverJsPos < appJsPos, 'index.html must load /vendor/driver.js.iife.js before /js/app.js');
+
+  for (const id of [
+    'id="onboarding-panel"',
+    'id="btn-onboarding-replay-all"',
+    'id="btn-onboarding-reset"',
+    'id="onboarding-topic-pills"',
+    'id="onboarding-msg"',
+  ]) {
+    assert.ok(html.includes(id), `index.html missing ${id}`);
+  }
+});
+
+test('app.js and stats.js wire onboarding controller, stealth abort, account switch, keydown guard, and Profile replay controls', () => {
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(appSrc.includes("import { createOnboardingController } from './onboarding.js'"), 'app.js must import createOnboardingController');
+  assert.ok(appSrc.includes('onboarding.isActive()'), 'app.js must guard input/keydown with onboarding.isActive()');
+  assert.ok(appSrc.includes('onboarding.abortForStealth()'), 'app.js must abort tour on enterStealth');
+  assert.ok(appSrc.includes('onboarding.handleAccountSwitch('), 'app.js must handle account switch/logout');
+  assert.ok(appSrc.includes('onboarding.maybeStartAutoTour()'), 'app.js must trigger maybeStartAutoTour');
+  assert.ok(appSrc.includes('special-event-modal'), 'app.js must re-check onboarding when special-event-modal closes');
+
+  const statsSrc = fs.readFileSync(new URL('../static/js/stats.js', import.meta.url), 'utf8');
+  assert.ok(statsSrc.includes('hasRevealedSyncCode'), 'stats.js must expose hasRevealedSyncCode');
+  assert.ok(statsSrc.includes('onboarding-topic-pills'), 'stats.js must render dynamic onboarding topic pills');
+  assert.ok(statsSrc.includes('btn-onboarding-replay-all'), 'stats.js must wire replay full tour button');
+  assert.ok(statsSrc.includes('btn-onboarding-reset'), 'stats.js must wire reset onboarding button');
+});
+
+test('styles.css themes Driver.js popover and Profile tutorial panel using CSS variables and mobile rules', () => {
+  const css = fs.readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+  for (const sel of [
+    '.driver-popover.neko-tour-popover',
+    '.neko-tour-skip-btn',
+    '.onboarding-panel',
+    '.onboarding-topic-pills',
+    '.onboarding-topic-pill',
+  ]) {
+    assert.ok(css.includes(sel), `styles.css missing ${sel}`);
+  }
+  assert.match(
+    css,
+    /\.driver-popover\.neko-tour-popover[\s\S]*?var\(--surface\)[\s\S]*?var\(--text\)[\s\S]*?var\(--border\)/,
+    'neko-tour-popover must use --surface, --text, and --border variables for Light/Dark/CB theme parity',
+  );
+  assert.match(css, /\.neko-tour-popover[\s\S]*?var\(--accent\)/, 'neko-tour-popover buttons must use --accent');
+});
+
