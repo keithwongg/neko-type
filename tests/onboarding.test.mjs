@@ -631,3 +631,34 @@ test('review fix #1 & #3: persistSeen dispatches synchronously, resetOnboarding 
   assert.ok(canAutoMatch[0].includes("navMode !== 'solo'"), 'canAutoStart must exclude idle solo runs so exitStealth never clobbers a loaded run');
 });
 
+test('onboarding and app popups do not close on backdrop/outside clicks (button-only dismissal)', () => {
+  // Driver.js config disables overlay click close
+  withFakeDoc({}, () => {
+    const { createDriver, instances } = makeMockDriverFactory();
+    const ctrl = createOnboardingController({
+      createDriver,
+      navigateTo: () => {},
+      getProfile: () => ({ player_id: 'p1', is_synced: true, onboarding_seen: [] }),
+      getCurrentNav: () => 'play',
+      canAutoStart: () => true,
+      persistSeen: async () => {},
+      persistReset: async () => {},
+      scheduleFrame: (cb) => { cb(); return 1; },
+    });
+    ctrl.maybeStartAutoTour();
+    assert.equal(instances[0].config.overlayClickBehavior, 'none', 'Driver.js must disable overlay click close');
+  });
+
+  // Modals in app.js, gacha.js, and redesign-notice.js must not close on backdrop clicks
+  const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
+  assert.ok(!appSrc.includes('if (e.target === stealthHintModal)'), 'stealthHintModal must not close on outside backdrop click');
+  const gachaSrc = fs.readFileSync(new URL('../static/js/gacha.js', import.meta.url), 'utf8');
+  assert.ok(!gachaSrc.includes('if (e.target === raceModalEl)'), 'raceModalEl must not close on outside backdrop click');
+  assert.ok(!gachaSrc.includes('if (e.target === syncModalEl)'), 'syncModalEl must not close on outside backdrop click');
+  const redesignPath = new URL('../static/js/redesign-notice.js', import.meta.url);
+  if (fs.existsSync(redesignPath)) {
+    const redesignSrc = fs.readFileSync(redesignPath, 'utf8');
+    assert.ok(!redesignSrc.includes('if (e.target === modalEl)'), 'redesign-notice modal must not close on outside backdrop click');
+  }
+});
+

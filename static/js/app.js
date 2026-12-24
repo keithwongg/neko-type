@@ -2230,9 +2230,6 @@ stealthHintDismissBtn?.addEventListener('click', () => {
   } catch { /* ignore */ }
   closeStealthHint();
 });
-stealthHintModal?.addEventListener('click', (e) => {
-  if (e.target === stealthHintModal) closeStealthHint();
-});
 stealthHintModal?.addEventListener('close', () => {
   const shouldPulse = !skipNextHintPulse;
   skipNextHintPulse = false;

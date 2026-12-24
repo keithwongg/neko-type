@@ -559,9 +559,6 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
   const raceCloseBtn = document.getElementById('btn-event-race-close');
   if (raceCloseBtn && raceModalEl) {
     raceCloseBtn.addEventListener('click', () => raceModalEl.close());
-    raceModalEl.addEventListener('click', (e) => {
-      if (e.target === raceModalEl) raceModalEl.close();
-    });
   }
 
   // Guest sync-code reminder modal
@@ -633,11 +630,6 @@ export function createGachaController({ onProfileRefresh, onCatalogRefresh, onEq
         localStorage.setItem(STORAGE_SYNC_PROMPT_DISMISSED, '1');
       } catch { /* ignore */ }
       closeSyncPrompt();
-    });
-  }
-  if (syncModalEl) {
-    syncModalEl.addEventListener('click', (e) => {
-      if (e.target === syncModalEl) closeSyncPrompt();
     });
   }
 

@@ -219,7 +219,7 @@ test('does not prompt synced users or after failed pulls', async (t) => {
   assert.equal(failEnv.getEl('gacha-sync-modal').open, false);
 });
 
-test('backdrop click closes without dismissing forever, while inner clicks stay open', async (t) => {
+test('backdrop and inner clicks keep modal open; only buttons close it', async (t) => {
   const env = setupGacha(t, { isSynced: false });
   const modal = env.getEl('gacha-sync-modal');
   await env.finishPull();
@@ -230,6 +230,9 @@ test('backdrop click closes without dismissing forever, while inner clicks stay 
   assert.equal(modal.open, true);
 
   modal.click({ target: modal });
+  assert.equal(modal.open, true, 'clicking outside modal box must not close it');
+
+  env.getEl('btn-gacha-sync-later').click();
   assert.equal(modal.open, false);
   assert.equal(env.store.has(gachaMod.STORAGE_SYNC_PROMPT_DISMISSED), false);
 });

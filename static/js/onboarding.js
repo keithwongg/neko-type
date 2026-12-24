@@ -301,6 +301,7 @@ export function createOnboardingController({
     const driverObj = factory({
       animate: true,
       allowClose: true,
+      overlayClickBehavior: 'none',
       allowKeyboardControl: true,
       smoothScroll: true,
       showProgress: flatSteps.length > 1,
