@@ -22,6 +22,113 @@ pub const MAX_BACKUP_PAYLOAD_BYTES: usize = 512 * 1024;
 const MAX_BACKUP_RUNS: usize = 500;
 pub const SESSION_TTL_SECS: i64 = 31_536_000;
 const GUEST_GC_AGE_SECS: i64 = 30 * 86_400;
+pub const MAX_MASTERY_PAIRS: usize = 260;
+pub const PAIR_DECAY_THRESHOLD: u32 = 400;
+pub const PAIR_MIN_ATTEMPTS: u32 = 5;
+const MAX_PAIR_RUN_ATTEMPTS: u32 = 200;
+const MAX_PAIR_TRANSITION_MS: u32 = 2_000;
+
+pub type PairStatsMap = HashMap<String, [u32; 3]>;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MasteryPairRow {
+    pub pair: String,
+    pub hits: u32,
+    pub misses: u32,
+    pub accuracy: f64,
+    pub avg_ms: u32,
+    pub weakness: f64,
+    pub band: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MasteryPayload {
+    pub total_attempts: u64,
+    pub tracked_pairs: usize,
+    pub median_ms: u32,
+    pub pairs: Vec<MasteryPairRow>,
+    pub top_weak: Vec<MasteryPairRow>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PairDrillSummary {
+    pub pair: String,
+    pub hits: u32,
+    pub misses: u32,
+    pub accuracy: f64,
+    pub avg_ms: u32,
+}
+
+pub fn empty_mastery_payload() -> MasteryPayload {
+    MasteryPayload {
+        total_attempts: 0,
+        tracked_pairs: 0,
+        median_ms: 0,
+        pairs: Vec::new(),
+        top_weak: Vec::new(),
+    }
+}
+
+pub fn sanitize_pair_stats(raw: &PairStatsMap, max_per_pair: u32) -> PairStatsMap {
+    let mut clean = PairStatsMap::new();
+    for (k, &[raw_hits, raw_misses, raw_ms]) in raw {
+        if !crate::words::is_valid_pair(k) {
+            continue;
+        }
+        let hits = raw_hits.min(max_per_pair);
+        let misses = raw_misses.min(max_per_pair.saturating_sub(hits));
+        if hits == 0 && misses == 0 {
+            continue;
+        }
+        let max_ms = hits.saturating_mul(MAX_PAIR_TRANSITION_MS);
+        let total_ms = raw_ms.min(max_ms);
+        clean.insert(k.clone(), [hits, misses, total_ms]);
+    }
+    clean
+}
+
+fn prune_pair_map(map: &mut PairStatsMap) {
+    if map.len() <= MAX_MASTERY_PAIRS {
+        return;
+    }
+    let mut entries: Vec<(String, [u32; 3])> = map.drain().collect();
+    entries.sort_by(|(ka, va), (kb, vb)| {
+        let aa = va[0].saturating_add(va[1]);
+        let ab = vb[0].saturating_add(vb[1]);
+        ab.cmp(&aa).then_with(|| ka.cmp(kb))
+    });
+    entries.truncate(MAX_MASTERY_PAIRS);
+    for (k, v) in entries {
+        map.insert(k, v);
+    }
+}
+
+pub fn summarize_drill_pairs(target_pairs: &[String], run_stats: &PairStatsMap) -> Vec<PairDrillSummary> {
+    let clean = sanitize_pair_stats(run_stats, MAX_PAIR_RUN_ATTEMPTS);
+    let mut out = Vec::new();
+    for pair in target_pairs {
+        if let Some(&[hits, misses, total_ms]) = clean.get(pair) {
+            let attempts = hits.saturating_add(misses);
+            if attempts == 0 {
+                continue;
+            }
+            let accuracy = ((f64::from(hits) / f64::from(attempts)) * 1000.0).round() / 10.0;
+            let avg_ms = if hits > 0 {
+                (f64::from(total_ms) / f64::from(hits)).round() as u32
+            } else {
+                0
+            };
+            out.push(PairDrillSummary {
+                pair: pair.clone(),
+                hits,
+                misses,
+                accuracy,
+                avg_ms,
+            });
+        }
+    }
+    out
+}
 
 fn read_dotenv_value(path: &Path, key: &str) -> Option<String> {
     let contents = fs::read_to_string(path).ok()?;
@@ -562,6 +669,8 @@ pub struct PlayerBackupData {
     pub runs: Vec<BackupRunRow>,
     #[serde(default)]
     pub special_event_claims: Vec<String>,
+    #[serde(default)]
+    pub mastery_pairs: PairStatsMap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1064,7 +1173,209 @@ impl Db {
             conn.pragma_update(None, "user_version", 6)
                 .map_err(|e| format!("sqlite user_version: {e}"))?;
         }
+        if user_version < 7 {
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS player_mastery (
+                    player_id  TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+                    pairs_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at INTEGER NOT NULL
+                )",
+                [],
+            )
+            .map_err(|e| format!("sqlite player_mastery: {e}"))?;
+            conn.pragma_update(None, "user_version", 7)
+                .map_err(|e| format!("sqlite user_version: {e}"))?;
+        }
         Ok(())
+    }
+
+    pub fn merge_pair_stats(&self, player_id: &str, delta: &PairStatsMap) -> Result<(), &'static str> {
+        let clean = sanitize_pair_stats(delta, MAX_PAIR_RUN_ATTEMPTS);
+        if clean.is_empty() {
+            return Ok(());
+        }
+        let now = unix_secs_now();
+        let mut conn = self.lock_write();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "db transaction failed")?;
+
+        let existing_json: Option<String> = tx
+            .query_row(
+                "SELECT pairs_json FROM player_mastery WHERE player_id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?;
+        let mut map: PairStatsMap = existing_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<PairStatsMap>(s).ok())
+            .unwrap_or_default();
+
+        for (pair, [dh, dm, dms]) in clean {
+            let entry = map.entry(pair).or_insert([0, 0, 0]);
+            let mut hits = entry[0].saturating_add(dh);
+            let mut misses = entry[1].saturating_add(dm);
+            let mut total_ms = entry[2].saturating_add(dms);
+            if hits.saturating_add(misses) > PAIR_DECAY_THRESHOLD {
+                hits = ((u64::from(hits) * 3) / 4) as u32;
+                misses = ((u64::from(misses) * 3) / 4) as u32;
+                total_ms = ((u64::from(total_ms) * 3) / 4) as u32;
+            }
+            *entry = [hits, misses, total_ms];
+        }
+        prune_pair_map(&mut map);
+
+        let serialized = serde_json::to_string(&map).map_err(|_| "mastery serialize failed")?;
+        tx.execute(
+            "INSERT INTO player_mastery (player_id, pairs_json, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(player_id) DO UPDATE SET pairs_json = excluded.pairs_json, updated_at = excluded.updated_at",
+            params![player_id, serialized, now],
+        )
+        .map_err(|_| "failed to save mastery")?;
+        tx.commit().map_err(|_| "db commit failed")?;
+        Ok(())
+    }
+
+    pub fn get_mastery(&self, player_id: &str) -> Result<MasteryPayload, &'static str> {
+        let conn = self.lock_read();
+        let raw_json: Option<String> = conn
+            .query_row(
+                "SELECT pairs_json FROM player_mastery WHERE player_id = ?1",
+                params![player_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| "db query failed")?;
+        let Some(raw) = raw_json else {
+            return Ok(empty_mastery_payload());
+        };
+        let map: PairStatsMap = serde_json::from_str(&raw).unwrap_or_default();
+        if map.is_empty() {
+            return Ok(empty_mastery_payload());
+        }
+
+        let mut eligible_avgs: Vec<u32> = map
+            .values()
+            .filter_map(|&[hits, misses, total_ms]| {
+                if hits.saturating_add(misses) >= PAIR_MIN_ATTEMPTS && hits > 0 {
+                    Some((f64::from(total_ms) / f64::from(hits)).round() as u32)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        eligible_avgs.sort_unstable();
+        let median_ms = if eligible_avgs.is_empty() {
+            0
+        } else {
+            eligible_avgs[eligible_avgs.len() / 2]
+        };
+
+        let mut total_attempts: u64 = 0;
+        let mut rows: Vec<MasteryPairRow> = Vec::with_capacity(map.len());
+        for (pair, [hits, misses, total_ms]) in map {
+            let attempts = hits.saturating_add(misses);
+            if attempts == 0 || !crate::words::is_valid_pair(&pair) {
+                continue;
+            }
+            total_attempts += u64::from(attempts);
+            let accuracy = ((f64::from(hits) / f64::from(attempts)) * 1000.0).round() / 10.0;
+            let avg_ms = if hits > 0 {
+                (f64::from(total_ms) / f64::from(hits)).round() as u32
+            } else {
+                0
+            };
+            let error_rate = f64::from(misses) / f64::from(attempts);
+            let slow_ratio = if median_ms > 0 && avg_ms > 0 {
+                ((f64::from(avg_ms) / f64::from(median_ms)) - 1.0).clamp(0.0, 1.5)
+            } else {
+                0.0
+            };
+            let weakness = ((error_rate * 2.5 + slow_ratio * 0.6) * 1000.0).round() / 1000.0;
+            let band = if attempts < PAIR_MIN_ATTEMPTS {
+                "untested"
+            } else if error_rate >= 0.10 || weakness >= 0.45 {
+                "weak"
+            } else if error_rate >= 0.04 || weakness >= 0.22 {
+                "watch"
+            } else {
+                "strong"
+            };
+            rows.push(MasteryPairRow {
+                pair,
+                hits,
+                misses,
+                accuracy,
+                avg_ms,
+                weakness,
+                band,
+            });
+        }
+
+        rows.sort_by(|a, b| {
+            let ea = a.band != "untested";
+            let eb = b.band != "untested";
+            eb.cmp(&ea)
+                .then_with(|| {
+                    if ea {
+                        b.weakness.total_cmp(&a.weakness)
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+                .then_with(|| (b.hits + b.misses).cmp(&(a.hits + a.misses)))
+                .then_with(|| a.pair.cmp(&b.pair))
+        });
+
+        let tracked_pairs = rows.iter().filter(|r| r.band != "untested").count();
+        let top_weak = rows
+            .iter()
+            .filter(|r| r.band != "untested")
+            .take(8)
+            .cloned()
+            .collect();
+
+        Ok(MasteryPayload {
+            total_attempts,
+            tracked_pairs,
+            median_ms,
+            pairs: rows,
+            top_weak,
+        })
+    }
+
+    pub fn reset_mastery(&self, player_id: &str) -> Result<(), &'static str> {
+        let conn = self.lock_write();
+        conn.execute(
+            "DELETE FROM player_mastery WHERE player_id = ?1",
+            params![player_id],
+        )
+        .map_err(|_| "failed to reset mastery")?;
+        Ok(())
+    }
+
+    pub fn pick_auto_train_pairs(&self, player_id: &str, limit: usize) -> (Vec<String>, bool) {
+        if let Ok(m) = self.get_mastery(player_id) {
+            if m.tracked_pairs >= 5 && !m.top_weak.is_empty() {
+                let pairs = m
+                    .top_weak
+                    .into_iter()
+                    .take(limit.max(1))
+                    .map(|r| r.pair)
+                    .collect();
+                return (pairs, false);
+            }
+        }
+        (
+            crate::words::CALIBRATION_PAIRS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            true,
+        )
     }
 
     pub fn checkpoint_wal(&self) {
@@ -2721,6 +3032,7 @@ impl Db {
                         placements: Vec::new(),
                         runs: Vec::new(),
                         special_event_claims: Vec::new(),
+                        mastery_pairs: HashMap::new(),
                     })
                 },
             )
@@ -2843,6 +3155,21 @@ impl Db {
                 .map_err(|_| "db query failed")?
                 .filter_map(Result::ok)
                 .collect();
+        }
+        {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT pairs_json FROM player_mastery WHERE player_id = ?1",
+                    params![player_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| "db query failed")?;
+            if let Some(json_str) = raw {
+                if let Ok(parsed) = serde_json::from_str::<PairStatsMap>(&json_str) {
+                    data.mastery_pairs = sanitize_pair_stats(&parsed, PAIR_DECAY_THRESHOLD);
+                }
+            }
         }
         drop(conn);
 
@@ -3077,6 +3404,20 @@ impl Db {
                     params![data.player_id, event_id, now],
                 )
                 .map_err(|_| "failed to restore special event claims")?;
+            }
+
+            if !data.mastery_pairs.is_empty() {
+                let mut clean_mastery = sanitize_pair_stats(&data.mastery_pairs, PAIR_DECAY_THRESHOLD);
+                prune_pair_map(&mut clean_mastery);
+                if !clean_mastery.is_empty() {
+                    let serialized = serde_json::to_string(&clean_mastery)
+                        .map_err(|_| "failed to serialize mastery")?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO player_mastery (player_id, pairs_json, updated_at) VALUES (?1, ?2, ?3)",
+                        params![data.player_id, serialized, now],
+                    )
+                    .map_err(|_| "failed to restore mastery")?;
+                }
             }
 
             if let Some(badge_id) = data.active_badge_id.as_deref() {
@@ -4780,7 +5121,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "wal");
             assert_eq!(sync, 1, "synchronous should be NORMAL (1)");
             assert_eq!(temp, 2, "temp_store should be MEMORY (2)");
-            assert_eq!(ver, 6, "user_version should mark legacy migrations done");
+            assert_eq!(ver, 7, "user_version should mark legacy migrations done");
         }
 
         // Writer commit is immediately visible through read_conn
@@ -4974,7 +5315,7 @@ mod tests {
         .unwrap();
         Db::init_schema(&conn).unwrap();
         let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(ver, 6);
+        assert_eq!(ver, 7);
         let idxs: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
             .unwrap()
@@ -5626,5 +5967,117 @@ mod tests {
         let db2 = Db::open_in_memory().unwrap();
         let (restored, _, _) = db2.restore_signed_backup(&env, &secret, None).unwrap();
         assert_eq!(db2.get_profile(&restored, today).unwrap().cats[0].aura_mode.as_deref(), Some("mixed"));
+    }
+
+    #[test]
+    fn player_mastery_merge_decay_sanitization_and_weakness_ranking() {
+        let db = Db::open_in_memory().unwrap();
+        let (pid, _) = db.create_guest().unwrap();
+
+        // Empty mastery initially
+        let empty = db.get_mastery(&pid).unwrap();
+        assert_eq!(empty.total_attempts, 0);
+        assert_eq!(empty.tracked_pairs, 0);
+        assert!(empty.pairs.is_empty());
+        assert!(empty.top_weak.is_empty());
+
+        // Accumulate clean + weak + watch + untested pairs
+        let mut d1 = PairStatsMap::new();
+        d1.insert("ec".into(), [16, 4, 4_800]); // 20% miss, avg 300ms -> weak
+        d1.insert("br".into(), [19, 1, 3_800]); // 5% miss, avg 200ms -> watch
+        d1.insert("th".into(), [20, 0, 2_400]); // 0% miss, avg 120ms -> strong
+        d1.insert("in".into(), [20, 0, 2_800]); // 0% miss, avg 140ms -> strong
+        d1.insert("er".into(), [20, 0, 3_000]); // 0% miss, avg 150ms -> strong
+        d1.insert("zz".into(), [2, 1, 500]);    // <5 attempts -> untested
+        // Review Focus #2: invalid keys & over-cap counts
+        d1.insert("1a".into(), [10, 0, 1_000]);
+        d1.insert("TH".into(), [10, 0, 1_000]);
+        d1.insert("abc".into(), [10, 0, 1_000]);
+        d1.insert(String::new(), [10, 0, 1_000]);
+        d1.insert("qu".into(), [500, 100, 9_999_999]); // clamped to hits+misses<=200, total_ms<=hits*2000
+        db.merge_pair_stats(&pid, &d1).unwrap();
+
+        let m = db.get_mastery(&pid).unwrap();
+        assert_eq!(m.tracked_pairs, 6, "5 normal eligible + clamped qu");
+        assert!(m.pairs.iter().all(|p| p.pair.len() == 2 && p.pair.bytes().all(|b| b.is_ascii_lowercase())));
+        let qu = m.pairs.iter().find(|p| p.pair == "qu").unwrap();
+        assert!(qu.hits + qu.misses <= 200);
+        assert!(qu.avg_ms <= 2000);
+        let ec = m.pairs.iter().find(|p| p.pair == "ec").unwrap();
+        assert_eq!(ec.band, "weak");
+        let br = m.pairs.iter().find(|p| p.pair == "br").unwrap();
+        assert_eq!(br.band, "watch");
+        let th = m.pairs.iter().find(|p| p.pair == "th").unwrap();
+        assert_eq!(th.band, "strong");
+        let zz = m.pairs.iter().find(|p| p.pair == "zz").unwrap();
+        assert_eq!(zz.band, "untested");
+        assert_eq!(m.top_weak[0].pair, "qu", "slowest 2000ms clamped qu or highest-miss ec ranks near top");
+        assert!(m.top_weak.iter().all(|p| p.hits + p.misses >= PAIR_MIN_ATTEMPTS));
+
+        // Rolling decay above 400 attempts: scale [hits, misses, total_ms] by 3/4
+        let mut d_decay = PairStatsMap::new();
+        d_decay.insert("aa".into(), [180, 20, 36_000]);
+        db.merge_pair_stats(&pid, &d_decay).unwrap();
+        db.merge_pair_stats(&pid, &d_decay).unwrap();
+        let mut d_push = PairStatsMap::new();
+        d_push.insert("aa".into(), [0, 4, 0]); // total hits=360, misses=44 -> 404 > 400 -> *3/4 = [270, 33, 54_000]
+        db.merge_pair_stats(&pid, &d_push).unwrap();
+        let m2 = db.get_mastery(&pid).unwrap();
+        let aa = m2.pairs.iter().find(|p| p.pair == "aa").unwrap();
+        assert_eq!(aa.hits, 270);
+        assert_eq!(aa.misses, 33);
+        assert_eq!(aa.avg_ms, 200);
+
+        // Review Focus #2: >260 pairs cap prunes lowest-attempt entries
+        let mut flood = PairStatsMap::new();
+        let mut n = 0usize;
+        'outer: for a in b'a'..=b'z' {
+            for b in b'a'..=b'z' {
+                let k = format!("{}{}", a as char, b as char);
+                if k == "aa" || k == "ec" { continue; }
+                flood.insert(k, [1, 0, 100]);
+                n += 1;
+                if n >= 300 { break 'outer; }
+            }
+        }
+        db.merge_pair_stats(&pid, &flood).unwrap();
+        let m3 = db.get_mastery(&pid).unwrap();
+        assert!(m3.pairs.len() <= MAX_MASTERY_PAIRS);
+        assert!(m3.pairs.iter().any(|p| p.pair == "aa"), "highest-attempt pair must survive pruning");
+
+        // Reset clears everything
+        db.reset_mastery(&pid).unwrap();
+        let after_reset = db.get_mastery(&pid).unwrap();
+        assert_eq!(after_reset.total_attempts, 0);
+        assert!(after_reset.pairs.is_empty());
+    }
+
+    #[test]
+    fn signed_backup_round_trips_mastery_pairs_and_accepts_legacy_without_it() {
+        let db1 = Db::open_in_memory().unwrap();
+        let (pid, _) = db1.create_guest().unwrap();
+        let mut delta = PairStatsMap::new();
+        delta.insert("ec".into(), [12, 3, 2_400]);
+        delta.insert("qu".into(), [8, 2, 1_900]);
+        db1.merge_pair_stats(&pid, &delta).unwrap();
+
+        let secret = BackupSecret::from_bytes(b"mastery-secret-0123456789abcdef0123");
+        let (env, _) = db1.export_signed_backup(&pid, &secret).unwrap();
+
+        let db2 = Db::open_in_memory().unwrap();
+        let (restored, _, _) = db2.restore_signed_backup(&env, &secret, None).unwrap();
+        let m = db2.get_mastery(&restored).unwrap();
+        assert_eq!(m.tracked_pairs, 2);
+        assert_eq!(m.pairs.iter().find(|p| p.pair == "ec").unwrap().hits, 12);
+
+        // Review Focus #3: legacy backup JSON omitting mastery_pairs restores cleanly
+        let mut v: serde_json::Value = serde_json::from_str(&env.payload).unwrap();
+        v.as_object_mut().unwrap().remove("mastery_pairs");
+        let legacy_payload = serde_json::to_string(&v).unwrap();
+        let legacy_sig = secret.sign_hex(legacy_payload.as_bytes());
+        let legacy_env = SignedBackupEnvelope { v: 1, payload: legacy_payload, sig: legacy_sig };
+        let db3 = Db::open_in_memory().unwrap();
+        let (restored3, _, _) = db3.restore_signed_backup(&legacy_env, &secret, None).unwrap();
+        assert_eq!(db3.get_mastery(&restored3).unwrap().tracked_pairs, 0);
     }
 }

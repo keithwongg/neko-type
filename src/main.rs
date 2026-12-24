@@ -279,6 +279,8 @@ pub fn build_app_with_secret(
         .route("/api/house/buy-decor", post(profile::post_house_buy_decor))
         .route("/api/house/layout", put(profile::put_house_layout))
         .route("/api/special-events/{id}/claim", post(profile::post_claim_special_event))
+        .route("/api/train/mastery", get(profile::get_train_mastery))
+        .route("/api/train/reset", post(profile::post_train_reset))
         .route("/api/runs/start", post(runs::start_run))
         .route("/api/runs/extend", post(runs::extend_run))
         .route("/api/runs/finish", post(runs::finish_run))

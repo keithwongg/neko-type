@@ -441,6 +441,43 @@ pub async fn get_stats(
     Ok(with_optional_cookie(stats, None))
 }
 
+pub async fn get_train_mastery(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let Some(tok) = extract_session_token(&headers) else {
+        return Ok(with_optional_cookie(db::empty_mastery_payload(), None));
+    };
+    let mastery = db
+        .run(move |db| {
+            let Some(pid) = db.resolve_session(&tok) else {
+                return Ok(db::empty_mastery_payload());
+            };
+            db.get_mastery(&pid)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))
+        })
+        .await?;
+    Ok(with_optional_cookie(mastery, None))
+}
+
+pub async fn post_train_reset(
+    State(db): State<Arc<Db>>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let Some(tok) = extract_session_token(&headers) else {
+        return Ok(with_optional_cookie(OkResponse { ok: true }, None));
+    };
+    db.run(move |db| {
+        if let Some(pid) = db.resolve_session(&tok) {
+            db.reset_mastery(&pid)
+                .map_err(|msg| api_err(StatusCode::INTERNAL_SERVER_ERROR, msg))?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(with_optional_cookie(OkResponse { ok: true }, None))
+}
+
 #[derive(Deserialize)]
 pub struct LinkSyncRequest {
     sync_code: String,
@@ -1469,5 +1506,66 @@ mod tests {
         assert_eq!(cleared.active_badge_id, Some(None));
         let set: UpdateProfileRequest = serde_json::from_str(r#"{"active_badge_id":"cat_master"}"#).unwrap();
         assert_eq!(set.active_badge_id, Some(Some("cat_master".to_string())));
+    }
+
+    #[tokio::test]
+    async fn train_mastery_cookieless_does_not_create_guest_and_reset_clears_data() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let app = crate::build_app(
+            Arc::new(crate::runs::RunStore::new()),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+
+        // Review Focus #3: cookieless GET /api/train/mastery returns empty payload & creates 0 guests
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/train/mastery").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(body["tracked_pairs"], 0);
+        assert_eq!(body["pairs"].as_array().unwrap().len(), 0);
+        assert_eq!(db.player_count(), 0);
+
+        // Authenticated player with mastery data -> GET returns it, POST /api/train/reset wipes it
+        let (pid, tok) = db.create_guest().unwrap();
+        let mut stats = db::PairStatsMap::new();
+        stats.insert("ec".into(), [10, 2, 2_100]);
+        db.merge_pair_stats(&pid, &stats).unwrap();
+
+        let m_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/train/mastery")
+                    .header(COOKIE, format!("neko_session={tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(m_res.status(), StatusCode::OK);
+        let m_json: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(m_res.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(m_json["tracked_pairs"], 1);
+
+        let reset_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/train/reset")
+                    .header(COOKIE, format!("neko_session={tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_res.status(), StatusCode::OK);
+        assert_eq!(db.get_mastery(&pid).unwrap().tracked_pairs, 0);
     }
 }

@@ -48,6 +48,7 @@ struct RunRecord {
     infinite: bool,
     souls_like: bool,
     story_chapter: Option<u8>,
+    train_pairs: Option<Vec<String>>,
     player_id: Option<String>,
     quote: Option<QuoteMeta>,
     last_quote_id: Option<u32>,
@@ -94,6 +95,7 @@ impl RunStore {
         infinite: bool,
         souls_like: bool,
         story_chapter: Option<u8>,
+        train_pairs: Option<Vec<String>>,
         player_id: Option<String>,
         quote: Option<QuoteMeta>,
         last_quote_id: Option<u32>,
@@ -113,6 +115,7 @@ impl RunStore {
                 infinite,
                 souls_like,
                 story_chapter,
+                train_pairs,
                 player_id,
                 quote,
                 last_quote_id,
@@ -127,21 +130,44 @@ impl RunStore {
         let count = words::batch_size(duration_secs).ok_or("duration_secs must be 30 or 60")?;
         let mut rng = rand::thread_rng();
         let batch = words::generate_batch(&self.word_pool, count, &mut rng);
-        let run_id = self.insert_run(batch.clone(), duration_secs, false, false, None, None, None, None, now);
+        let run_id = self.insert_run(batch.clone(), duration_secs, false, false, None, None, None, None, None, now);
         Ok((run_id, batch))
     }
 
     pub fn create_infinite_speed_run(&self, now: Instant) -> (String, Vec<String>) {
         let mut rng = rand::thread_rng();
         let batch = words::generate_batch(&self.word_pool, INFINITE_SPEED_INITIAL_WORDS, &mut rng);
-        let run_id = self.insert_run(batch.clone(), 0, true, false, None, None, None, None, now);
+        let run_id = self.insert_run(batch.clone(), 0, true, false, None, None, None, None, None, now);
         (run_id, batch)
     }
 
     pub fn create_souls_like_run(&self, now: Instant) -> (String, Vec<String>) {
         let mut rng = rand::thread_rng();
         let batch = words::generate_batch(&self.word_pool, INFINITE_SPEED_INITIAL_WORDS, &mut rng);
-        let run_id = self.insert_run(batch.clone(), 0, true, true, None, None, None, None, now);
+        let run_id = self.insert_run(batch.clone(), 0, true, true, None, None, None, None, None, now);
+        (run_id, batch)
+    }
+
+    pub fn create_train_run(
+        &self,
+        target_pairs: Vec<String>,
+        word_count: usize,
+        now: Instant,
+    ) -> (String, Vec<String>) {
+        let mut rng = rand::thread_rng();
+        let batch = words::generate_train_batch(&self.word_pool, &target_pairs, word_count, &mut rng);
+        let run_id = self.insert_run(
+            batch.clone(),
+            0,
+            false,
+            false,
+            None,
+            Some(target_pairs),
+            None,
+            None,
+            None,
+            now,
+        );
         (run_id, batch)
     }
 
@@ -153,7 +179,7 @@ impl RunStore {
         now: Instant,
     ) -> (String, Vec<String>) {
         let batch: Vec<String> = passage.split_whitespace().map(str::to_string).collect();
-        let run_id = self.insert_run(batch.clone(), 0, false, false, Some(chapter_id), player_id, None, None, now);
+        let run_id = self.insert_run(batch.clone(), 0, false, false, Some(chapter_id), None, player_id, None, None, now);
         (run_id, batch)
     }
 
@@ -172,6 +198,7 @@ impl RunStore {
             0,
             false,
             false,
+            None,
             None,
             None,
             Some(meta.clone()),
@@ -203,6 +230,7 @@ impl RunStore {
             0,
             true,
             false,
+            None,
             None,
             None,
             Some(q1.meta()),
@@ -311,6 +339,12 @@ struct StartRunBody<'a> {
     infinite: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     souls_like: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    train_mode: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    train_calibration: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    train_pairs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     story_chapter: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,6 +380,12 @@ pub struct StartRunRequest {
     #[serde(default)]
     souls_like: bool,
     #[serde(default)]
+    train_mode: bool,
+    #[serde(default)]
+    train_pairs: Option<Vec<String>>,
+    #[serde(default)]
+    train_words: Option<u16>,
+    #[serde(default)]
     story_chapter: Option<u8>,
     #[serde(default)]
     quote_length: Option<String>,
@@ -362,6 +402,12 @@ pub struct StartRunResponse {
     pub infinite: bool,
     #[serde(default)]
     pub souls_like: bool,
+    #[serde(default)]
+    pub train_mode: bool,
+    #[serde(default)]
+    pub train_calibration: bool,
+    #[serde(default)]
+    pub train_pairs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_chapter: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -386,6 +432,8 @@ pub struct FinishRunRequest {
     pub keystrokes: Keystrokes,
     #[serde(default)]
     pub dirty_words: Vec<u32>,
+    #[serde(default)]
+    pub pair_stats: db::PairStatsMap,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -437,6 +485,8 @@ pub struct FinishRunResponse {
     pub quote: Option<QuoteMeta>,
     #[serde(default = "default_true")]
     pub counted_for_leaderboard: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pair_summary: Vec<db::PairDrillSummary>,
 }
 
 fn default_true() -> bool {
@@ -457,6 +507,70 @@ pub async fn start_run(
     let ip = profile::client_ip_from_ext(&headers, &extensions);
     if let Err(retry) = state.runs_limiter.check_and_record_with_retry(&ip, now) {
         return Err(profile::too_many_requests(retry, "too many typing tests started — slow down"));
+    }
+
+    if req.train_mode {
+        let word_count = match req.train_words.unwrap_or(25) {
+            25 => 25usize,
+            50 => 50usize,
+            _ => {
+                return Err(profile::api_err(
+                    StatusCode::BAD_REQUEST,
+                    "train_words must be 25 or 50",
+                )
+                .into_response())
+            }
+        };
+        let mut custom_pairs: Vec<String> = Vec::new();
+        if let Some(ref raw_pairs) = req.train_pairs {
+            for raw in raw_pairs {
+                let p = raw.trim().to_ascii_lowercase();
+                if words::is_valid_pair(&p) && !custom_pairs.contains(&p) {
+                    custom_pairs.push(p);
+                    if custom_pairs.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+        }
+        let (target_pairs, is_calibration) = if !custom_pairs.is_empty() {
+            (custom_pairs, false)
+        } else if let Some(tok) = profile::extract_session_token(&headers) {
+            state
+                .db
+                .run(move |db| match db.resolve_session(&tok) {
+                    Some(pid) => db.pick_auto_train_pairs(&pid, 6),
+                    None => (
+                        words::CALIBRATION_PAIRS.iter().map(|s| (*s).to_string()).collect(),
+                        true,
+                    ),
+                })
+                .await
+        } else {
+            (
+                words::CALIBRATION_PAIRS.iter().map(|s| (*s).to_string()).collect(),
+                true,
+            )
+        };
+        let (run_id, words) = state
+            .runs
+            .create_train_run(target_pairs.clone(), word_count, now);
+        return Ok(profile::with_optional_cookie(
+            StartRunBody {
+                run_id,
+                duration_secs: 0,
+                infinite: false,
+                souls_like: false,
+                train_mode: true,
+                train_calibration: is_calibration,
+                train_pairs: target_pairs,
+                story_chapter: None,
+                quote: None,
+                quote_ranges: Vec::new(),
+                words: &words,
+            },
+            None,
+        ));
     }
 
     if let Some(ch_id) = req.story_chapter {
@@ -504,6 +618,9 @@ pub async fn start_run(
                 duration_secs: 0,
                 infinite: false,
                 souls_like: false,
+                train_mode: false,
+                train_calibration: false,
+                train_pairs: Vec::new(),
                 story_chapter: Some(ch_id),
                 quote: None,
                 quote_ranges: Vec::new(),
@@ -521,6 +638,9 @@ pub async fn start_run(
                 duration_secs: 0,
                 infinite: true,
                 souls_like: true,
+                train_mode: false,
+                train_calibration: false,
+                train_pairs: Vec::new(),
                 story_chapter: None,
                 quote: None,
                 quote_ranges: Vec::new(),
@@ -543,6 +663,9 @@ pub async fn start_run(
                     duration_secs: 0,
                     infinite: true,
                     souls_like: false,
+                    train_mode: false,
+                    train_calibration: false,
+                    train_pairs: Vec::new(),
                     story_chapter: None,
                     quote: first_quote,
                     quote_ranges,
@@ -561,6 +684,9 @@ pub async fn start_run(
                 duration_secs: 0,
                 infinite: false,
                 souls_like: false,
+                train_mode: false,
+                train_calibration: false,
+                train_pairs: Vec::new(),
                 story_chapter: None,
                 quote: Some(quote),
                 quote_ranges: Vec::new(),
@@ -578,6 +704,9 @@ pub async fn start_run(
                 duration_secs: 0,
                 infinite: true,
                 souls_like: false,
+                train_mode: false,
+                train_calibration: false,
+                train_pairs: Vec::new(),
                 story_chapter: None,
                 quote: None,
                 quote_ranges: Vec::new(),
@@ -597,6 +726,9 @@ pub async fn start_run(
             duration_secs: req.duration_secs,
             infinite: false,
             souls_like: false,
+            train_mode: false,
+            train_calibration: false,
+            train_pairs: Vec::new(),
             story_chapter: None,
             quote: None,
             quote_ranges: Vec::new(),
@@ -638,17 +770,20 @@ pub async fn finish_run(
             "elapsed_ms exceeds server elapsed time",
         ));
     }
+    let is_train = record.train_pairs.is_some();
     let mut scored = score_run_full(
         &record.words,
         record.duration_secs,
         record.infinite,
         record.souls_like,
-        true,
+        !is_train,
         &req,
     )
     .map_err(|msg| profile::api_err(StatusCode::BAD_REQUEST, msg))?;
 
-    let run_mode: Option<&'static str> = if record.story_chapter.is_some() {
+    let run_mode: Option<&'static str> = if is_train {
+        Some("train")
+    } else if record.story_chapter.is_some() {
         Some("story")
     } else if record.souls_like {
         Some("souls_like")
@@ -666,7 +801,9 @@ pub async fn finish_run(
     let story_chapter = record.story_chapter;
     let expected_owner = record.player_id;
     let all_done = req.completed_words.len() == record.words.len();
-    let counts_for_stats = if record.souls_like {
+    let counts_for_stats = if is_train {
+        false
+    } else if record.souls_like {
         let perfect_clean = scored.chars.incorrect == 0
             && scored.chars.extra == 0
             && scored.chars.missed == 0
@@ -688,7 +825,11 @@ pub async fn finish_run(
     };
     scored.quote = if record.infinite { None } else { record.quote };
     scored.counted_for_leaderboard = counts_for_stats;
+    if let Some(ref train_pairs) = record.train_pairs {
+        scored.pair_summary = db::summarize_drill_pairs(train_pairs, &req.pair_stats);
+    }
 
+    let pair_stats = req.pair_stats;
     let ip = profile::client_ip_from_ext(&headers, &extensions);
     let guest_limiter = Arc::clone(&state.guest_limiter);
     let (scored, cookie) = state
@@ -702,6 +843,9 @@ pub async fn finish_run(
                         "run belongs to another player",
                     ));
                 }
+            }
+            if !pair_stats.is_empty() {
+                let _ = db.merge_pair_stats(&pid, &pair_stats);
             }
             if let Ok(outcome) = db.credit_run_reward_ex(
                 &pid,
@@ -1044,6 +1188,7 @@ pub fn score_run_full(
         story: None,
         quote: None,
         counted_for_leaderboard: true,
+        pair_summary: Vec::new(),
     })
 }
 
@@ -1072,6 +1217,7 @@ mod tests {
                 incorrect: 3,
             },
             dirty_words: Vec::new(),
+            pair_stats: Default::default(),
         };
         let res = score_run(&target, 30, &req).unwrap();
         // "cat" exact -> 4 chars; "jamp" mismatch -> 0; "so" missed 2 -> 0; "wa" prefix -> 2; total wpm_correct_chars = 6
@@ -1104,6 +1250,7 @@ mod tests {
                 incorrect: 0,
             },
             dirty_words: Vec::new(),
+            pair_stats: Default::default(),
         };
         let res_60 = score_run(&target, 60, &req_60).unwrap();
         // 25 * 4 = 100 chars -> 20 WPM -> 100 * 1.2 = 120 points
@@ -1120,6 +1267,7 @@ mod tests {
                 incorrect: 30,
             },
             dirty_words: Vec::new(),
+            pair_stats: Default::default(),
         };
         assert_eq!(score_run(&target, 30, &low_acc).unwrap().points_preview, 0);
     }
@@ -1150,6 +1298,7 @@ mod tests {
                 incorrect: 11,
             },
             dirty_words: Vec::new(),
+            pair_stats: Default::default(),
         };
         assert!(score_run(&target, 30, &bad_extra).is_err());
 
@@ -1163,6 +1312,7 @@ mod tests {
                 incorrect: 1,
             },
             dirty_words: Vec::new(),
+            pair_stats: Default::default(),
         };
         assert!(score_run(&target, 30, &bad_ascii).is_err());
 
@@ -1176,6 +1326,7 @@ mod tests {
                 incorrect: 0,
             },
             dirty_words: Vec::new(),
+            pair_stats: Default::default(),
         };
         assert!(score_run(&target, 30, &bad_time).is_err());
     }
@@ -1478,6 +1629,7 @@ mod tests {
                 elapsed_ms: 15_000,
                 keystrokes: Keystrokes { correct: 1, incorrect: 0 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             }
         )
         .is_err());
@@ -1526,6 +1678,7 @@ mod tests {
                 elapsed_ms: 30_000,
                 keystrokes: Keystrokes { correct: 500, incorrect: 2 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             }
         )
         .is_err());
@@ -1544,6 +1697,7 @@ mod tests {
                 elapsed_ms: 60_000,
                 keystrokes: Keystrokes { correct: 798, incorrect: 1 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             },
         )
         .unwrap();
@@ -1796,6 +1950,7 @@ mod tests {
                 elapsed_ms: 60_000,
                 keystrokes: Keystrokes { correct: 100, incorrect: 0 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             },
         )
         .unwrap();
@@ -1814,6 +1969,7 @@ mod tests {
                 elapsed_ms: 60_000,
                 keystrokes: Keystrokes { correct: 100, incorrect: 0 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             },
         )
         .unwrap();
@@ -1835,6 +1991,7 @@ mod tests {
                 elapsed_ms: 60_000,
                 keystrokes: Keystrokes { correct: 148, incorrect: 1 },
                 dirty_words: vec![25],
+            pair_stats: Default::default(),
             },
         )
         .unwrap();
@@ -1858,6 +2015,7 @@ mod tests {
                 elapsed_ms: 60_000,
                 keystrokes: Keystrokes { correct: 148, incorrect: 1 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             },
         )
         .unwrap();
@@ -1878,6 +2036,7 @@ mod tests {
                 elapsed_ms: 120_000,
                 keystrokes: Keystrokes { correct: 480, incorrect: 0 },
                 dirty_words: Vec::new(),
+            pair_stats: Default::default(),
             },
         )
         .unwrap();
@@ -2121,5 +2280,109 @@ mod tests {
         assert_eq!(lb["entries"].as_array().unwrap().len(), 1);
         assert_eq!(lb["entries"][0]["value"], 45);
         assert!(lb["entries"][0]["secondary"].as_str().unwrap().contains("100% acc"));
+    }
+
+    #[tokio::test]
+    async fn train_run_start_finish_awards_base_points_only_excludes_leaderboard_and_updates_mastery() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, tok) = db.create_guest().unwrap();
+        let cookie = format!("neko_session={tok}");
+        let runs = Arc::new(RunStore::new());
+        let app = crate::build_app(
+            Arc::clone(&runs),
+            Arc::new(crate::rooms::RoomHub::new(Arc::clone(&db))),
+            Arc::clone(&db),
+            "static",
+        );
+
+        // Fresh user auto-mode -> calibration fallback (25 words)
+        let s1 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"train_mode":true,"train_words":25}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(s1.status(), StatusCode::OK);
+        let r1: StartRunResponse =
+            serde_json::from_slice(&to_bytes(s1.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(r1.train_mode);
+        assert!(r1.train_calibration);
+        assert_eq!(r1.words.len(), 25);
+        assert_eq!(r1.train_pairs.len(), words::CALIBRATION_PAIRS.len());
+
+        runs.backdate_run(&r1.run_id, Duration::from_secs(20));
+        let ks: u32 = r1.words.iter().map(|w| w.len() as u32).sum::<u32>() + (r1.words.len() as u32 - 1);
+        let fin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/finish")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        serde_json::to_vec(&serde_json::json!({
+                            "run_id": r1.run_id,
+                            "completed_words": r1.words,
+                            "current_word": "",
+                            "elapsed_ms": 18_000,
+                            "keystrokes": { "correct": ks, "incorrect": 0 },
+                            "dirty_words": [],
+                            "pair_stats": { "th": [8, 1, 1_400], "qu": [5, 2, 1_200] }
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fin.status(), StatusCode::OK);
+        let done: FinishRunResponse =
+            serde_json::from_slice(&to_bytes(fin.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(done.streak_bonus_points, 0, "train awards base points only");
+        assert!(done.points_awarded > 0);
+        assert!(!done.counted_for_leaderboard);
+        assert!(done.pair_summary.iter().any(|p| p.pair == "th" && p.hits == 8 && p.misses == 1));
+        assert_eq!(db.get_mastery(&pid).unwrap().tracked_pairs, 2);
+
+        // Excluded from leaderboard
+        let lb_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/leaderboard?metric=wpm&period=all").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let lb: serde_json::Value =
+            serde_json::from_slice(&to_bytes(lb_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(lb["entries"].as_array().unwrap().len(), 0);
+
+        // Custom train_pairs with 50 words
+        let s2 = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/start")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"train_mode":true,"train_pairs":["qu","br"],"train_words":50}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(s2.status(), StatusCode::OK);
+        let r2: StartRunResponse =
+            serde_json::from_slice(&to_bytes(s2.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(r2.train_mode);
+        assert!(!r2.train_calibration);
+        assert_eq!(r2.words.len(), 50);
+        assert_eq!(r2.train_pairs, vec!["qu".to_string(), "br".to_string()]);
+        let matched = r2.words.iter().filter(|w| w.contains("qu") || w.contains("br")).count();
+        assert!((32..=42).contains(&matched), "expected ~75% matching words, got {matched}");
     }
 }

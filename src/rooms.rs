@@ -295,6 +295,8 @@ enum ClientMsg {
         current_word: String,
         elapsed_ms: u64,
         keystrokes: Keystrokes,
+        #[serde(default)]
+        pair_stats: Option<db::PairStatsMap>,
     },
     Leave,
 }
@@ -1927,7 +1929,10 @@ impl RoomHub {
             }
             return None;
         }
-        let (err, pending) = self.handle_room_action_step(room, racer_id, msg, now);
+        let (err, pending, mastery_delta) = self.handle_room_action_step(room, racer_id, msg, now);
+        if let Some((pid, stats)) = mastery_delta {
+            let _ = self.db.merge_pair_stats(&pid, &stats);
+        }
         if let Some(pending) = pending {
             let res_msg = commit_finalization_sync(room, &self.db, pending);
             let _ = room.tx.send(res_msg);
@@ -1948,7 +1953,10 @@ impl RoomHub {
             }
             return None;
         }
-        let (err, pending) = self.handle_room_action_step(room, racer_id, msg, Instant::now());
+        let (err, pending, mastery_delta) = self.handle_room_action_step(room, racer_id, msg, Instant::now());
+        if let Some((pid, stats)) = mastery_delta {
+            self.db.run(move |db| { let _ = db.merge_pair_stats(&pid, &stats); }).await;
+        }
         if let Some(pending) = pending {
             let res_msg = commit_finalization_async(room, &self.db, pending).await;
             let _ = room.tx.send(res_msg);
@@ -2002,10 +2010,11 @@ impl RoomHub {
         racer_id: &str,
         msg: ClientMsg,
         now: Instant,
-    ) -> (Option<String>, Option<PendingFinalization>) {
+    ) -> (Option<String>, Option<PendingFinalization>, Option<(String, db::PairStatsMap)>) {
         let mut inner = room.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut bcast: Option<String> = None;
         let mut pending_finalization: Option<PendingFinalization> = None;
+        let mut mastery_delta: Option<(String, db::PairStatsMap)> = None;
         let mut direct_err: Option<String> = None;
 
         match msg {
@@ -2197,6 +2206,7 @@ impl RoomHub {
                 current_word,
                 elapsed_ms,
                 keystrokes,
+                pair_stats,
             } => {
                 if matches!(inner.phase, Phase::Racing { .. } | Phase::Collecting { .. }) {
                     let dur_ms = u64::from(inner.duration_secs) * 1000;
@@ -2242,6 +2252,7 @@ impl RoomHub {
                             elapsed_ms: effective_elapsed_ms,
                             keystrokes,
                             dirty_words: Vec::new(),
+                            pair_stats: Default::default(),
                         };
                         match runs::score_run(&inner.words, inner.duration_secs, &req) {
                             Ok(res) => {
@@ -2258,6 +2269,11 @@ impl RoomHub {
                                 };
                                 if let Some(r) = inner.racers.iter_mut().find(|r| r.id == racer_id) {
                                     r.submitted = Some(scored);
+                                    if let (Some(pid), Some(ps)) = (r.player_id.clone(), pair_stats) {
+                                        if !ps.is_empty() {
+                                            mastery_delta = Some((pid, ps));
+                                        }
+                                    }
                                 }
                             }
                             Err(err_msg) => {
@@ -2309,6 +2325,7 @@ impl RoomHub {
         (
             direct_err.map(|message| to_json(&ServerMsg::Error { message })),
             pending_finalization,
+            mastery_delta,
         )
     }
 }
@@ -2691,6 +2708,7 @@ mod tests {
                 correct: snap_chars,
                 incorrect: 0,
             },
+            pair_stats: None,
         };
         assert!(hub.handle_room_action(&room, &new_host, submit).is_none());
 
@@ -2806,6 +2824,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 5_000,
                     keystrokes: Keystrokes { correct: chars1, incorrect: 0 },
+                    pair_stats: None,
                 }
             )
             .is_none());
@@ -2818,6 +2837,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 8_000,
                     keystrokes: Keystrokes { correct: chars1, incorrect: 2 },
+                    pair_stats: None,
                 }
             )
             .is_none());
@@ -2854,6 +2874,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 5_000,
                 keystrokes: Keystrokes { correct: chars2, incorrect: 1 },
+                pair_stats: None,
             },
         );
         hub.handle_room_action(
@@ -2864,6 +2885,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 9_000,
                 keystrokes: Keystrokes { correct: chars2, incorrect: 3 },
+                pair_stats: None,
             },
         );
         assert_eq!(room.inner.lock().unwrap().racers[1].hp, 2);
@@ -2884,6 +2906,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 6_000,
                     keystrokes: Keystrokes { correct: chars_tie, incorrect: 1 },
+                    pair_stats: None,
                 },
             );
         }
@@ -2913,6 +2936,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 5_000,
                 keystrokes: Keystrokes { correct: chars3, incorrect: 0 },
+                pair_stats: None,
             },
         );
         hub.handle_room_action(
@@ -2923,6 +2947,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 9_000,
                 keystrokes: Keystrokes { correct: chars3, incorrect: 2 },
+                pair_stats: None,
             },
         );
         assert_eq!(room.inner.lock().unwrap().racers[1].hp, 0);
@@ -3015,6 +3040,7 @@ mod tests {
             current_word: String::new(),
             elapsed_ms: 30_000,
             keystrokes: Keystrokes { correct: snap_chars, incorrect: 0 },
+            pair_stats: None,
         };
         hub.handle_room_action(&room, &p3, make_sub());
         assert!(room.inner.lock().unwrap().racers.iter().find(|r| r.id == p3).unwrap().submitted.is_none());
@@ -3114,6 +3140,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 4_000,
                 keystrokes: Keystrokes { correct: chars, incorrect: 0 },
+                pair_stats: None,
             },
         );
         // Simulate 10s expiry into Collecting while temp_bot had not finished early
@@ -3203,6 +3230,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 4_000,
                     keystrokes: Keystrokes { correct: 50, incorrect: 0 },
+                    pair_stats: None,
                 }
             )
             .is_some());
@@ -3220,6 +3248,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 8_000,
                     keystrokes: Keystrokes { correct: 5, incorrect: bad_err_ks },
+                    pair_stats: None,
                 }
             )
             .is_none());
@@ -3234,6 +3263,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 3_000,
                 keystrokes: Keystrokes { correct: 100, incorrect: 0 },
+                pair_stats: None,
             },
         );
         let after = room.inner.lock().unwrap().racers[0].submitted.clone().unwrap();
@@ -3334,6 +3364,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 30_000,
                 keystrokes: Keystrokes { correct: snap_chars, incorrect: 0 },
+                pair_stats: None,
             },
         );
         let t_end = t_go + Duration::from_secs(31);
@@ -3400,6 +3431,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 15_000,
                 keystrokes: Keystrokes { correct: snap_chars, incorrect: 0 },
+                pair_stats: None,
             },
         );
         let t_end = t_go + Duration::from_secs(31);
@@ -3431,6 +3463,7 @@ mod tests {
                 current_word: String::new(),
                 elapsed_ms: 30_000,
                 keystrokes: Keystrokes { correct: 100, incorrect: 0 },
+                pair_stats: None,
             },
             t_go + Duration::from_secs(2),
         );
@@ -3514,6 +3547,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 30_000,
                     keystrokes: Keystrokes { correct: ks, incorrect: 0 },
+                    pair_stats: None,
                 }
             )
             .is_none());
@@ -3553,6 +3587,7 @@ mod tests {
                     current_word: String::new(),
                     elapsed_ms: 2_000,
                     keystrokes: Keystrokes { correct: qc, incorrect: 0 },
+                    pair_stats: None,
                 }
             )
             .is_none());
@@ -3563,5 +3598,49 @@ mod tests {
             sub_wpm <= expected_max_wpm,
             "floored wpm {sub_wpm} should not exceed ~{expected_max_wpm} (9s server elapsed - grace)"
         );
+    }
+
+    #[test]
+    fn battle_submit_merges_pair_stats_into_player_mastery() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let (pid, _) = db.create_guest().unwrap();
+        let hub = Arc::new(RoomHub::with_timings(Arc::clone(&db), 15, 3, 2500));
+        let (room, p1, _, _) = hub
+            .create_private(10, Some(pid.clone()), "Fighter", "mochi", Some("duel"), false)
+            .unwrap();
+        let code = room.inner.lock().unwrap().code.clone();
+        let (_, p2, _, _) = hub.join_private(&code, None, "Opp", "mochi").unwrap();
+        hub.handle_room_action(&room, &p2, ClientMsg::SetReady { ready: true });
+        hub.handle_room_action(&room, &p1, ClientMsg::StartRace);
+        room.tick(
+            Instant::now() + Duration::from_secs(4),
+            &hub.word_pool,
+            &hub.quote_pool,
+            3,
+            2500,
+            &db,
+        );
+        let words = room.inner.lock().unwrap().words.clone();
+        let ks: u32 = words.iter().map(|w| w.len() as u32).sum::<u32>() + (words.len() as u32 - 1);
+        let mut pair_stats = db::PairStatsMap::new();
+        pair_stats.insert("th".into(), [6, 1, 900]);
+        assert!(hub
+            .handle_room_action(
+                &room,
+                &p1,
+                ClientMsg::Submit {
+                    completed_words: words,
+                    current_word: String::new(),
+                    elapsed_ms: 5_000,
+                    keystrokes: Keystrokes { correct: ks, incorrect: 0 },
+                    pair_stats: Some(pair_stats),
+                }
+            )
+            .is_none());
+        let m = db.get_mastery(&pid).unwrap();
+        assert_eq!(m.tracked_pairs, 1);
+        assert_eq!(m.pairs[0].pair, "th");
+        assert_eq!(m.pairs[0].hits, 6);
+        assert_eq!(m.pairs[0].misses, 1);
     }
 }
